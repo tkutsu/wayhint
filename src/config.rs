@@ -26,10 +26,7 @@ use crate::{
     desktop::ScanOptions,
     keys::{self, DEFAULT_ALPHABET, Key, KeyCode, Layout},
     pixels::Detector,
-    style::{
-        Arrow, Badge, Badges, Case, Color, Direction, Gradient, Info, Input, Look, Mark, Marks,
-        Position, StartMark, Starts, Style,
-    },
+    style::{self, Color, Info, Input, Marks, Position, StartMark, Style},
     text::MatchStart,
 };
 
@@ -72,7 +69,7 @@ impl File {
     }
 }
 
-/// `[hints]`: completed tags and their appearance.
+/// `[hints]`: hint mode's tags.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct FileHints {
@@ -81,68 +78,31 @@ struct FileHints {
     hide_hidden: Option<bool>,
     font: Option<String>,
     size: Option<f32>,
-    gradient: Option<Gradient>,
-    text: Option<Color>,
-    text_end: Option<Color>,
-    text_direction: Option<Direction>,
-    dimmed: Option<Color>,
-    verb: Option<Color>,
-    background: Option<Color>,
-    background_end: Option<Color>,
-    background_direction: Option<Direction>,
-    border: Option<Color>,
-    shadow: Option<Color>,
-    shadow_offset: Option<[i32; 2]>,
-    shadow_size: Option<f32>,
-    border_width: Option<f32>,
-    radius: Option<f32>,
-    padding: Option<[f32; 2]>,
     position: Option<Position>,
-    max_cover: Option<u8>,
     offset: Option<[i32; 2]>,
-    case: Option<Case>,
-    arrow: Arrow,
-    pixels: Look,
+    /// Hint mode's colour, the tags shaded from it.
+    color: Option<Color>,
 }
 
 impl FileHints {
-    /// Resolve the hint appearance once, before other settings inherit it.
-    fn resolve(self) -> Style {
+    /// The tags' look, before the input box takes its font from it.
+    fn resolve(&self) -> Style {
         let base = Style::default();
-        Style {
-            font: self.font.unwrap_or(base.font),
+        let style = Style {
+            font: self.font.clone().unwrap_or(base.font),
             size: self.size.unwrap_or(base.size),
-            gradient: self.gradient.unwrap_or(base.gradient),
-            text: self.text.unwrap_or(base.text),
-            text_end: self.text_end,
-            text_direction: self.text_direction.unwrap_or(base.text_direction),
-            dimmed: self.dimmed.unwrap_or(base.dimmed),
-            verb: self.verb.unwrap_or(base.verb),
-            background: self.background.unwrap_or(base.background),
-            background_end: self
-                .background_end
-                .or(base.background_end.filter(|_| self.background.is_none())),
-            background_direction: self
-                .background_direction
-                .unwrap_or(base.background_direction),
-            border: self.border.unwrap_or(base.border),
-            shadow: self.shadow.unwrap_or(base.shadow),
-            shadow_offset: self.shadow_offset.unwrap_or(base.shadow_offset),
-            shadow_size: self.shadow_size.unwrap_or(base.shadow_size),
-            border_width: self.border_width.unwrap_or(base.border_width),
-            radius: self.radius.unwrap_or(base.radius),
-            padding: self.padding.unwrap_or(base.padding),
             position: self.position.unwrap_or(base.position),
-            max_cover: self.max_cover.unwrap_or(base.max_cover),
             offset: self.offset.unwrap_or(base.offset),
-            case: self.case.unwrap_or(base.case),
-            arrow: self.arrow,
-            pixels: self.pixels,
+            ..base
+        };
+        match self.color {
+            Some(accent) => style.tinted(accent),
+            None => style,
         }
     }
 }
 
-/// `[words]`: how text mode reads windows, acts on matches and looks.
+/// `[words]`: find mode.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct FileWords {
@@ -152,285 +112,48 @@ struct FileWords {
     auto_accept: bool,
     /// Search buttons by name even when they show only an icon.
     icon_names: Option<bool>,
-    /// Match appearance.
-    matches: FileMarks,
-    #[serde(rename = "first_character")]
-    starts: FileStarts,
+    first_character: StartMark,
+    /// Find mode's colour, for every mark.
+    color: Option<Color>,
 }
 
-/// `[input]`: the box for what's typed, with the
-/// query's decorations. Its font and shadow inherit `[hints]`;
-/// colors, size, radius, padding and screen position have their own defaults.
+/// `[input]`: where the box for what's typed goes. It looks the same
+/// everywhere, in the tags' font.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct FileInput {
     visible: Option<bool>,
-    autohide: Option<u32>,
-    #[serde(rename = "show_typed_hints")]
-    hints: Option<bool>,
-    prefix: String,
-    suffix: String,
-    font: Option<String>,
-    size: Option<f32>,
-    text: Option<Color>,
-    dimmed: Option<Color>,
-    verb: Option<Color>,
-    background: Option<Color>,
-    border: Option<Color>,
-    shadow: Option<Color>,
-    shadow_offset: Option<[i32; 2]>,
-    shadow_size: Option<f32>,
-    border_width: Option<f32>,
-    radius: Option<f32>,
-    padding: Option<[f32; 2]>,
     position: Option<Position>,
     offset: Option<[i32; 2]>,
 }
 
 impl FileInput {
-    /// Resolve overrides against the dark input style. `table` names the file table.
-    fn resolve(self, tags: &Style, table: &str) -> Result<Input> {
+    fn resolve(self, tags: &Style) -> Result<Input> {
         let base = Input::new(tags);
         let style = Style {
-            font: self.font.unwrap_or(base.style.font),
-            size: self.size.unwrap_or(base.style.size),
-            text: self.text.unwrap_or(base.style.text),
-            dimmed: self.dimmed.unwrap_or(base.style.dimmed),
-            verb: self.verb.unwrap_or(base.style.verb),
-            background: self.background.unwrap_or(base.style.background),
-            border: self.border.unwrap_or(base.style.border),
-            shadow: self.shadow.unwrap_or(base.style.shadow),
-            shadow_offset: self.shadow_offset.unwrap_or(base.style.shadow_offset),
-            shadow_size: self.shadow_size.unwrap_or(base.style.shadow_size),
-            border_width: self.border_width.unwrap_or(base.style.border_width),
-            radius: self.radius.unwrap_or(base.style.radius),
-            padding: self.padding.unwrap_or(base.style.padding),
             position: self.position.unwrap_or(base.style.position),
             offset: self.offset.unwrap_or(base.style.offset),
             ..base.style
         };
-        style.validate_table(table)?;
+        style.validate_table("input")?;
         if style.position == Position::Auto {
             bail!(
-                "[{table}] position: auto is for tags; give center, top, bottom, left, right or a corner"
-            );
-        }
-        if [&self.prefix, &self.suffix]
-            .iter()
-            .any(|s| s.chars().any(char::is_control))
-        {
-            bail!(
-                "[{table}] prefix and suffix must be single-line text without control characters"
+                "[input] position: auto is for tags; give center, top, bottom, left, right or a corner"
             );
         }
         Ok(Input {
             visible: self.visible.unwrap_or(base.visible),
-            autohide: self
-                .autohide
-                .map_or(base.autohide, |s| Duration::from_secs(s.into())),
-            hints: self.hints.unwrap_or(base.hints),
-            prefix: self.prefix,
-            suffix: self.suffix,
             style,
+            ..base
         })
     }
 }
 
-/// `[messages]`: which messages the input box's second line shows, for how
-/// long, and in which colours.
+/// `[messages]`: whether the input box's second line is drawn.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct FileInfo {
     visible: Option<bool>,
-    size: Option<f32>,
-    scanning: Option<bool>,
-    no_targets: Option<bool>,
-    no_match: Option<bool>,
-    /// Ms a message stays.
-    #[serde(rename = "duration_ms")]
-    duration: Option<u32>,
-    icon_font: Option<String>,
-    info_icon: Option<String>,
-    info_color: Option<Color>,
-    scanning_icon: Option<String>,
-    scanning_color: Option<Color>,
-    no_targets_icon: Option<String>,
-    no_targets_color: Option<Color>,
-    no_match_icon: Option<String>,
-    no_match_color: Option<Color>,
-    help_icon: Option<String>,
-    help_color: Option<Color>,
-}
-
-/// The longest a message may stay, in ms.
-const DURATION: u32 = 10_000;
-
-impl FileInfo {
-    fn resolve(self) -> Result<Info> {
-        let base = Info::default();
-        let size = self.size.unwrap_or(base.size);
-        if !(4.0..=200.0).contains(&size) {
-            bail!("[messages] size: {size} px is outside 4-200");
-        }
-        let duration = match self.duration {
-            Some(ms) if !(1..=DURATION).contains(&ms) => {
-                bail!("[messages] duration_ms = {ms}: give 1-{DURATION} ms")
-            }
-            Some(ms) => Duration::from_millis(ms.into()),
-            None => base.duration,
-        };
-        let icon_font = self.icon_font.unwrap_or(base.icon_font);
-        if icon_font.trim().is_empty() {
-            bail!("[messages] icon_font: empty; give a font, and \"\" icons for none");
-        }
-        let badge = |name: &str, icon: Option<String>, color: Option<Color>, base: Badge| {
-            let icon = icon.unwrap_or(base.icon);
-            if icon.chars().any(char::is_control) || icon.chars().count() > 2 {
-                bail!("[messages] {name}_icon = {icon:?}: one glyph, or \"\" for none");
-            }
-            Ok(Badge {
-                icon,
-                color: color.unwrap_or(base.color),
-            })
-        };
-        let b = base.badges;
-        Ok(Info {
-            visible: self.visible.unwrap_or(base.visible),
-            size,
-            scanning: self.scanning.unwrap_or(base.scanning),
-            no_targets: self.no_targets.unwrap_or(base.no_targets),
-            no_match: self.no_match.unwrap_or(base.no_match),
-            duration,
-            icon_font,
-            badges: Badges {
-                info: badge("info", self.info_icon, self.info_color, b.info)?,
-                scanning: badge(
-                    "scanning",
-                    self.scanning_icon,
-                    self.scanning_color,
-                    b.scanning,
-                )?,
-                no_targets: badge(
-                    "no_targets",
-                    self.no_targets_icon,
-                    self.no_targets_color,
-                    b.no_targets,
-                )?,
-                no_match: badge(
-                    "no_match",
-                    self.no_match_icon,
-                    self.no_match_color,
-                    b.no_match,
-                )?,
-                help: badge("help", self.help_icon, self.help_color, b.help)?,
-            },
-        })
-    }
-}
-
-/// `[words.matches]`, every match's mark, with `[words.matches.current]` inside
-/// it for the selected match's. Unset fields take the defaults (see
-/// [`Mark::new`]); the current mark has a stronger teal fill and outline
-/// ([`Mark::for_current`]).
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-struct FileMarks {
-    background: Option<Color>,
-    background_end: Option<Color>,
-    background_direction: Option<Direction>,
-    border: Option<Color>,
-    border_width: Option<f32>,
-    radius: Option<f32>,
-    padding: Option<[f32; 2]>,
-    current: FileMark,
-}
-
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-struct FileMark {
-    background: Option<Color>,
-    background_end: Option<Color>,
-    background_direction: Option<Direction>,
-    border: Option<Color>,
-    border_width: Option<f32>,
-    radius: Option<f32>,
-    padding: Option<[f32; 2]>,
-}
-
-/// `[words.first_character]`: unset fields take [`Starts::new`]'s.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-struct FileStarts {
-    mark: StartMark,
-    color: Option<Color>,
-    color_end: Option<Color>,
-    direction: Option<Direction>,
-    thickness: Option<f32>,
-    border: Option<Color>,
-    border_width: Option<f32>,
-    radius: Option<f32>,
-    padding: Option<[f32; 2]>,
-}
-
-impl FileStarts {
-    fn resolve(&self) -> Result<Starts> {
-        let base = Starts::new();
-        let starts = Starts {
-            mark: self.mark,
-            thickness: self.thickness.unwrap_or(base.thickness),
-            look: Mark {
-                background: self.color.unwrap_or(base.look.background),
-                background_end: self.color_end,
-                background_direction: self.direction.unwrap_or(base.look.background_direction),
-                border: self.border.unwrap_or(base.look.border),
-                border_width: self.border_width.unwrap_or(base.look.border_width),
-                radius: self.radius.unwrap_or(base.look.radius),
-                padding: self.padding.unwrap_or(base.look.padding),
-            },
-        };
-        starts.validate()?;
-        Ok(starts)
-    }
-}
-
-impl FileMarks {
-    /// Resolve the teal marks, inheriting the tags' radius. `starts` marks initials.
-    fn resolve(&self, style: &Style, starts: Starts) -> Result<Marks> {
-        let base = Mark::new(style);
-        let all = Mark {
-            background: self.background.unwrap_or(base.background),
-            background_end: self.background_end,
-            background_direction: self
-                .background_direction
-                .unwrap_or(base.background_direction),
-            border: self.border.unwrap_or(base.border),
-            border_width: self.border_width.unwrap_or(base.border_width),
-            radius: self.radius.unwrap_or(base.radius),
-            padding: self.padding.unwrap_or(base.padding),
-        };
-        let selected = all.for_current();
-        let c = &self.current;
-        let current = Mark {
-            background: c.background.unwrap_or(selected.background),
-            background_end: c
-                .background_end
-                .or(selected.background_end.filter(|_| c.background.is_none())),
-            background_direction: c
-                .background_direction
-                .unwrap_or(selected.background_direction),
-            border: c.border.or(self.border).unwrap_or(selected.border),
-            border_width: c.border_width.unwrap_or(selected.border_width),
-            radius: c.radius.unwrap_or(selected.radius),
-            padding: c.padding.unwrap_or(selected.padding),
-        };
-        all.validate("words.matches")?;
-        current.validate("words.matches.current")?;
-        Ok(Marks {
-            all,
-            current,
-            starts,
-        })
-    }
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -696,7 +419,11 @@ pub struct Config {
     /// for `wayhint config`.
     pub layout: String,
     pub style: Style,
-    /// How text mode marks its matches: `[words.matches]`.
+    /// Hint mode's colour, `[hints] color`: the tags are shades of it.
+    pub hint_color: Color,
+    /// Find mode's colour, `[words] color`: every mark is a shade of it.
+    pub find_color: Color,
+    /// How find mode marks its matches, in shades of `find_color`.
     pub marks: Marks,
     /// The box for an armed verb, `drop` and text mode's query: `[input]`.
     pub input: Input,
@@ -1267,10 +994,13 @@ impl Config {
         let scan = file.scan_options()?;
         let style = file.hints.resolve();
         style.validate()?;
-        let starts = file.words.starts.resolve()?;
-        let marks = file.words.matches.resolve(&style, starts)?;
-        let input = file.input.resolve(&style, "input")?;
-        let info = file.messages.resolve()?;
+        let find_color = file.words.color.unwrap_or(style::FIND);
+        let marks = Marks::tinted(find_color, style.radius, file.words.first_character);
+        let input = file.input.resolve(&style)?;
+        let info = Info {
+            visible: file.messages.visible.unwrap_or(true),
+            ..Info::default()
+        };
         let nudge = file.pointer.nudge.unwrap_or(NUDGE);
         if nudge == 0 {
             bail!("[pointer] nudge_px = 0: an arrow press must move at least 1 px");
@@ -1289,6 +1019,8 @@ impl Config {
             hint_auto_accept,
             layout: layout.name().to_string(),
             style,
+            hint_color: file.hints.color.unwrap_or(style::HINT),
+            find_color,
             marks,
             input,
             info,
@@ -1313,7 +1045,32 @@ impl Config {
         })
     }
 
-    /// `[words]`'s own settings, for `wayhint config`.
+    /// `[hints]`, for `render`.
+    fn render_hints(&self) -> String {
+        let s = &self.style;
+        format!(
+            "\n[hints]\n\
+             auto_accept = {}   # act as soon as a tag is complete; false waits for Enter\n\
+             window_hint = {}   # a tag to focus each window\n\
+             hide_hidden = {}   # no tags on controls the app reports fully transparent\n\
+             font = {}   # a fontconfig pattern, as fc-match takes it\n\
+             size = {}\n\
+             position = \"{}\"   # on the target: auto beside it, or center, top, bottom, left, right, or a corner as top-left\n\
+             offset = [{}, {}]   # px from there, right and down\n\
+             color = \"{}\"   # the tags, shaded from it, and the input box's border in hint mode\n",
+            self.hint_auto_accept,
+            self.scan.window_hint,
+            self.scan.hide_hidden,
+            quote(&s.font),
+            s.size,
+            s.position.name(),
+            s.offset[0],
+            s.offset[1],
+            self.hint_color,
+        )
+    }
+
+    /// `[words]`, for `render`.
     fn render_words(&self) -> String {
         let match_start = match self.text_match_start {
             MatchStart::Word => "word",
@@ -1325,11 +1082,42 @@ impl Config {
             TextCursor::Center => "center",
             TextCursor::End => "end",
         };
+        let first = match self.marks.starts.mark {
+            StartMark::Off => "off",
+            StartMark::Underline => "underline",
+            StartMark::Box => "box",
+            StartMark::Dot => "dot",
+        };
         format!(
-            "\n[words]\nmatch_start = \"{match_start}\"   # begin matching at word, line or sentence starts\ncursor = \"{cursor}\"   # start, center or end of the selected match\nauto_accept = {}   # act on the only match left, once {} characters are typed; false requires Enter\nicon_names = {}   # search icon buttons by their accessibility names\n",
+            "\n[words]\n\
+             match_start = \"{match_start}\"   # begin matching at word, line or sentence starts\n\
+             cursor = \"{cursor}\"   # start, center or end of the selected match\n\
+             auto_accept = {}   # act on the only match left, once {} characters are typed; false requires Enter\n\
+             icon_names = {}   # search icon buttons by their accessibility names\n\
+             first_character = \"{first}\"   # mark each word's first letter while nothing is typed: off, underline, box or dot\n\
+             color = \"{}\"   # the matches, those marks and the input box's border in find mode\n",
             self.text_auto_accept,
             crate::search::UNIQUE,
             self.scan.icon_names,
+            self.find_color,
+        )
+    }
+
+    /// `[input]` and `[messages]`, for `render`.
+    fn render_box(&self) -> String {
+        let style = &self.input.style;
+        format!(
+            "\n[input]\n\
+             visible = {}   # false: not drawn, still sent to a listener such as a bar\n\
+             position = \"{}\"   # on the screen: center, top, bottom, left, right, or a corner as top-left\n\
+             offset = [{}, {}]   # px from there, right and down\n\
+             \n[messages]\n\
+             visible = {}   # the line under the input box; false still sends it to a listener\n",
+            self.input.visible,
+            style.position.name(),
+            style.offset[0],
+            style.offset[1],
+            self.info.visible,
         )
     }
 
@@ -1338,17 +1126,9 @@ impl Config {
         let mut out =
             String::from("# wayhint config in effect: defaults merged with your file\n\n");
         out.push_str(&self.render_keys());
-        let hints = self.style.render();
-        let (header, fields) = hints.split_once('\n').unwrap();
-        let _ = writeln!(
-            out,
-            "\n{header}\nauto_accept = {}\nwindow_hint = {}\nhide_hidden = {}\n{fields}",
-            self.hint_auto_accept, self.scan.window_hint, self.scan.hide_hidden
-        );
-        out.push_str(&self.input.render());
-        out.push_str(&self.info.render());
+        out.push_str(&self.render_hints());
         out.push_str(&self.render_words());
-        out.push_str(&self.marks.render());
+        out.push_str(&self.render_box());
         let _ = write!(
             out,
             "\n[pointer]\nrestore_on_action = {}   # return to the pre-command cursor position after an action, except hover; defer during a hold\nnudge_px = {}   # px one arrow press moves the pointer; held, it goes on, faster\n",
@@ -2064,184 +1844,6 @@ mod tests {
     }
 
     #[test]
-    fn text_marks_use_teal_defaults_and_preserve_overrides() {
-        let config = Config::parse("[hints]\nborder_width = 2\nradius = 3", &us()).unwrap();
-        let base = Mark::new(&config.style);
-        assert_eq!(config.marks.all, base);
-        assert_eq!(config.marks.current, base.for_current());
-        assert!(
-            (config.marks.all.radius - 3.0).abs() < f32::EPSILON,
-            "the tags' radius"
-        );
-        assert!(
-            (config.marks.all.border_width - 1.0).abs() < f32::EPSILON,
-            "the match has its own border width"
-        );
-        let set = Config::parse(
-            "[words.matches]\nbackground = \"#e8dcc440\"\npadding = [1, 2]\n\
-             [words.matches.current]\nborder_width = 3",
-            &us(),
-        )
-        .unwrap();
-        assert_eq!(
-            set.marks.all.background,
-            Color::rgba(0xe8, 0xdc, 0xc4, 0x40)
-        );
-        assert_eq!(
-            set.marks.current.background,
-            Color::rgba(0x94, 0xe2, 0xd5, 0x88),
-            "a stronger teal fill, whatever every match's is"
-        );
-        assert_eq!(
-            set.marks.current.padding,
-            [1.0, 2.0],
-            "every match's padding"
-        );
-        assert!((set.marks.current.border_width - 3.0).abs() < f32::EPSILON);
-        let custom = Config::parse("[words.matches]\nborder = '#123456'", &us()).unwrap();
-        assert_eq!(custom.marks.current.border, custom.marks.all.border);
-        let again = Config::parse(&set.render(), &us()).unwrap();
-        assert_eq!(again.marks, set.marks);
-        let err = |text: &str| format!("{:#}", Config::parse(text, &us()).unwrap_err());
-        assert!(
-            err("[words.matches.current]\nradius = -1").contains("[words.matches.current] radius")
-        );
-        assert!(err("[words.matches]\nopacity = 0.5").contains("unknown field"));
-        assert!(err("[words.matches]\nborder = \"red\"").contains("isn't a colour"));
-    }
-
-    #[test]
-    fn first_characters_are_unmarked_unless_asked_and_round_trip() {
-        let config = Config::parse("", &us()).unwrap();
-        assert_eq!(config.marks.starts, Starts::new());
-        assert_eq!(config.marks.starts.mark, StartMark::Off);
-        let set = Config::parse(
-            "[words.first_character]\nmark = \"underline\"\ncolor = \"#f38ba8\"\nthickness = 3\nradius = 0",
-            &us(),
-        )
-        .unwrap();
-        let starts = set.marks.starts;
-        assert_eq!(starts.mark, StartMark::Underline);
-        assert_eq!(starts.look.background, Color::rgba(0xf3, 0x8b, 0xa8, 0xff));
-        assert!((starts.thickness - 3.0).abs() < f32::EPSILON);
-        assert_eq!(starts.look.padding, Starts::new().look.padding, "unset");
-        let again = Config::parse(&set.render(), &us()).unwrap();
-        assert_eq!(again.marks.starts, starts);
-        for (name, mark) in [
-            ("off", StartMark::Off),
-            ("underline", StartMark::Underline),
-            ("box", StartMark::Box),
-            ("dot", StartMark::Dot),
-        ] {
-            let config = Config::parse(&format!("[words.first_character]\nmark = '{name}'\ncolor = '#12345680'\ncolor_end = '#abcdef00'\ndirection = 'bottom-right'"), &us()).unwrap();
-            assert_eq!(config.marks.starts.mark, mark);
-            assert_eq!(
-                config.marks.starts.look.background,
-                Color::rgba(0x12, 0x34, 0x56, 0x80)
-            );
-            assert_eq!(
-                config.marks.starts.look.background_end,
-                Some(Color::rgba(0xab, 0xcd, 0xef, 0))
-            );
-            assert_eq!(
-                config.marks.starts.look.background_direction,
-                Direction::BottomRight
-            );
-            assert_eq!(Config::parse(&config.render(), &us()).unwrap(), config);
-        }
-        let err = |text: &str| format!("{:#}", Config::parse(text, &us()).unwrap_err());
-        for field in [
-            "line = '#fff'",
-            "line_end = '#fff'",
-            "line_direction = 'right'",
-            "background = '#fff'",
-            "background_end = '#fff'",
-            "background_direction = 'right'",
-        ] {
-            assert!(err(&format!("[words.first_character]\n{field}")).contains("unknown field"));
-        }
-        assert!(err("[words.first_character]\nmark = \"dots\"").contains("unknown variant"));
-        assert!(
-            err("[words.first_character]\nthickness = 0")
-                .contains("[words.first_character] thickness")
-        );
-        assert!(
-            err("[words.first_character]\npadding = [-1, 0]")
-                .contains("[words.first_character] padding")
-        );
-    }
-
-    #[test]
-    fn word_gradients_round_trip_and_current_overrides_can_be_solid() {
-        for direction in [
-            "left",
-            "right",
-            "top",
-            "bottom",
-            "top-left",
-            "top-right",
-            "bottom-left",
-            "bottom-right",
-        ] {
-            let source = format!(
-                r##"
-[words.matches]
-background_end = "#12345680"
-background_direction = "{direction}"
-[words.first_character]
-color_end = "#abcdef80"
-direction = "{direction}"
-"##
-            );
-            let config = Config::parse(&source, &us()).unwrap();
-            let marks = config.marks;
-            assert_eq!(
-                marks.all.background_end,
-                Some(Color::rgba(0x12, 0x34, 0x56, 0x80))
-            );
-            assert_eq!(marks.current.background_end, marks.all.background_end);
-            assert_eq!(
-                marks.current.background_direction,
-                marks.all.background_direction
-            );
-            assert_eq!(
-                marks.starts.look.background_end,
-                Some(Color::rgba(0xab, 0xcd, 0xef, 0x80))
-            );
-            assert_eq!(Config::parse(&config.render(), &us()).unwrap(), config);
-
-            let solid = Config::parse(
-                &format!("{source}\n[words.matches.current]\nbackground = '#fff'"),
-                &us(),
-            )
-            .unwrap();
-            assert_eq!(solid.marks.current.background_end, None);
-            let custom = Config::parse(&format!("{source}\n[words.matches.current]\nbackground = '#fff'\nbackground_end = '#000'\nbackground_direction = 'top'"), &us()).unwrap();
-            assert_eq!(
-                custom.marks.current.background_end,
-                Some(Color::rgba(0, 0, 0, 255))
-            );
-            assert_eq!(custom.marks.current.background_direction, Direction::Top);
-            assert_eq!(Config::parse(&custom.render(), &us()).unwrap(), custom);
-        }
-        for table in ["words.matches", "words.matches.current"] {
-            for field in [
-                "background_end = 'red'",
-                "background_direction = 'sideways'",
-            ] {
-                assert!(Config::parse(&format!("[{table}]\n{field}"), &us()).is_err());
-            }
-        }
-        for field in ["color_end = 'red'", "direction = 'sideways'"] {
-            assert!(Config::parse(&format!("[words.first_character]\n{field}"), &us()).is_err());
-        }
-        for source in ["[text]", "[words.word_starts]"] {
-            let err = Config::parse(source, &us()).unwrap_err();
-            assert!(format!("{err:#}").contains("unknown field"));
-        }
-    }
-
-    #[test]
     fn tags_go_beside_their_control_unless_placed_and_the_input_box_never_does() {
         assert_eq!(
             Config::parse("", &us()).unwrap().style.position,
@@ -2272,176 +1874,64 @@ direction = "{direction}"
     }
 
     #[test]
-    fn hint_coverage_defaults_to_half_and_round_trips_valid_percentages() {
-        assert_eq!(Config::parse("", &us()).unwrap().style.max_cover, 50);
-        for percent in [0, 25, 50, 100] {
-            let text = format!("[hints]\nmax_cover = {percent}");
-            let config = Config::parse(&text, &us()).unwrap();
-            assert_eq!(config.style.max_cover, percent);
-            let again = Config::parse(&config.render(), &us()).unwrap();
-            assert_eq!(again.style.max_cover, percent);
-        }
-        for value in ["-1", "101", "256", "0.5"] {
-            assert!(Config::parse(&format!("[hints]\nmax_cover = {value}"), &us()).is_err());
-        }
-    }
-
-    #[test]
-    fn shadow_geometry_inherits_overrides_and_round_trips() {
-        let config = Config::parse(
-            "[hints]\nshadow_offset = [-2, 5]\nshadow_size = 6\n[hints.pixels]\nshadow_offset = [4, -3]\nshadow_size = 2\n[input]\nshadow_offset = [0, 4]\nshadow_size = 3",
-            &us(),
-        ).unwrap();
-        assert_eq!(config.style.shadow_offset, [-2, 5]);
-        assert_eq!(config.style.shadow_size, 6.0);
-        assert_eq!(config.style.for_pixels().shadow_offset, [4, -3]);
-        assert_eq!(config.style.for_pixels().shadow_size, 2.0);
-        assert_eq!(config.input.style.shadow_offset, [0, 4]);
-        assert_eq!(config.input.style.shadow_size, 3.0);
-        let inherited =
-            Config::parse("[hints]\nshadow_offset = [-2, 5]\nshadow_size = 6", &us()).unwrap();
-        assert_eq!(inherited.input.style.shadow_offset, [-2, 5]);
-        assert_eq!(inherited.input.style.shadow_size, 6.0);
-        assert_eq!(inherited.style.for_pixels().shadow_offset, [-2, 5]);
-        assert_eq!(inherited.style.for_pixels().shadow_size, 6.0);
-        let again = Config::parse(&config.render(), &us()).unwrap();
-        assert_eq!(again.style, config.style);
-        assert_eq!(again.input, config.input);
-        for table in ["hints", "hints.pixels", "input"] {
-            for (field, name) in [
-                ("shadow_offset = [501, 0]", "shadow_offset"),
-                ("shadow_offset = [0, -501]", "shadow_offset"),
-                ("shadow_size = -1", "shadow_size"),
-                ("shadow_size = nan", "shadow_size"),
-                ("shadow_size = inf", "shadow_size"),
-                ("shadow_size = 101", "shadow_size"),
-            ] {
-                let error = Config::parse(&format!("[{table}]\n{field}"), &us()).unwrap_err();
-                assert!(
-                    format!("{error:#}").contains(&format!("[{table}] {name}")),
-                    "{error:#}"
-                );
-            }
-        }
-        let zero = Config::parse("[input]\nshadow_size = 0", &us()).unwrap();
-        assert_eq!(zero.input.style.shadow_size, 0.0);
-    }
-
-    #[test]
-    fn input_autohide_and_message_size_round_trip_independently() {
-        let default = Config::parse("", &us()).unwrap();
-        assert!(default.input.autohide.is_zero());
+    fn each_mode_has_one_colour_and_both_read_back_the_same() {
+        let defaults = Config::parse("", &us()).unwrap();
+        assert_eq!(defaults.hint_color, style::HINT);
+        assert_eq!(defaults.style, Style::default());
+        assert_eq!(defaults.find_color, style::FIND);
+        assert_eq!(
+            defaults.marks,
+            Marks::tinted(style::FIND, 3.0, StartMark::Off)
+        );
         let mine = Config::parse(
-            "[input]\nsize = 24\nautohide = 0\n[messages]\nsize = 12",
+            "[hints]\ncolor = \"#335\"\n[words]\ncolor = \"#f80\"\nfirst_character = \"dot\"",
             &us(),
         )
         .unwrap();
-        assert!(mine.input.autohide.is_zero());
-        assert_eq!(mine.info.size, 12.0);
-        let again = Config::parse(&mine.render(), &us()).unwrap();
-        assert_eq!(again.input, mine.input);
-        assert_eq!(again.info, mine.info);
-        for file in [
-            "[input]\nautohide = -1",
-            "[input]\nautohide = 1.5",
-            "[messages]\nsize = nan",
-            "[messages]\nsize = 0",
+        let blue = Color::rgba(0x33, 0x33, 0x55, 0xff);
+        assert_eq!(mine.style, defaults.style.clone().tinted(blue));
+        assert_eq!(
+            mine.style.text,
+            Color::rgba(0xff, 0xff, 0xff, 0xff),
+            "white on dark"
+        );
+        let orange = Color::rgba(0xff, 0x88, 0, 0xff);
+        assert_eq!(mine.marks, Marks::tinted(orange, 3.0, StartMark::Dot));
+        assert_eq!(Config::parse(&mine.render(), &us()).unwrap(), mine);
+        assert_eq!(Config::parse(&defaults.render(), &us()).unwrap(), defaults);
+    }
+
+    #[test]
+    fn the_looks_of_each_part_are_no_settings() {
+        for gone in [
+            "[hints]\nbackground = \"#fff\"",
+            "[hints]\ngradient = \"global\"",
+            "[hints]\ncase = \"lower\"",
+            "[hints.pixels]\nsize = 12",
+            "[hints.arrow]\nlength = 4",
+            "[words.matches]\nborder_width = 2",
+            "[words.first_character]\nmark = \"dot\"",
+            "[input]\nsize = 20",
+            "[input]\nprefix = \"find: \"",
+            "[messages]\nno_match_color = \"#f00\"",
+            "[messages]\nduration_ms = 2000",
         ] {
-            assert!(Config::parse(file, &us()).is_err(), "{file}");
+            assert!(Config::parse(gone, &us()).is_err(), "{gone}");
         }
     }
 
     #[test]
-    fn text_input_has_its_own_theme_and_inherits_the_hint_font() {
-        let config = Config::parse(
-            "[hints]\nfont = 'serif'\nsize = 22\ntext = '#123456'\nposition = 'top-right'\noffset = [3, 4]",
-            &us(),
-        ).unwrap();
-        let look = &config.input.style;
-        assert_eq!(look.font, "serif");
-        assert!((look.size - 18.0).abs() < f32::EPSILON);
-        assert_eq!(look.text, Color::rgba(0xe8, 0xdc, 0xc4, 0xff));
-        assert_eq!(look.background, Color::rgba(0x11, 0x11, 0x11, 0x90));
-        assert_eq!(look.padding, [6.0, 9.0]);
-        assert_eq!(look.radius, 12.0);
-        assert_eq!(look.border_width, 1.0);
-        assert_eq!(look.position, Position::Center);
-        assert_eq!(look.offset, [0, 0]);
-        assert!(config.input.prefix.is_empty() && config.input.suffix.is_empty());
-    }
-
-    #[test]
-    fn text_input_and_current_match_settings_round_trip_independently() {
-        let config = Config::parse(
-            r##"
-[hints]
-size = 11
-[words.matches.current]
-background = "#10203040"
-border = "#50607080"
-border_width = 2
-radius = 6
-padding = [3, 4]
-[input]
-prefix = "find \""
-suffix = '" \literal'
-font = "serif"
-size = 28
-text = "#abcdef"
-dimmed = "#778899"
-background = "#01020304"
-border = "#05060708"
-border_width = 3
-radius = 7
-padding = [8, 9]
-position = "top-right"
-offset = [-13, 17]
-"##,
-            &us(),
-        )
-        .unwrap();
-        assert_eq!(config.input.prefix, "find \"");
-        assert_eq!(config.input.style.position, Position::TopRight);
-        assert_eq!(config.input.style.offset, [-13, 17]);
-        assert_eq!(config.input.style.size, 28.0);
-        assert_eq!(config.input.style.text, Color::rgba(0xab, 0xcd, 0xef, 0xff));
-        assert_eq!(
-            config.marks.current.background,
-            Color::rgba(0x10, 0x20, 0x30, 0x40)
+    fn the_input_box_goes_where_it_is_told_but_never_beside_a_target() {
+        let config = Config::parse("[input]\nposition = \"top\"\noffset = [0, 40]", &us()).unwrap();
+        assert_eq!(config.input.style.position, Position::Top);
+        assert_eq!(config.input.style.offset, [0, 40]);
+        assert_eq!(config.input.style.font, config.style.font, "the tags' font");
+        assert_eq!(Config::parse(&config.render(), &us()).unwrap(), config);
+        let err = format!(
+            "{:#}",
+            Config::parse("[input]\nposition = \"auto\"", &us()).unwrap_err()
         );
-        assert_eq!(
-            config.marks.current.border,
-            Color::rgba(0x50, 0x60, 0x70, 0x80)
-        );
-        assert_eq!(config.marks.current.padding, [3.0, 4.0]);
-        assert_eq!(config.style.size, 11.0);
-        let again = Config::parse(&config.render(), &us()).unwrap();
-        assert_eq!(again.input, config.input);
-        assert_eq!(again.marks, config.marks);
-    }
-
-    #[test]
-    fn invalid_text_input_settings_fail_before_the_keyboard_grab() {
-        for (field, expected) in [
-            ("size = nan", "[input] size"),
-            ("size = 0", "[input] size"),
-            ("font = ''", "[input] font"),
-            ("padding = [-1, 2]", "[input] padding"),
-            ("radius = inf", "[input] radius"),
-            ("border_width = -1", "[input] border_width"),
-            ("offset = [501, 0]", "[input] offset"),
-            ("background = 'red'", "isn't a colour"),
-            ("position = 'nowhere'", "unknown variant"),
-            ("colour = '#ffffff'", "unknown field"),
-            (r#"prefix = "line\nline""#, "single-line"),
-            (r#"suffix = "\t""#, "single-line"),
-        ] {
-            let error = Config::parse(&format!("[input]\n{field}"), &us()).unwrap_err();
-            assert!(
-                format!("{error:#}").contains(expected),
-                "{field}: {error:#}"
-            );
-        }
+        assert!(err.contains("auto is for tags"), "{err}");
     }
 
     #[test]
@@ -2596,204 +2086,6 @@ offset = [-13, 17]
             "[pointer]\nafter = \"leave\"",
         ] {
             assert!(Config::parse(old, &us()).is_err(), "{old}");
-        }
-    }
-
-    #[test]
-    fn arrows_inherit_colors_and_reject_removed_settings() {
-        let config = Config::parse("[hints]\ntext = \"#123456\"", &us()).unwrap();
-        assert_eq!(
-            config.style.arrow.colors(&config.style),
-            (config.style.background, config.style.border)
-        );
-        let again = Config::parse(&config.render(), &us()).unwrap();
-        assert_eq!(again.style, config.style);
-        let set = Config::parse(
-            "[hints.arrow]\ncolor = \"#ff0000\"\nlength = 5\noutline_width = 0",
-            &us(),
-        )
-        .unwrap();
-        assert_eq!(
-            set.style.arrow.colors(&set.style).0,
-            Color::rgba(0xff, 0, 0, 0xff)
-        );
-        assert_eq!(
-            Config::parse(&set.render(), &us()).unwrap().style,
-            set.style
-        );
-        for field in ["dot", "line", "width", "radius"] {
-            let err = Config::parse(&format!("[hints.arrow]\n{field} = 1"), &us()).unwrap_err();
-            assert!(
-                format!("{err:#}").contains("unknown field"),
-                "{field}: {err:#}"
-            );
-        }
-        let err = Config::parse("[hints.arrow]\nlength = -1", &us()).unwrap_err();
-        assert!(format!("{err:#}").contains("[hints.arrow] length"));
-    }
-
-    #[test]
-    fn the_input_box_is_input_and_its_old_name_still_loads() {
-        let new = Config::parse(
-            "[input]\nposition = \"top\"\nshow_typed_hints = false",
-            &us(),
-        )
-        .unwrap();
-        assert_eq!(new.input.style.position, Position::Top);
-        assert!(!new.input.hints);
-        assert!(
-            Config::parse("", &us()).unwrap().input.hints,
-            "on by default"
-        );
-        let err = |text: &str| format!("{:#}", Config::parse(text, &us()).unwrap_err());
-        assert!(err("[input]\nsize = 0").contains("[input] size"));
-        assert!(err("[input]\nfade = 100").contains("unknown field"));
-    }
-
-    #[test]
-    fn info_shows_every_message_unless_told_and_round_trips() {
-        let info = Config::parse("", &us()).unwrap().info;
-        assert_eq!(info, Info::default());
-        assert!(info.scanning && info.no_targets && info.no_match);
-        assert_eq!(info.duration, Duration::from_millis(2000));
-        let mine = Config::parse(
-            "[messages]\nscanning = false\nno_match = false\nduration_ms = 400\nno_match_color = \"#000\"\ninfo_icon = \"\"\ninfo_color = \"#123456\"",
-            &us(),
-        )
-        .unwrap();
-        assert!(!mine.info.scanning && mine.info.no_targets && !mine.info.no_match);
-        assert_eq!(mine.info.duration, Duration::from_millis(400));
-        assert_eq!(mine.info.badges.no_match.color, Color::rgba(0, 0, 0, 0xff));
-        assert_eq!(mine.info.badges.info.icon, "");
-        assert_eq!(
-            mine.info.badges.info.color,
-            Color::rgba(0x12, 0x34, 0x56, 0xff)
-        );
-        assert_eq!(mine.info.badges.help, info.badges.help);
-        let again = Config::parse(&mine.render(), &us()).unwrap();
-        assert_eq!(again.info, mine.info);
-        let err = |text: &str| format!("{:#}", Config::parse(text, &us()).unwrap_err());
-        assert!(err("[messages]\nduration_ms = 0").contains("[messages] duration_ms"));
-        assert!(err("[messages]\nposition = \"top\"").contains("unknown field"));
-    }
-
-    #[test]
-    fn case_pixel_looks_and_auto_accept_read_back_the_same() {
-        let plain = Config::parse("", &us()).unwrap();
-        assert_eq!(plain.style.case, crate::style::Case::Upper);
-        assert!(!plain.text_auto_accept, "Enter is needed unless told");
-        let mine = Config::parse(
-            "[hints]\ncase = \"lower\"\n[hints.pixels]\nborder = \"#f00\"\nsize = 11\n[words]\nauto_accept = true",
-            &us(),
-        )
-        .unwrap();
-        assert_eq!(mine.style.case, crate::style::Case::Lower);
-        assert_eq!(
-            mine.style.pixels.border,
-            Some(Color::rgba(0xff, 0, 0, 0xff))
-        );
-        assert_eq!(mine.style.for_pixels().size, 11.0);
-        assert!(mine.text_auto_accept);
-        let again = Config::parse(&mine.render(), &us()).unwrap();
-        assert_eq!(again.style, mine.style);
-        assert!(again.text_auto_accept);
-        let err = |text: &str| format!("{:#}", Config::parse(text, &us()).unwrap_err());
-        assert!(err("[hints]\ncase = \"title\"").contains("case"));
-        assert!(err("[hints.pixels]\nsize = 0").contains("[hints.pixels] size"));
-        assert!(err("[hints.pixels]\nposition = \"top\"").contains("unknown field"));
-    }
-
-    #[test]
-    fn hint_gradients_are_optional_validated_and_round_trip() {
-        use crate::style::Direction;
-
-        let plain =
-            Config::parse("[hints]\ntext = '#123456'\nbackground = '#abcdef80'", &us()).unwrap();
-        assert_eq!(plain.style.text_end, None);
-        assert_eq!(plain.style.background_end, None);
-        assert_eq!(
-            plain.style.for_pixels().text,
-            Style::default().for_pixels().text
-        );
-        let again = Config::parse(&plain.render(), &us()).unwrap();
-        assert_eq!(again.style, plain.style);
-
-        let set = Config::parse(
-            "[hints]\ntext = '#123456'\ntext_end = '#abcdef80'\ntext_direction = 'top-right'\n\
-             background = '#789abc'\nbackground_end = '#1230'\nbackground_direction = 'bottom'",
-            &us(),
-        )
-        .unwrap();
-        assert_eq!(
-            set.style.text_end,
-            Some(Color::rgba(0xab, 0xcd, 0xef, 0x80))
-        );
-        assert_eq!(
-            set.style.background_end,
-            Some(Color::rgba(0x11, 0x22, 0x33, 0))
-        );
-        assert_eq!(set.style.text_direction, Direction::TopRight);
-        assert_eq!(set.style.background_direction, Direction::Bottom);
-        assert_eq!(set.style.for_pixels().text, set.style.text);
-        assert_eq!(set.style.for_pixels().text_end, set.style.text_end);
-        let again = Config::parse(&set.render(), &us()).unwrap();
-        assert_eq!(again.style, set.style);
-        assert_eq!(again.input, set.input);
-
-        let overridden = Config::parse(
-            "[hints]\ntext_end = '#abc'\nbackground_end = '#def'\n\
-             [hints.pixels]\ntext = '#123'\nbackground = '#456'",
-            &us(),
-        )
-        .unwrap()
-        .style
-        .for_pixels();
-        assert_eq!(overridden.text_end, None);
-        assert_eq!(overridden.background_end, None);
-        for (mode, expected) in [("global", Gradient::Global), ("hint", Gradient::Hint)] {
-            let config = Config::parse(&format!("[hints]\ngradient = '{mode}'"), &us()).unwrap();
-            assert_eq!(config.style.gradient, expected);
-            assert_eq!(config.style.for_pixels().gradient, expected);
-            assert_eq!(Config::parse(&config.render(), &us()).unwrap(), config);
-        }
-        assert_eq!(
-            Config::parse("", &us()).unwrap().style.gradient,
-            Gradient::Hint
-        );
-        let invalid = Config::parse("[hints]\ngradient = 'screen'", &us()).unwrap_err();
-        assert!(format!("{invalid:#}").contains("screen"));
-        for direction in [
-            "left",
-            "right",
-            "top",
-            "bottom",
-            "top-left",
-            "top-right",
-            "bottom-left",
-            "bottom-right",
-        ] {
-            Config::parse(
-                &format!(
-                    "[hints]\ntext_direction = '{direction}'\nbackground_direction = '{direction}'"
-                ),
-                &us(),
-            )
-            .unwrap();
-        }
-        for field in ["text", "background"] {
-            let invalid_direction = format!("[hints]\n{field}_direction = 'sideways'");
-            assert!(
-                format!(
-                    "{:#}",
-                    Config::parse(&invalid_direction, &us()).unwrap_err()
-                )
-                .contains("sideways")
-            );
-            let invalid_color = format!("[hints]\n{field}_end = 'red'");
-            assert!(
-                format!("{:#}", Config::parse(&invalid_color, &us()).unwrap_err())
-                    .contains("isn't a colour")
-            );
         }
     }
 

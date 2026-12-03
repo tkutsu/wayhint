@@ -5,11 +5,11 @@
 //! The first line is a list of segments, each with its role and whether
 //! it's dimmed; the dimmed ones come first. Joined, they read as the box's
 //! first line. The raw values come too: what's typed even when the tags
-//! show it instead (`[input] show_typed_hints = false`), the armed verb, a hold.
+//! show it instead (`Input::hints` off), the armed verb, a hold.
 
 use serde::Serialize;
 
-use crate::style::{Input, Notice};
+use crate::style::Notice;
 
 /// What the box says in find mode with nothing typed: the box is always
 /// there while a run takes keys, so the mode is never a guess.
@@ -25,7 +25,7 @@ pub struct Status {
     /// `None` between rounds: while the windows are read, or a command is
     /// done.
     pub mode: Option<Mode>,
-    /// The tag letters typed, in `[hints] case`, or the text query.
+    /// The tag letters typed, in upper case, or the text query.
     pub input: String,
     /// The armed verb's name.
     pub verb: Option<&'static str>,
@@ -66,9 +66,6 @@ pub enum Role {
     Query,
     /// [`FIND`] or [`HINTS`], while nothing is typed.
     Placeholder,
-    /// `[input] prefix` and `suffix`, around the query.
-    Prefix,
-    Suffix,
 }
 
 /// Which match is current, from 1, of how many: both `None` while the
@@ -140,7 +137,7 @@ impl Status {
     }
 
     /// Text mode: `drop` while `holding`, else the armed `verb`, dimmed,
-    /// then the `query` between `[input] prefix` and `suffix`. Its
+    /// then the `query`. Its
     /// `position` goes in the info line; `None` while matches are being
     /// found. With nothing typed or armed, [`FIND`], dimmed. `query` is
     /// `None` while the windows' text is being read.
@@ -149,7 +146,6 @@ impl Status {
         holding: bool,
         query: Option<&str>,
         position: Option<(usize, usize)>,
-        input: &Input,
     ) -> Self {
         let mut segments = Vec::new();
         if holding {
@@ -170,17 +166,7 @@ impl Status {
                 query.is_none().then_some(pending)
             }
             Some(query) => {
-                let decorated = [
-                    (Role::Prefix, input.prefix.as_str()),
-                    (Role::Query, query),
-                    (Role::Suffix, input.suffix.as_str()),
-                ];
-                segments.extend(
-                    decorated
-                        .into_iter()
-                        .filter(|(_, text)| !text.is_empty())
-                        .map(|(role, text)| Segment::new(role, text, false)),
-                );
+                segments.push(Segment::new(Role::Query, query, false));
                 Some(position.map_or(pending, |(at, of)| Matches {
                     current: Some(at),
                     total: Some(of),
@@ -282,7 +268,6 @@ impl Status {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::style::Style;
 
     fn roles(status: &Status) -> Vec<(Role, &str, bool)> {
         status
@@ -337,36 +322,26 @@ mod tests {
 
     #[test]
     fn text_mode_reads_then_counts() {
-        let input = Input {
-            prefix: "find [".into(),
-            suffix: "]".into(),
-            ..Input::new(&Style::default())
-        };
-        let reading = Status::text(Some("double"), false, None, None, &input);
+        let reading = Status::text(Some("double"), false, None, None);
         assert_eq!(reading.line(), Some(("double ".into(), 7)));
         assert_eq!(reading.info, None, "nothing typed yet");
         assert!(reading.matches.unwrap().pending);
-        let holding = Status::text(Some("double"), true, Some(""), None, &input);
+        let holding = Status::text(Some("double"), true, Some(""), None);
         assert_eq!(
             holding.line(),
             Some(("drop ".into(), 5)),
             "drop beats a verb"
         );
         assert!(holding.holding);
-        let empty = Status::text(None, false, Some(""), Some((0, 0)), &input);
+        let empty = Status::text(None, false, Some(""), Some((0, 0)));
         assert_eq!(empty.line(), Some((FIND.into(), FIND.chars().count())));
         assert_eq!(empty.matches, None, "nothing typed, nothing counted");
-        let found = Status::text(Some("double"), false, Some("αλλ"), Some((1, 2)), &input);
+        let found = Status::text(Some("double"), false, Some("αλλ"), Some((1, 2)));
         assert_eq!(
             roles(&found),
-            [
-                (Role::Verb, "double ", true),
-                (Role::Prefix, "find [", false),
-                (Role::Query, "αλλ", false),
-                (Role::Suffix, "]", false),
-            ]
+            [(Role::Verb, "double ", true), (Role::Query, "αλλ", false),]
         );
-        assert_eq!(found.input, "αλλ", "decorations are display only");
+        assert_eq!(found.input, "αλλ");
         assert_eq!(found.info, Some(Message::new(Notice::Info, "match 1 of 2")));
         assert_eq!(
             found.matches,
@@ -376,8 +351,8 @@ mod tests {
                 pending: false
             })
         );
-        let finding = Status::text(None, false, Some("αλλ"), None, &input);
-        assert_eq!(finding.line().unwrap().0, "find [αλλ]");
+        let finding = Status::text(None, false, Some("αλλ"), None);
+        assert_eq!(finding.line().unwrap().0, "αλλ");
         assert_eq!(
             finding.info,
             Some(Message::new(Notice::Info, "finding matches"))
@@ -391,20 +366,10 @@ mod tests {
             }),
             "unknown counts are null, not zero"
         );
-        let plain = Status::text(
-            None,
-            false,
-            Some("x"),
-            Some((0, 0)),
-            &Input::new(&Style::default()),
-        );
-        assert_eq!(
-            roles(&plain),
-            [(Role::Query, "x", false)],
-            "no empty decorations"
-        );
+        let plain = Status::text(None, false, Some("x"), Some((0, 0)));
+        assert_eq!(roles(&plain), [(Role::Query, "x", false)]);
         assert_eq!(plain.info, Some(Message::new(Notice::Info, "0 matches")));
-        let single = Status::text(None, false, Some("x"), Some((1, 1)), &input);
+        let single = Status::text(None, false, Some("x"), Some((1, 1)));
         assert_eq!(single.info, Some(Message::new(Notice::Info, "1 match")));
         let json = serde_json::to_value(&found).unwrap();
         assert_eq!(json["info"]["kind"], "info");

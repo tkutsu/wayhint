@@ -27,7 +27,7 @@ hl.bind("SUPER + W", hl.dsp.exec_cmd("wayhint"))
 ## Make apps visible
 
 wayhint reads the accessibility tree that screen readers use. Apps that hide
-theirs still get hints, guessed from their pixels and drawn in teal.
+theirs still get hints, guessed from their pixels.
 
 | App | Setup |
 |---|---|

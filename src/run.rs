@@ -740,7 +740,7 @@ fn scan(
     Ok((stack, scanned))
 }
 
-/// Shows `scanning` alone, in the input box, if `[messages] scanning` says to:
+/// Shows `scanning` alone, in the input box:
 /// a round's first scan is slow, with no tags up yet.
 fn say_scanning(overlay: &mut Overlay, config: &Config) {
     if config.info.scanning {

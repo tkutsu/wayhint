@@ -427,12 +427,12 @@ fn input_of(key: Key, mods: Mods, config: &Config) -> Option<Input> {
     }
 }
 
-/// The tags still possible after what's been typed, in `[hints] case`,
+/// The tags still possible after what's been typed, in upper case,
 /// and the input box.
 ///
 /// The input box names the armed verb, dimmed, or `drop` while a hold
 /// keeps a button down: a verb with no key (`--verb`) and bare Enter, which
-/// uses no tag, show nowhere else. With `[input] show_typed_hints`, the letters typed
+/// uses no tag, show nowhere else. With `Input::hints`, the letters typed
 /// follow it there, and the tags keep only the letters still to type.
 /// Without, each tag reads as the whole command: everything typed so far,
 /// dimmed, then the letters still to type. So an armed verb's key goes in
@@ -448,7 +448,6 @@ fn input_of(key: Key, mods: Mods, config: &Config) -> Option<Input> {
 ///
 fn frame(selector: &Selector, config: &Config, scene: &Scene, said: &Said) -> Frame {
     let letters = config.alphabet.letters();
-    let style = &config.style;
     let hints = config.input.hints;
     let prefix = selector
         .armed()
@@ -469,7 +468,7 @@ fn frame(selector: &Selector, config: &Config, scene: &Scene, said: &Said) -> Fr
             selector.matches(label) && available(target, selector, scene.holding)
         })
         .collect();
-    let letter = |&i: &usize| style.case.of(letters[i].label);
+    let letter = |&i: &usize| crate::style::upper(letters[i].label);
     let tags: Vec<Tag> = open
         .iter()
         .map(|(label, target)| {
@@ -563,13 +562,13 @@ pub fn available(target: &Target, command: &Selector, holding: bool) -> bool {
 
 /// The input box with the tags up: the armed verb's name, dimmed, or
 /// `drop` while a hold keeps a button down (whatever comes next lets go),
-/// then, with `[input] show_typed_hints`, the letters typed so far.
+/// then, with `Input::hints`, the letters typed so far.
 fn status(selector: &Selector, config: &Config, holding: bool) -> Status {
     let letters = config.alphabet.letters();
     let typed = selector
         .typed()
         .iter()
-        .map(|&i| config.style.case.of(letters[i].label))
+        .map(|&i| crate::style::upper(letters[i].label))
         .collect();
     Status::tags(
         typed,
@@ -955,7 +954,7 @@ mod tests {
     }
 
     #[test]
-    fn tags_take_the_case_and_say_which_came_in_pixels() {
+    fn tags_are_upper_case_and_say_which_came_in_pixels() {
         let tree = Target {
             object: Some(crate::desktop::tree::ObjectId {
                 bus: ":1.7".into(),
@@ -996,7 +995,6 @@ mod tests {
         };
         let pair = |a: &str, b: &str| [(a.to_owned(), false), (b.to_owned(), true)];
         assert_eq!(tags(""), pair("A", "B"));
-        assert_eq!(tags("[hints]\ncase = \"lower\""), pair("a", "b"));
     }
 
     #[test]
@@ -1111,14 +1109,17 @@ mod tests {
             targets: &targets,
             holding,
         };
-        let shown = |extra: &str, holding| {
-            let config = Config::parse(
+        // `hints`: typed letters leave the tags for the input box, as
+        // they always do in a run; off, they stay on the tags.
+        let shown = |extra: &str, holding, hints| {
+            let mut config = Config::parse(
                 &format!(
                     "[keys]\nalphabet = \"ab\"\ndefault_action = \"left\"\nright = \",\"\n{extra}"
                 ),
                 &crate::keys::Layout::named("us", ""),
             )
             .unwrap();
+            config.input.hints = hints;
             let mut selector = Selector::new(3, 2, Action::Left);
             selector.press(Input::Letter(0, Mods::NONE));
             selector.press(Input::Verb(Action::Right, Mods::NONE));
@@ -1129,19 +1130,19 @@ mod tests {
             (tags, frame.status.line())
         };
         let owned = |text: &str, typed| (text.to_owned(), typed);
-        let (tags, input) = shown("", false);
+        let (tags, input) = shown("", false, true);
         assert_eq!(tags, [owned("A", 0), owned("B", 0)], "only what's left");
         assert_eq!(input, Some(owned("right A", 6)), "the verb dimmed");
-        let (tags, input) = shown("[input]\nshow_typed_hints = false", false);
+        let (tags, input) = shown("", false, false);
         assert_eq!(
             tags,
             [owned(",AA", 2), owned(",AB", 2)],
             "the whole command, typed keys dimmed"
         );
         assert_eq!(input, Some(owned("right", 5)));
-        let (_, input) = shown("[input]\nvisible = false", false);
+        let (_, input) = shown("[input]\nvisible = false", false, true);
         assert_eq!(input, Some(owned("right A", 6)), "drawn or not");
-        let (_, input) = shown("", true);
+        let (_, input) = shown("", true, true);
         assert_eq!(
             input,
             Some(owned("drop A", 5)),
@@ -1195,11 +1196,8 @@ mod tests {
         let help = info(&targets, &Said::Help).unwrap();
         assert_eq!(help.kind, Notice::Help);
         assert!(help.text.contains("Esc\tleave"), "{}", help.text);
-        let quiet = Config::parse(
-            "[messages]\nno_targets = false",
-            &crate::keys::Layout::named("us", ""),
-        )
-        .unwrap();
+        let mut quiet = Config::parse("", &crate::keys::Layout::named("us", "")).unwrap();
+        quiet.info.no_targets = false;
         let frame = frame(&selector, &quiet, &scene(&[]), &Said::Nothing);
         assert_eq!(frame.status.info, None, "turned off");
     }

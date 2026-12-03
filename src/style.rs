@@ -4,10 +4,7 @@
 //! holds what you change. Opacity is each colour's alpha: a translucent
 //! background with solid text is `background = "#1e1e2ef0"`.
 
-use std::{
-    fmt::{self, Write as _},
-    time::Duration,
-};
+use std::{fmt, time::Duration};
 
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
@@ -33,7 +30,26 @@ impl Color {
     pub const fn rgba(r: u8, g: u8, b: u8, a: u8) -> Self {
         Self { r, g, b, a }
     }
+
+    /// This colour at opacity `a`.
+    pub const fn alpha(self, a: u8) -> Self {
+        Self { a, ..self }
+    }
+
+    /// Whether dark text reads better on it than light: its perceived
+    /// brightness is over half.
+    fn light(self) -> bool {
+        let [r, g, b] = [self.r, self.g, self.b].map(f32::from);
+        0.2126 * r + 0.7152 * g + 0.0722 * b > 127.5
+    }
 }
+
+/// Find mode's colour, `[words] color`: the matches, the words' first
+/// letters and the input box's border.
+pub const FIND: Color = Color::rgba(0x94, 0xe2, 0xd5, 0xff);
+
+/// Hint mode's colour, `[hints] color`: the tags and the input box's border.
+pub const HINT: Color = Color::rgba(0xf5, 0xe8, 0x73, 0xff);
 
 impl TryFrom<String> for Color {
     type Error = String;
@@ -130,7 +146,7 @@ impl Position {
     }
 
     /// As the config writes it: `"bottom-right"`.
-    const fn name(self) -> &'static str {
+    pub const fn name(self) -> &'static str {
         match self {
             Self::Auto => "auto",
             Self::TopLeft => "top-left",
@@ -149,27 +165,10 @@ impl Position {
 /// The farthest `[hints] offset` moves a tag, either way, in px.
 const OFFSET: i32 = 500;
 
-/// Where hint gradients start and end: the monitor, or each tag's box.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Gradient {
-    Global,
-    #[default]
-    Hint,
-}
-
-impl Gradient {
-    const fn name(self) -> &'static str {
-        match self {
-            Self::Global => "global",
-            Self::Hint => "hint",
-        }
-    }
-}
-
-/// The direction from a gradient's first colour to its second.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
+/// The direction from a gradient's first colour to its second. A drawing
+/// primitive: the defaults use two, the renderer's tests every one.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+#[allow(dead_code)]
 pub enum Direction {
     Left,
     #[default]
@@ -183,19 +182,6 @@ pub enum Direction {
 }
 
 impl Direction {
-    const fn name(self) -> &'static str {
-        match self {
-            Self::Left => "left",
-            Self::Right => "right",
-            Self::Top => "top",
-            Self::Bottom => "bottom",
-            Self::TopLeft => "top-left",
-            Self::TopRight => "top-right",
-            Self::BottomLeft => "bottom-left",
-            Self::BottomRight => "bottom-right",
-        }
-    }
-
     /// Start and end in fractions of the gradient's width and height.
     pub const fn ends(self) -> ((f32, f32), (f32, f32)) {
         match self {
@@ -211,36 +197,14 @@ impl Direction {
     }
 }
 
-/// Keep an omitted endpoint solid when effective settings are read back.
-fn render_gradient(
-    out: &mut String,
-    name: &str,
-    direction_name: &str,
-    start: Color,
-    end: Option<Color>,
-    direction: Direction,
-) {
-    match end {
-        Some(color) => {
-            let _ = writeln!(out, "{name}_end = \"{color}\"");
-        }
-        None => {
-            let _ = writeln!(out, "# {name}_end = \"{start}\"   # unset: solid colour");
-        }
-    }
-    let _ = writeln!(out, "{direction_name} = \"{}\"", direction.name());
-}
-
 /// The `[hints]` table. `#[serde(default)]` fills every missing field from
 /// `Style::default()`, and `deny_unknown_fields` rejects `colour = ...`.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[derive(Debug, Clone, PartialEq)]
 pub struct Style {
     /// A fontconfig pattern, as `fc-match` takes it: `"Inter:bold"`.
     pub font: String,
     /// Text size in px.
     pub size: f32,
-    pub gradient: Gradient,
     pub text: Color,
     /// A second colour enables a gradient on hint letters.
     pub text_end: Option<Color>,
@@ -270,135 +234,23 @@ pub struct Style {
     pub max_cover: u8,
     /// Moves every tag from its position, right then down, in px.
     pub offset: [i32; 2],
-    /// The letters' case on the tags.
-    pub case: Case,
-    /// The tiny arrow toward a tag's target: `[hints.arrow]`.
+    /// The tiny arrow toward a tag's target.
     pub arrow: Arrow,
-    /// How tags found in a window's pixels differ: `[hints.pixels]`.
-    pub pixels: Look,
 }
 
-/// Which case tags are drawn in: `[hints] case`. The keys are the same
-/// either way.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "lowercase")]
-pub enum Case {
-    #[default]
-    Upper,
-    Lower,
-}
-
-impl Case {
-    /// `letter` in this case, when that's one character (`ß` upper is
-    /// `SS`, which would make a tag longer than the keys that type it).
-    pub fn of(self, letter: char) -> char {
-        fn one(letter: char, mut cased: impl Iterator<Item = char>) -> char {
-            match (cased.next(), cased.next()) {
-                (Some(c), None) => c,
-                _ => letter,
-            }
-        }
-        match self {
-            Self::Upper => one(letter, letter.to_uppercase()),
-            Self::Lower => one(letter, letter.to_lowercase()),
-        }
-    }
-
-    const fn name(self) -> &'static str {
-        match self {
-            Self::Upper => "upper",
-            Self::Lower => "lower",
-        }
-    }
-}
-
-/// The letters of tags found in pixels, unless `[hints.pixels] text` sets
-/// them: dark teal, legible on the default yellow background.
-const PIXELS_TEXT: Color = Color::rgba(0x15, 0x5e, 0x63, 0xff);
-
-/// A table that changes part of `[hints]` for one kind of tag:
-/// `[hints.pixels]` for tags found in a window's pixels, which are guesses
-/// and miss more often than tags from the accessibility tree. Unset fields
-/// are `[hints]`'s, but for solid letters, which have a colour of their own.
-/// A hint gradient is shared; setting this table's text or background makes
-/// that part solid instead.
-#[derive(Debug, Default, Clone, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
-pub struct Look {
-    pub font: Option<String>,
-    pub size: Option<f32>,
-    pub text: Option<Color>,
-    pub dimmed: Option<Color>,
-    pub verb: Option<Color>,
-    pub background: Option<Color>,
-    pub border: Option<Color>,
-    pub shadow: Option<Color>,
-    pub shadow_offset: Option<[i32; 2]>,
-    pub shadow_size: Option<f32>,
-    pub border_width: Option<f32>,
-    pub radius: Option<f32>,
-    pub padding: Option<[f32; 2]>,
-}
-
-impl Look {
-    /// The table as TOML, for `wayhint config`, under `header`. An unset
-    /// field is written commented out, as the value it has now (`now`):
-    /// `[hints]`'s, or the letters' own colour.
-    fn render(&self, header: &str, now: &Style) -> String {
-        let mut out = format!("\n{header}\n");
-        let quote = crate::config::quote;
-        let [pad_y, pad_x] = now.padding;
-        let color = |c: Color| format!("\"{c}\"");
-        for (name, set, value) in [
-            ("font", self.font.is_some(), quote(&now.font)),
-            ("size", self.size.is_some(), now.size.to_string()),
-            ("text", self.text.is_some(), color(now.text)),
-            ("dimmed", self.dimmed.is_some(), color(now.dimmed)),
-            ("verb", self.verb.is_some(), color(now.verb)),
-            (
-                "background",
-                self.background.is_some(),
-                color(now.background),
-            ),
-            ("border", self.border.is_some(), color(now.border)),
-            ("shadow", self.shadow.is_some(), color(now.shadow)),
-            (
-                "shadow_offset",
-                self.shadow_offset.is_some(),
-                format!("[{}, {}]", now.shadow_offset[0], now.shadow_offset[1]),
-            ),
-            (
-                "shadow_size",
-                self.shadow_size.is_some(),
-                now.shadow_size.to_string(),
-            ),
-            (
-                "border_width",
-                self.border_width.is_some(),
-                now.border_width.to_string(),
-            ),
-            ("radius", self.radius.is_some(), now.radius.to_string()),
-            (
-                "padding",
-                self.padding.is_some(),
-                format!("[{pad_y}, {pad_x}]"),
-            ),
-        ] {
-            let _ = match (set, name) {
-                (true, _) => writeln!(out, "{name} = {value}"),
-                (false, "text") => {
-                    writeln!(out, "# {name} = {value}   # unset: this table's default")
-                }
-                (false, _) => writeln!(out, "# {name} = {value}   # unset: [hints]'s"),
-            };
-        }
-        out
+/// `letter` in upper case, as the tags show it, when that's one character
+/// (`ß` upper is `SS`, which would make a tag longer than the keys that
+/// type it).
+pub fn upper(letter: char) -> char {
+    let mut cased = letter.to_uppercase();
+    match (cased.next(), cased.next()) {
+        (Some(c), None) => c,
+        _ => letter,
     }
 }
 
 /// A short arrow from a hint toward its target.
-#[derive(Debug, Clone, Copy, PartialEq, Serialize, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Arrow {
     pub color: Option<Color>,
     pub outline: Option<Color>,
@@ -425,40 +277,6 @@ impl Arrow {
             self.outline.unwrap_or(style.border),
         )
     }
-
-    fn validate(&self) -> Result<()> {
-        for (name, value) in [
-            ("length", self.length),
-            ("outline_width", self.outline_width),
-        ] {
-            if !(0.0..=50.0).contains(&value) {
-                bail!("[hints.arrow] {name}: {value} px is outside 0-50");
-            }
-        }
-        Ok(())
-    }
-
-    /// Preserve inheritance when printing a config that can be read again.
-    fn render(&self, style: &Style) -> String {
-        let (color, outline) = self.colors(style);
-        let mut out = String::from("\n[hints.arrow]\n");
-        for (name, set, now, from) in [
-            ("color", self.color, color, "background"),
-            ("outline", self.outline, outline, "border"),
-        ] {
-            match set {
-                Some(color) => {
-                    let _ = writeln!(out, "{name} = \"{color}\"");
-                }
-                None => {
-                    let _ = writeln!(out, "# {name} = \"{now}\"   # follows hints.{from}");
-                }
-            }
-        }
-        let _ = writeln!(out, "length = {}", self.length);
-        let _ = writeln!(out, "outline_width = {}", self.outline_width);
-        out
-    }
 }
 
 impl Default for Style {
@@ -466,16 +284,16 @@ impl Default for Style {
         Self {
             font: "sans-serif:bold".into(),
             size: 11.0,
-            gradient: Gradient::Hint,
+            // The colours below come from `HINT`, through `tinted`.
             text: Color::rgba(0, 0, 0, 0xff),
             text_end: None,
             text_direction: Direction::default(),
             dimmed: Color::rgba(0, 0, 0, 0x66),
             verb: Color::rgba(0x9a, 0x34, 0x12, 0xff),
-            background: Color::rgba(0xff, 0xff, 0xc2, 0xff),
-            background_end: Some(Color::rgba(0xf5, 0xe8, 0x73, 0xff)),
+            background: HINT,
+            background_end: None,
             background_direction: Direction::Bottom,
-            border: Color::rgba(0x85, 0x86, 0x5b, 0xff),
+            border: HINT,
             shadow: Color::rgba(0, 0, 0, 0x40),
             shadow_offset: [0, 2],
             shadow_size: 3.0,
@@ -485,10 +303,9 @@ impl Default for Style {
             position: Position::default(),
             max_cover: 50,
             offset: [0, 0],
-            case: Case::default(),
             arrow: Arrow::default(),
-            pixels: Look::default(),
         }
+        .tinted(HINT)
     }
 }
 
@@ -501,41 +318,24 @@ impl Style {
                 self.max_cover
             );
         }
-        self.validate_table("hints")?;
-        self.for_pixels().validate_table("hints.pixels")
+        self.validate_table("hints")
     }
 
-    /// The look of tags found in pixels: this one, with `[hints.pixels]`
-    /// over it.
-    pub fn for_pixels(&self) -> Self {
-        let text = if self.text_end.is_some() {
-            self.text
-        } else {
-            PIXELS_TEXT
-        };
-        self.with(&self.pixels, text)
-    }
-
-    /// This look with `p`'s fields over it, the letters in `text` unless
-    /// `p` sets them.
-    fn with(&self, p: &Look, text: Color) -> Self {
+    /// Tags in `accent`, `[hints] color`: shaded from a paler top down to
+    /// the accent, outlined in a darker shade, with black or white letters,
+    /// whichever reads on it.
+    pub fn tinted(self, accent: Color) -> Self {
+        let pale = |c: u8| c + (255 - c) / 5 * 3;
+        let dark = |c: u8| c / 2;
+        let ink = if accent.light() { 0 } else { 0xff };
         Self {
-            font: p.font.clone().unwrap_or_else(|| self.font.clone()),
-            size: p.size.unwrap_or(self.size),
-            text: p.text.unwrap_or(text),
-            text_end: self.text_end.filter(|_| p.text.is_none()),
-            dimmed: p.dimmed.unwrap_or(self.dimmed),
-            verb: p.verb.unwrap_or(self.verb),
-            background: p.background.unwrap_or(self.background),
-            background_end: self.background_end.filter(|_| p.background.is_none()),
-            border: p.border.unwrap_or(self.border),
-            shadow: p.shadow.unwrap_or(self.shadow),
-            shadow_offset: p.shadow_offset.unwrap_or(self.shadow_offset),
-            shadow_size: p.shadow_size.unwrap_or(self.shadow_size),
-            border_width: p.border_width.unwrap_or(self.border_width),
-            radius: p.radius.unwrap_or(self.radius),
-            padding: p.padding.unwrap_or(self.padding),
-            ..self.clone()
+            background: Color::rgba(pale(accent.r), pale(accent.g), pale(accent.b), accent.a),
+            background_end: Some(accent),
+            background_direction: Direction::Bottom,
+            border: Color::rgba(dark(accent.r), dark(accent.g), dark(accent.b), accent.a),
+            text: Color::rgba(ink, ink, ink, 0xff),
+            dimmed: Color::rgba(ink, ink, ink, 0x66),
+            ..self
         }
     }
 
@@ -569,111 +369,7 @@ impl Style {
         if self.font.trim().is_empty() {
             bail!("[{table}] font: empty");
         }
-        self.arrow.validate()
-    }
-
-    /// The table as TOML, `[hints.arrow]` and `[hints.pixels]` too, for
-    /// `wayhint config`.
-    pub fn render(&self) -> String {
-        format!(
-            "{}max_cover = {}   # maximum percent of a neighbouring target or hint's area; default 50\n{}case = \"{}\"   # the tags' letters: upper or lower\n{}{}",
-            self.render_table(
-                "hints",
-                "on the target: auto (beside it, within max_cover), or "
-            ),
-            self.max_cover,
-            self.render_gradients(),
-            self.case.name(),
-            self.arrow.render(self),
-            self.pixels.render(
-                "[hints.pixels]   # tags found in a window's pixels: guesses; unset fields are [hints]'s",
-                &self.for_pixels(),
-            ),
-        )
-    }
-
-    /// Optional hint gradients stay unset when the config is printed and read again.
-    fn render_gradients(&self) -> String {
-        let mut out = format!(
-            "gradient = \"{}\"   # global: across the monitor; hint: inside each tag\n",
-            self.gradient.name()
-        );
-        for (name, start, end, direction) in [
-            ("text", self.text, self.text_end, self.text_direction),
-            (
-                "background",
-                self.background,
-                self.background_end,
-                self.background_direction,
-            ),
-        ] {
-            render_gradient(
-                &mut out,
-                name,
-                &format!("{name}_direction"),
-                start,
-                end,
-                direction,
-            );
-        }
-        out
-    }
-
-    /// A complete look under its owning table, for `wayhint config`.
-    fn render_table(&self, table: &str, anchor: &str) -> String {
-        let mut out = format!("[{table}]\n");
-        let _ = writeln!(
-            out,
-            "font = {}   # a fontconfig pattern, as fc-match takes it",
-            crate::config::quote(&self.font)
-        );
-        let _ = writeln!(out, "size = {}", self.size);
-        for (name, color, what) in [
-            ("text", self.text, ""),
-            ("dimmed", self.dimmed, "   # typed letters, a placeholder"),
-            (
-                "verb",
-                self.verb,
-                "   # an armed verb's key or name, and drop",
-            ),
-            ("background", self.background, ""),
-            ("border", self.border, ""),
-            (
-                "shadow",
-                self.shadow,
-                "   # soft shadow; zero alpha disables it",
-            ),
-        ] {
-            let _ = writeln!(out, "{name} = \"{color}\"{what}");
-        }
-        let _ = writeln!(out, "border_width = {}", self.border_width);
-        let _ = writeln!(
-            out,
-            "shadow_offset = [{}, {}]   # right, down in logical pixels",
-            self.shadow_offset[0], self.shadow_offset[1]
-        );
-        let _ = writeln!(
-            out,
-            "shadow_size = {}   # outward fade distance; 0 gives a hard edge",
-            self.shadow_size
-        );
-        let _ = writeln!(out, "radius = {}", self.radius);
-        let _ = writeln!(
-            out,
-            "padding = [{}, {}]   # vertical, horizontal",
-            self.padding[0], self.padding[1]
-        );
-        let _ = writeln!(
-            out,
-            "position = \"{}\"   # {anchor}center, top, bottom, left, right, or a corner as top-left",
-            self.position.name()
-        );
-        let _ = writeln!(
-            out,
-            "offset = [{}, {}]   # px from there, right and down",
-            self.offset[0], self.offset[1]
-        );
-        out
+        Ok(())
     }
 }
 
@@ -690,8 +386,6 @@ pub struct Input {
     pub autohide: Duration,
     /// Whether typed tag letters show here, and leave the tags.
     pub hints: bool,
-    pub prefix: String,
-    pub suffix: String,
     pub style: Style,
 }
 
@@ -702,8 +396,6 @@ impl Input {
             visible: true,
             hints: true,
             autohide: Duration::ZERO,
-            prefix: String::new(),
-            suffix: String::new(),
             style: Style {
                 size: 18.0,
                 text: Color::rgba(0xe8, 0xdc, 0xc4, 0xff),
@@ -719,26 +411,6 @@ impl Input {
                 ..tags.clone()
             },
         }
-    }
-
-    /// The resolved box as editable TOML.
-    pub fn render(&self) -> String {
-        let look = self.style.render_table("input", "on the screen: ");
-        let (header, fields) = look.split_once('\n').unwrap();
-        let quote = crate::config::quote;
-        format!(
-            "\n{header}   # what's typed, and [messages]'s messages under it\n\
-             visible = {}   # false: not drawn, still sent to a listener such as a bar\n\
-             autohide = {}   # seconds without typing; 0 disables hiding\n\
-             show_typed_hints = {}   # typed tag letters show here, and leave the tags\n\
-             prefix = {}   # before the query, as \"find: \"\n\
-             suffix = {}   # after the query, before the match count\n{fields}",
-            self.visible,
-            self.autohide.as_secs(),
-            self.hints,
-            quote(&self.prefix),
-            quote(&self.suffix),
-        )
     }
 }
 
@@ -775,14 +447,12 @@ pub struct Info {
     /// A key that matches no tag, or a character no text: the key is
     /// dropped, and the box says so.
     pub no_match: bool,
-    /// Legacy timeout, kept for configuration compatibility; errors follow their condition.
-    pub duration: Duration,
     /// A fontconfig pattern for the icons: a Nerd Font's symbols.
     pub icon_font: String,
     pub badges: Badges,
 }
 
-/// A message's icon, a glyph from `[messages] icon_font` (`""` for none), and
+/// A message's icon, a glyph from `Info::icon_font` (`""` for none), and
 /// the colour of the icon and the words.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Badge {
@@ -801,33 +471,39 @@ pub struct Badges {
 }
 
 impl Default for Info {
-    /// Every message on, with Font Awesome's search, ban,
-    /// times-circle and keyboard glyphs in blue, yellow, red and lavender.
+    /// Every message on, with Font Awesome's info, search, ban,
+    /// times-circle and keyboard glyphs: what went wrong in red, the rest
+    /// in the input box's own text colour.
     fn default() -> Self {
-        let badge = |icon: char, r, g, b| Badge {
+        let badge = |icon: char, color: Color| Badge {
             icon: icon.into(),
-            color: Color::rgba(r, g, b, 0xff),
+            color,
         };
+        let (says, wrong) = (Self::SAYS, Self::WRONG);
         Self {
             visible: true,
             size: 13.0,
             scanning: true,
             no_targets: true,
             no_match: true,
-            duration: Duration::from_millis(2000),
             icon_font: "Symbols Nerd Font".into(),
             badges: Badges {
-                info: badge('\u{f05a}', 0x89, 0xb4, 0xfa),
-                scanning: badge('\u{f002}', 0x89, 0xb4, 0xfa),
-                no_targets: badge('\u{f05e}', 0xf9, 0xe2, 0xaf),
-                no_match: badge('\u{f057}', 0xf3, 0x8b, 0xa8),
-                help: badge('\u{f11c}', 0xb4, 0xbe, 0xfe),
+                info: badge('\u{f05a}', says),
+                scanning: badge('\u{f002}', says),
+                no_targets: badge('\u{f05e}', wrong),
+                no_match: badge('\u{f057}', wrong),
+                help: badge('\u{f11c}', says),
             },
         }
     }
 }
 
 impl Info {
+    /// What wayhint says: the input box's text colour.
+    const SAYS: Color = Color::rgba(0xe8, 0xdc, 0xc4, 0xff);
+    /// What went wrong.
+    const WRONG: Color = Color::rgba(0xf3, 0x8b, 0xa8, 0xff);
+
     pub const fn badge(&self, notice: Notice) -> &Badge {
         match notice {
             Notice::Info => &self.badges.info,
@@ -837,45 +513,11 @@ impl Info {
             Notice::Help => &self.badges.help,
         }
     }
-
-    /// The resolved table as editable TOML.
-    pub fn render(&self) -> String {
-        let quote = crate::config::quote;
-        let mut out = format!(
-            "\n[messages]   # the input box's second line: what wayhint has to say\n\
-             visible = {}   # false: not drawn, still sent to a listener such as a bar\n\
-             size = {}   # message text and icon size in logical pixels\n\
-             scanning = {}   # once a scan takes over half a second\n\
-             no_targets = {}   # while nothing on the monitor has a tag\n\
-             no_match = {}   # report a tag key or query that matches nothing\n\
-             duration_ms = {}   # legacy setting; errors remain until resolved\n\
-             icon_font = {}   # a fontconfig pattern for the icons: a Nerd Font's symbols\n",
-            self.visible,
-            self.size,
-            self.scanning,
-            self.no_targets,
-            self.no_match,
-            self.duration.as_millis(),
-            quote(&self.icon_font),
-        );
-        let b = &self.badges;
-        for (name, badge) in [
-            ("info", &b.info),
-            ("scanning", &b.scanning),
-            ("no_targets", &b.no_targets),
-            ("no_match", &b.no_match),
-            ("help", &b.help),
-        ] {
-            let _ = writeln!(out, "{name}_icon = {}", quote(&badge.icon));
-            let _ = writeln!(out, "{name}_color = \"{}\"", badge.color);
-        }
-        out
-    }
 }
 
 /// How text mode marks a match: a translucent box over its text, which
-/// shows through. `[words.matches]` for every match, `[words.matches.current]`
-/// for the selected one.
+/// shows through: one for every match, a stronger one for the selected
+/// one (see [`Marks::tinted`]).
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Mark {
     pub background: Color,
@@ -897,30 +539,50 @@ pub struct Marks {
 }
 
 impl Marks {
-    /// The marks a file with no `[words.matches]` or `[words.first_character]` gets.
-    #[cfg(test)]
-    pub const fn new(style: &Style) -> Self {
-        let all = Mark::new(style);
+    /// Every mark in shades of `accent`, `[words] color`: a faint fill and
+    /// outline on every match, stronger on the current one, and the accent
+    /// itself on the words' first letters, as `mark` draws them. The
+    /// matches' corners round as much as the tags', `radius`.
+    pub const fn tinted(accent: Color, radius: f32, mark: StartMark) -> Self {
+        let all = Mark {
+            background: accent.alpha(0x22),
+            background_end: None,
+            background_direction: Direction::Right,
+            border: accent.alpha(0x88),
+            border_width: 1.0,
+            radius,
+            padding: [0.0, 2.0],
+        };
         Self {
             all,
-            current: all.for_current(),
-            starts: Starts::new(),
+            current: Mark {
+                background: accent.alpha(0x88),
+                border: accent.alpha(0xcc),
+                ..all
+            },
+            starts: Starts {
+                mark,
+                thickness: 1.0,
+                look: Mark {
+                    background: accent,
+                    border: accent,
+                    radius: 3.0,
+                    padding: [0.0, 1.0],
+                    ..all
+                },
+            },
         }
     }
 
-    /// The tables as TOML, each after a blank line, for `wayhint config`.
-    pub fn render(&self) -> String {
-        format!(
-            "\n{}\n{}\n{}",
-            self.all.render("words.matches"),
-            self.current.render("words.matches.current"),
-            self.starts.render(),
-        )
+    /// Find mode's own marks, the tags' `style` rounding them.
+    #[cfg(test)]
+    pub const fn new(style: &Style) -> Self {
+        Self::tinted(FIND, style.radius, StartMark::Off)
     }
 }
 
-/// How text mode marks the first letter of each word, what typing starts a
-/// match from, while nothing is typed: `[words.first_character]`.
+/// How find mode marks the first letter of each word, what typing starts a
+/// match from, while nothing is typed: `[words] first_character`.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Starts {
     pub mark: StartMark,
@@ -930,7 +592,7 @@ pub struct Starts {
     pub look: Mark,
 }
 
-/// Which mark `[words.first_character]` draws.
+/// Which mark `[words] first_character` draws.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Deserialize)]
 #[serde(rename_all = "lowercase")]
 pub enum StartMark {
@@ -941,192 +603,70 @@ pub enum StartMark {
     Dot,
 }
 
-impl Starts {
-    /// Off; when enabled, teal with a 1 px underline height or dot diameter.
-    pub const fn new() -> Self {
-        Self {
-            mark: StartMark::Off,
-            thickness: 1.0,
-            look: Mark {
-                background: Color::rgba(0x94, 0xe2, 0xd5, 0xff),
-                background_end: None,
-                background_direction: Direction::Right,
-                border: Color::rgba(0x89, 0xb4, 0xfa, 0xff),
-                border_width: 1.0,
-                radius: 3.0,
-                padding: [0.0, 1.0],
-            },
-        }
-    }
-
-    pub fn validate(&self) -> Result<()> {
-        if !(0.5..=20.0).contains(&self.thickness) {
-            bail!(
-                "[words.first_character] thickness: {} px is outside 0.5-20",
-                self.thickness
-            );
-        }
-        self.look.validate("words.first_character")
-    }
-
-    /// The table as TOML, for `wayhint config`.
-    fn render(&self) -> String {
-        let mark = match self.mark {
-            StartMark::Off => "off",
-            StartMark::Underline => "underline",
-            StartMark::Box => "box",
-            StartMark::Dot => "dot",
-        };
-        let mut out = format!(
-            "[words.first_character]   # the first character of each word, while nothing is typed\n\
-             mark = \"{mark}\"   # off, underline, box or dot\n\
-             color = \"{}\"\n",
-            self.look.background,
-        );
-        render_gradient(
-            &mut out,
-            "color",
-            "direction",
-            self.look.background,
-            self.look.background_end,
-            self.look.background_direction,
-        );
-        let _ = writeln!(
-            out,
-            "thickness = {}   # underline height or dot diameter, in px",
-            self.thickness,
-        );
-        self.look.render_shape(&mut out);
-        out
-    }
-}
-
-impl Mark {
-    /// A faint teal fill and outline, close to the matched text.
-    pub const fn new(style: &Style) -> Self {
-        Self {
-            background: Color::rgba(0x94, 0xe2, 0xd5, 0x22),
-            background_end: None,
-            background_direction: Direction::Right,
-            border: Color::rgba(0x94, 0xe2, 0xd5, 0x88),
-            border_width: 1.0,
-            radius: style.radius,
-            padding: [0.0, 2.0],
-        }
-    }
-
-    /// The current match has a stronger teal fill and outline.
-    pub const fn for_current(self) -> Self {
-        Self {
-            background: Color::rgba(0x94, 0xe2, 0xd5, 0x88),
-            border: Color::rgba(0x94, 0xe2, 0xd5, 0xcc),
-            ..self
-        }
-    }
-
-    /// The lengths serde can't check by type alone; `table` names where
-    /// they came from.
-    pub fn validate(&self, table: &str) -> Result<()> {
-        let lengths = [
-            ("border_width", self.border_width),
-            ("radius", self.radius),
-            ("padding", self.padding[0]),
-            ("padding", self.padding[1]),
-        ];
-        for (name, value) in lengths {
-            if !(0.0..=100.0).contains(&value) {
-                bail!("[{table}] {name}: {value} px is outside 0-100");
-            }
-        }
-        Ok(())
-    }
-
-    /// The table as TOML, under `[table]`, for `wayhint config`.
-    pub fn render(&self, table: &str) -> String {
-        let mut out = format!("[{table}]\n");
-        let _ = writeln!(out, "background = \"{}\"", self.background);
-        render_gradient(
-            &mut out,
-            "background",
-            "background_direction",
-            self.background,
-            self.background_end,
-            self.background_direction,
-        );
-        self.render_shape(&mut out);
-        out
-    }
-
-    /// Border and geometry fields shared by match and first-character boxes.
-    fn render_shape(&self, out: &mut String) {
-        let _ = writeln!(out, "border = \"{}\"", self.border);
-        let _ = writeln!(out, "border_width = {}", self.border_width);
-        let _ = writeln!(out, "radius = {}", self.radius);
-        let _ = writeln!(
-            out,
-            "padding = [{}, {}]   # vertical, horizontal",
-            self.padding[0], self.padding[1]
-        );
-    }
-}
-
 #[cfg(test)]
 mod tests {
     use super::*;
 
     #[test]
     fn a_case_keeps_one_character() {
-        assert_eq!(Case::Upper.of('a'), 'A');
-        assert_eq!(Case::Upper.of('α'), 'Α');
-        assert_eq!(Case::Upper.of(';'), ';');
-        assert_eq!(Case::Upper.of('ß'), 'ß', "SS would be two");
-        assert_eq!(Case::Lower.of('A'), 'a');
-        assert_eq!(Case::Lower.of('a'), 'a');
+        assert_eq!(upper('a'), 'A');
+        assert_eq!(upper('α'), 'Α');
+        assert_eq!(upper(';'), ';');
+        assert_eq!(upper('ß'), 'ß', "SS would be two");
     }
 
     #[test]
-    fn pixel_tags_differ_only_where_set() {
-        let style = Style {
-            size: 17.0,
-            ..Style::default()
-        };
-        let pixels = style.for_pixels();
-        assert_eq!(pixels.text, PIXELS_TEXT, "dark teal");
+    fn marks_are_shades_of_the_find_colour() {
+        let red = Color::rgba(0xff, 0, 0, 0xff);
+        let marks = Marks::tinted(red, 5.0, StartMark::Box);
+        assert_eq!(marks.all.background, red.alpha(0x22));
+        assert_eq!(marks.all.border, red.alpha(0x88));
+        assert_eq!(marks.all.radius, 5.0, "rounded as the tags are");
         assert_eq!(
-            Style {
-                text: style.text,
-                ..pixels.clone()
-            },
-            style,
-            "the rest is [hints]'s"
-        );
-        let mut bordered = style.clone();
-        bordered.pixels.border = Some(Color::rgba(0xff, 0, 0, 0xff));
-        bordered.pixels.border_width = Some(2.0);
-        let pixels = bordered.for_pixels();
-        assert_eq!((pixels.border.r, pixels.border_width), (0xff, 2.0));
-        assert_eq!(pixels.size, 17.0);
-        assert_eq!(pixels.text, PIXELS_TEXT, "still teal with the border set");
-    }
-
-    #[test]
-    fn matches_are_teal_and_the_current_one_has_a_stronger_fill_and_border() {
-        let all = Mark::new(&Style::default());
-        assert_eq!(all.background, Color::rgba(0x94, 0xe2, 0xd5, 0x22));
-        assert_eq!(all.border, Color::rgba(0x94, 0xe2, 0xd5, 0x88));
-        assert!((all.border_width - 1.0).abs() < f32::EPSILON);
-        assert_eq!(all.padding, [0.0, 2.0]);
-        let current = all.for_current();
-        assert_eq!(current.background, Color::rgba(0x94, 0xe2, 0xd5, 0x88));
-        assert_eq!(current.border, Color::rgba(0x94, 0xe2, 0xd5, 0xcc));
-        assert_eq!(
-            current,
+            marks.current,
             Mark {
-                background: current.background,
-                border: current.border,
-                ..all
-            }
+                background: red.alpha(0x88),
+                border: red.alpha(0xcc),
+                ..marks.all
+            },
+            "the current match is the same, stronger"
         );
+        assert_eq!(marks.starts.mark, StartMark::Box);
+        assert_eq!(
+            (marks.starts.look.background, marks.starts.look.border),
+            (red, red)
+        );
+        assert_eq!(
+            Marks::new(&Style::default()).all.background,
+            FIND.alpha(0x22)
+        );
+    }
+
+    #[test]
+    fn a_hint_colour_shades_the_tags_with_letters_that_read_on_it() {
+        let accent = Color::rgba(0xff, 0xee, 0x88, 0xff);
+        let light = Style::default().tinted(accent);
+        assert_eq!(
+            light.background,
+            Color::rgba(0xff, 0xf7, 0xcd, 0xff),
+            "paler on top"
+        );
+        assert_eq!(
+            light.background_end,
+            Some(accent),
+            "the colour itself below"
+        );
+        assert_eq!(light.border, Color::rgba(0x7f, 0x77, 0x44, 0xff));
+        assert_eq!(light.text, Color::rgba(0, 0, 0, 0xff));
+        assert_eq!(
+            Style::default(),
+            Style::default().tinted(HINT),
+            "the default is HINT's"
+        );
+        let dark = Style::default().tinted(Color::rgba(0x20, 0x30, 0x60, 0xcc));
+        assert_eq!(dark.text, Color::rgba(0xff, 0xff, 0xff, 0xff));
+        assert_eq!(dark.dimmed, Color::rgba(0xff, 0xff, 0xff, 0x66));
+        assert_eq!(dark.border.a, 0xcc, "as opaque as the fill");
     }
 
     #[test]
@@ -1159,22 +699,6 @@ mod tests {
             Color::try_from("#ééé".to_string()).is_err(),
             "non-ASCII never slices mid-character"
         );
-    }
-
-    #[test]
-    fn render_round_trips() {
-        #[derive(Deserialize)]
-        struct File {
-            hints: Style,
-        }
-        let style = Style {
-            size: 20.0,
-            position: Position::TopLeft,
-            offset: [-3, 4],
-            ..Style::default()
-        };
-        let text = style.render();
-        assert_eq!(toml::from_str::<File>(&text).unwrap().hints, style);
     }
 
     #[test]

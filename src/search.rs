@@ -50,7 +50,7 @@ use crate::{
     selection::{self, Selector},
     snapshot::{Snapshot, Target},
     status::{Message, Status},
-    style::{Input, Notice, StartMark},
+    style::{Notice, StartMark},
     text::{Check, Place, Search, Span, Text},
 };
 
@@ -202,14 +202,7 @@ impl Typing {
             None
         };
         let verb = self.selected_command().armed().map(Action::name);
-        frame(
-            Some(&self.search),
-            self.stale,
-            verb,
-            self.holding,
-            &config.input,
-            info,
-        )
+        frame(Some(&self.search), self.stale, verb, self.holding, info)
     }
 
     /// Scans the windows and reads their text again, and if either
@@ -303,7 +296,7 @@ fn keys(
     let cursor = config.text_cursor;
     // Nothing shows while the text is read: no tag to type yet.
     let verb = selector.armed().map(Action::name);
-    overlay.update(&frame(None, false, verb, holding, &config.input, None))?;
+    overlay.update(&frame(None, false, verb, holding, None))?;
     let search = read(source.read_text(shown), shown, source, config);
     let mut now = Typing {
         search,
@@ -643,7 +636,6 @@ fn frame(
     stale: bool,
     verb: Option<&'static str>,
     holding: bool,
-    input: &Input,
     info: Option<Message>,
 ) -> Frame {
     let mut status = Status::text(
@@ -651,7 +643,6 @@ fn frame(
         holding,
         search.map(Search::query),
         search.filter(|_| !stale).map(Search::position),
-        input,
     );
     status.info = info.or(status.info);
     let search = search.filter(|_| !stale);
@@ -684,7 +675,7 @@ fn frame(
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::{style::Style, text::Text};
+    use crate::text::Text;
 
     fn search(contents: &[&str]) -> Search {
         let texts = contents
@@ -723,14 +714,7 @@ mod tests {
     }
 
     fn frame(search: Option<&Search>, stale: bool, verb: Option<&'static str>) -> Frame {
-        super::frame(
-            search,
-            stale,
-            verb,
-            false,
-            &Input::new(&Style::default()),
-            None,
-        )
+        super::frame(search, stale, verb, false, None)
     }
 
     #[test]
@@ -779,48 +763,15 @@ mod tests {
             frame(Some(&found), false, None).status.info,
             Some(Message::new(Notice::Info, "match 1 of 2"))
         );
-        let input = Input::new(&Style::default());
         for kind in [Notice::Help, Notice::NoMatch, Notice::Scanning] {
             let message = Message::new(kind, "message");
-            let shown = super::frame(
-                Some(&found),
-                false,
-                None,
-                false,
-                &input,
-                Some(message.clone()),
-            );
+            let shown = super::frame(Some(&found), false, None, false, Some(message.clone()));
             assert_eq!(
                 shown.status.info,
                 Some(message),
                 "messages take priority over counts"
             );
         }
-    }
-
-    #[test]
-    fn query_decorations_leave_matching_and_status_intact() {
-        let mut found = search(&["άλλο", "Άλλο"]);
-        typed(&mut found, "αλλ");
-        let input = Input {
-            prefix: "find [".into(),
-            suffix: "]".into(),
-            ..Input::new(&Style::default())
-        };
-        let display = |stale| {
-            super::frame(Some(&found), stale, Some("double"), false, &input, None)
-                .status
-                .line()
-                .unwrap()
-        };
-        assert_eq!(display(false).0, "double find [αλλ]");
-        assert_eq!(display(true).0, "double find [αλλ]");
-        assert_eq!(display(false).1, 7, "only the armed verb is dimmed");
-        assert_eq!(found.query(), "αλλ", "decorations are display only");
-        let waiting = super::frame(Some(&search(&["x"])), false, None, false, &input, None);
-        assert_eq!(waiting.status.line().unwrap().0, crate::status::FIND);
-        let reading = super::frame(None, false, None, false, &input, None);
-        assert_eq!(reading.status.line().unwrap().0, crate::status::FIND);
     }
 
     #[test]

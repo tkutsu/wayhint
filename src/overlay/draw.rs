@@ -30,7 +30,7 @@ use crate::{
     placement::{self, Label},
     space::Space,
     status::{Message, Mode, Status},
-    style::{Color, Direction, Gradient, Info, Mark, Marks, Position, StartMark, Style},
+    style::{Color, Direction, Info, Mark, Marks, Position, StartMark, Style},
 };
 
 /// Gap kept between a tag and the monitor's edge, in px.
@@ -63,7 +63,7 @@ pub struct Frame {
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Highlight {
     pub rect: BoxRect,
-    /// Part of the current match, drawn in `[words.matches.current]`.
+    /// Part of the current match, drawn in its stronger mark.
     pub current: bool,
 }
 
@@ -118,7 +118,7 @@ pub enum Kind {
     /// `[hints]`.
     #[default]
     Plain,
-    /// Found in its window's pixels: `[hints.pixels]`.
+    /// Found in its window's pixels.
     Pixels,
     /// A window focus hint, placed last without an arrow.
     Window,
@@ -148,11 +148,9 @@ struct Row {
 /// glyphs.
 pub struct Painter {
     tags: TextPainter,
-    /// Tags found in pixels: `[hints.pixels]`.
-    pixels: TextPainter,
     input: TextPainter,
     messages: TextPainter,
-    /// The messages' icons: `[messages] icon_font`, at the message size.
+    /// The messages' icons: `Info::icon_font`, at the message size.
     icons: TextPainter,
     marks: Marks,
     /// The messages' icons and colours.
@@ -162,7 +160,7 @@ pub struct Painter {
     space: Option<Space>,
     /// Each target surface and the area its labels may use.
     regions: Vec<(BoxRect, BoxRect)>,
-    /// Every target's box: automatic hints limit coverage to `[hints] max_cover`.
+    /// Every target's box: automatic hints limit coverage to `Style::max_cover`.
     controls: Vec<BoxRect>,
     /// How far each tag was moved off its own box, keyed by its object,
     /// anchor and click point: a verb typed in front changes the text
@@ -343,7 +341,6 @@ impl Painter {
         };
         Ok(Self {
             tags: TextPainter::new(style, scale)?,
-            pixels: TextPainter::new(&style.for_pixels(), scale)?,
             input: TextPainter::new(input, scale)?,
             messages: TextPainter::new(&messages, scale)?,
             icons: TextPainter::new(&icons, scale)?,
@@ -357,15 +354,6 @@ impl Painter {
             sides: HashMap::new(),
             shared: HashSet::new(),
         })
-    }
-
-    /// The font and look `tag` is drawn in: `[hints]` or `[hints.pixels]`,
-    /// by its kind.
-    const fn look(&self, tag: &Tag) -> &TextPainter {
-        match tag.kind {
-            Kind::Plain | Kind::Window => &self.tags,
-            Kind::Pixels => &self.pixels,
-        }
     }
 
     /// A fresh scan invalidates placement; typing keeps the same positions.
@@ -569,11 +557,7 @@ impl Painter {
     /// Shared rows reserve the bubble's rendered position, including its shift.
     fn side_footprint(&self, tag: &Tag, control: BoxRect, side: Side, area: (f32, f32)) -> BoxRect {
         let rect = padded(self.side_rect(tag, control, side, area), [0.0, 0.0]).unwrap();
-        let (rect, _) = shift_tag(
-            rect,
-            self.look(tag).style.radius,
-            control_edge(rect, control),
-        );
+        let (rect, _) = shift_tag(rect, self.tags.style.radius, control_edge(rect, control));
         let rect = rect.round_out().unwrap();
         BoxRect::new(
             rect.x(),
@@ -587,9 +571,9 @@ impl Painter {
     #[allow(clippy::cast_precision_loss)]
     fn side_rect(&self, tag: &Tag, control: BoxRect, side: Side, area: (f32, f32)) -> BoxRect {
         let (at, position) = side.anchor(control);
-        let [x, y] = self.look(tag).style.offset;
+        let [x, y] = self.tags.style.offset;
         let at = at.offset(Point::new(x, y));
-        let dimensions @ (w, h) = self.look(tag).size(&tag.text);
+        let dimensions @ (w, h) = self.tags.size(&tag.text);
         if side == Side::Center {
             return whole_px(place(at, position, dimensions, area).unwrap());
         }
@@ -637,9 +621,9 @@ impl Painter {
                     };
                     self.beside(tag, control, side, &around, area)
                 }
-                None => whole_px(
-                    place(tag.at, tag.position, self.look(tag).size(&tag.text), area).unwrap(),
-                ),
+                None => {
+                    whole_px(place(tag.at, tag.position, self.tags.size(&tag.text), area).unwrap())
+                }
             };
             originals.push(rect);
             if tag.kind != Kind::Window {
@@ -817,8 +801,7 @@ impl Painter {
                 .map(|d| d.at)
                 .or_else(|| tag.control.map(BoxRect::center));
             let Some(at) = at else { continue };
-            let look = self.look(tag);
-            let rect = place(tag.at, tag.position, look.size(&tag.text), area).unwrap();
+            let rect = place(tag.at, tag.position, self.tags.size(&tag.text), area).unwrap();
             let control = tag.control.filter(|r| at == r.center());
             let to = if let Some(control) = control {
                 let Some(edge) = control_edge(rect, control) else {
@@ -840,11 +823,7 @@ impl Painter {
         }
         paint_layer(pixmap, &arrows, self.scale);
         for (tag, to) in tags.tags.iter().zip(toward) {
-            let look = match tag.kind {
-                Kind::Plain | Kind::Window => &mut self.tags,
-                Kind::Pixels => &mut self.pixels,
-            };
-            look.paint_tag(pixmap, tag, area, to);
+            self.tags.paint_tag(pixmap, tag, area, to);
         }
         self.paint_input(pixmap, frame, area);
     }
@@ -915,7 +894,7 @@ impl Painter {
     }
 
     /// The input box's border in `mode`: the current match's outline in find
-    /// mode, the tags' fill in hint mode, `[input] border` between rounds.
+    /// mode, the tags' colour in hint mode, its own grey between rounds.
     fn accent(&self, mode: Option<Mode>) -> Color {
         let tags = &self.tags.style;
         match mode {
@@ -1218,12 +1197,8 @@ impl TextPainter {
         let s = self.scale;
         let scaled = Transform::from_scale(s, s);
         let style = &self.style;
-        #[allow(clippy::cast_precision_loss)] // monitor sizes are far below 2^24
-        let area = (pixmap.width() as f32 / s, pixmap.height() as f32 / s);
-        let bounds = match style.gradient {
-            Gradient::Global => Rect::from_xywh(0.0, 0.0, area.0, area.1).unwrap(),
-            Gradient::Hint => rect,
-        };
+        // A gradient spans its own box.
+        let bounds = rect;
         let background = gradient_in(
             style.background,
             style.background_end.filter(|_| gradients),
@@ -2032,323 +2007,37 @@ mod tests {
     }
 
     #[test]
-    #[allow(
-        clippy::cast_precision_loss,
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss
-    )]
-    fn hint_gradients_repeat_after_placement_at_every_scale() {
-        for scale in [1.0, 1.25, 2.0] {
-            for direction in [
-                Direction::Left,
-                Direction::Right,
-                Direction::Top,
-                Direction::Bottom,
-                Direction::TopLeft,
-                Direction::TopRight,
-                Direction::BottomLeft,
-                Direction::BottomRight,
-            ] {
-                for letters in [false, true] {
-                    let style = Style {
-                        gradient: Gradient::Hint,
-                        text: Color::rgba(255, 0, 0, 255),
-                        text_end: letters.then_some(Color::rgba(0, 0, 255, 180)),
-                        text_direction: direction,
-                        background: Color::rgba(0, 0, 0, 0),
-                        background_end: (!letters).then_some(Color::rgba(0, 0, 255, 255)),
-                        background_direction: direction,
-                        border_width: 0.0,
-                        shadow: Color::rgba(0, 0, 0, 0),
-                        ..Style::default()
-                    };
-                    let mut painter = TextPainter::new(&style, scale).unwrap();
-                    let mut map =
-                        Pixmap::new((320.0 * scale) as u32, (160.0 * scale) as u32).unwrap();
-                    let text = if letters { "MMM" } else { "   " };
-                    painter.paint_tag(&mut map, &gradient_tag(82, 42, text), (320.0, 160.0), None);
-                    let (width, height) = painter.size(text);
-                    // An offscreen anchor clamps the box to (2, 2). Its
-                    // gradient must follow the placed box, not the anchor.
-                    let mut moved = gradient_tag(-100, -100, text);
-                    moved.position = Position::BottomRight;
-                    painter.paint_tag(&mut map, &moved, (320.0, 160.0), None);
-                    painter.paint_tag(&mut map, &gradient_tag(182, 82, text), (320.0, 160.0), None);
-                    let (dx, dy) = ((100.0 * scale) as u32, (40.0 * scale) as u32);
-                    let mut colors = HashSet::new();
-                    for y in (42.0 * scale) as u32..((42.0 + height) * scale) as u32 {
-                        for x in (82.0 * scale) as u32..((82.0 + width) * scale) as u32 {
-                            let first = map.pixel(x, y).unwrap();
-                            for other in [
-                                map.pixel(x + dx, y + dy).unwrap(),
-                                map.pixel(x - (80.0 * scale) as u32, y - dy).unwrap(),
-                            ] {
-                                // Shader interpolation and glyph coverage round
-                                // separately in tiny-skia's integer pipeline.
-                                for (a, b) in [
-                                    (first.red(), other.red()),
-                                    (first.blue(), other.blue()),
-                                    (first.alpha(), other.alpha()),
-                                ] {
-                                    assert!(
-                                        a.abs_diff(b) <= 3,
-                                        "{direction:?}, {scale}, letters={letters}: {first:?} vs {other:?}"
-                                    );
-                                }
-                            }
-                            if first.alpha() > 100 {
-                                colors.insert((first.red(), first.blue()));
-                            }
-                        }
-                    }
-                    assert!(colors.len() > 5, "the gradient varies inside each hint");
-                    assert_eq!(
-                        painter.glyphs.len(),
-                        1,
-                        "moving hints reuses glyph coverage"
-                    );
-                }
-            }
-        }
-    }
-
-    #[test]
-    fn default_hints_have_a_yellow_gradient_and_optional_soft_shadow() {
-        let style = Style::default();
-        let mut painter = TextPainter::new(&style, 1.0).unwrap();
-        let mut map = Pixmap::new(160, 80).unwrap();
-        painter.paint_tag(&mut map, &gradient_tag(20, 20, "   "), (160.0, 80.0), None);
-        let (_, height) = painter.size("   ");
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let bottom = 20 + height as u32;
-        let top = map.pixel(25, 22).unwrap();
-        let low = map.pixel(25, bottom - 3).unwrap();
-        assert!(top.red() > 240 && top.green() > 240 && top.blue() > low.blue());
-        assert!(
-            map.pixel(25, bottom + 1).unwrap().alpha() > 0,
-            "shadow below box"
-        );
-        assert_eq!(
-            map.pixel(25, bottom + 6).unwrap().alpha(),
-            0,
-            "bounded shadow"
-        );
-        painter.style.shadow.a = 0;
-        map.fill(tiny_skia::Color::TRANSPARENT);
-        painter.paint_tag(&mut map, &gradient_tag(20, 20, "   "), (160.0, 80.0), None);
-        assert_eq!(map.pixel(25, bottom + 1).unwrap().alpha(), 0);
-
-        if let Ok(path) = std::env::var("WAYHINT_STYLE_PREVIEW") {
-            let mut preview = Pixmap::new(640, 200).unwrap();
-            preview.fill(tiny_skia::Color::from_rgba8(245, 245, 245, 255));
-            for (i, scale) in [1.0, 1.25, 2.0].into_iter().enumerate() {
-                let mut painter = TextPainter::new(&style, scale).unwrap();
-                for (j, label) in ["CH", "CI", "CJ", "CK", "DE", "DF"].into_iter().enumerate() {
-                    #[allow(clippy::cast_possible_truncation, clippy::cast_precision_loss)]
-                    let (x, y) = (
-                        ((20.0 + j as f32 * 90.0) / scale) as i32,
-                        ((20.0 + i as f32 * 55.0) / scale) as i32,
-                    );
-                    painter.paint_tag(
-                        &mut preview,
-                        &gradient_tag(x, y, label),
-                        (640.0 / scale, 200.0 / scale),
-                        None,
-                    );
-                }
-            }
-            preview.save_png(path).unwrap();
-        }
-    }
-
-    #[test]
-    #[allow(
-        clippy::cast_precision_loss,
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss
-    )]
-    fn background_gradients_span_the_monitor_and_stay_inside_tags() {
-        for scale in [1.0, 1.25, 2.0] {
-            for direction in [
-                Direction::Right,
-                Direction::Left,
-                Direction::Bottom,
-                Direction::Top,
-                Direction::BottomRight,
-                Direction::TopLeft,
-                Direction::TopRight,
-                Direction::BottomLeft,
-            ] {
-                let style = Style {
-                    gradient: Gradient::Global,
-                    background: Color::rgba(255, 0, 0, 255),
-                    background_end: Some(Color::rgba(0, 0, 255, 255)),
-                    background_direction: direction,
-                    border_width: 0.0,
-                    radius: 4.0,
-                    padding: [5.0, 10.0],
-                    ..Style::default()
-                };
-                let mut painter = TextPainter::new(&style, scale).unwrap();
-                let mut map = Pixmap::new((400.0 * scale) as u32, (200.0 * scale) as u32).unwrap();
-                for (x, y) in [(20, 20), (200, 80), (340, 140)] {
-                    painter.paint_tag(&mut map, &gradient_tag(x, y, " "), (400.0, 200.0), None);
-                    let (px, py) = (
-                        ((x + 8) as f32 * scale) as u32,
-                        ((y + 8) as f32 * scale) as u32,
-                    );
-                    let (fx, fy) = ((px as f32 + 0.5) / scale, (py as f32 + 0.5) / scale);
-                    let t = match direction {
-                        Direction::Right => fx / 400.0,
-                        Direction::Left => 1.0 - fx / 400.0,
-                        Direction::Bottom => fy / 200.0,
-                        Direction::Top => 1.0 - fy / 200.0,
-                        Direction::BottomRight => (fx * 400.0 + fy * 200.0) / 200_000.0,
-                        Direction::TopLeft => 1.0 - (fx * 400.0 + fy * 200.0) / 200_000.0,
-                        Direction::TopRight => (fx * 400.0 + (200.0 - fy) * 200.0) / 200_000.0,
-                        Direction::BottomLeft => ((400.0 - fx) * 400.0 + fy * 200.0) / 200_000.0,
-                    };
-                    let pixel = map.pixel(px, py).unwrap();
-                    assert_eq!(pixel.alpha(), 255);
-                    assert!(
-                        (f32::from(pixel.blue()) - t * 255.0).abs() < 2.0,
-                        "{direction:?} at {scale}x: {pixel:?}, expected {t}"
-                    );
-                    assert!((f32::from(pixel.red()) - (1.0 - t) * 255.0).abs() < 2.0);
-                }
-                assert_eq!(map.pixel(0, 0).unwrap().alpha(), 0);
-                assert_eq!(
-                    map.pixel((100.0 * scale) as u32, (100.0 * scale) as u32)
-                        .unwrap()
-                        .alpha(),
-                    0
-                );
-            }
-        }
-    }
-
-    #[test]
-    #[allow(
-        clippy::cast_precision_loss,
-        clippy::cast_possible_truncation,
-        clippy::cast_sign_loss
-    )]
-    fn text_gradients_follow_screen_pixels_preserve_coverage_and_special_colours() {
-        for scale in [1.0, 1.25, 2.0] {
-            for direction in [Direction::Right, Direction::Bottom, Direction::TopLeft] {
-                let style = Style {
-                    gradient: Gradient::Global,
-                    text: Color::rgba(255, 0, 0, 255),
-                    text_end: Some(Color::rgba(0, 0, 255, 0)),
-                    text_direction: direction,
-                    dimmed: Color::rgba(0, 255, 0, 180),
-                    verb: Color::rgba(255, 255, 0, 255),
-                    background: Color::rgba(0, 0, 0, 0),
-                    background_end: None,
-                    shadow: Color::rgba(0, 0, 0, 0),
-                    border_width: 0.0,
-                    ..Style::default()
-                };
-                let solid = Style {
-                    text: Color::rgba(255, 255, 255, 255),
-                    text_end: None,
-                    ..style.clone()
-                };
-                let mut painter = TextPainter::new(&style, scale).unwrap();
-                let mut reference = TextPainter::new(&solid, scale).unwrap();
-                let mut map = Pixmap::new((400.0 * scale) as u32, (160.0 * scale) as u32).unwrap();
-                let mut coverage = map.clone();
-                for x in [20, 180, 320] {
-                    let tag = gradient_tag(x, 40, "MMM");
-                    painter.paint_tag(&mut map, &tag, (400.0, 160.0), None);
-                    reference.paint_tag(&mut coverage, &tag, (400.0, 160.0), None);
-                }
-                let mut checked = 0;
-                for (i, (pixel, mask)) in map.pixels().iter().zip(coverage.pixels()).enumerate() {
-                    if mask.alpha() == 0 {
-                        assert_eq!(pixel.alpha(), 0);
-                        continue;
-                    }
-                    let fx = ((i % map.width() as usize) as f32 + 0.5) / scale;
-                    let fy = ((i / map.width() as usize) as f32 + 0.5) / scale;
-                    let t = match direction {
-                        Direction::Bottom => fy / 160.0,
-                        Direction::TopLeft => 1.0 - (fx * 400.0 + fy * 160.0) / 185_600.0,
-                        _ => fx / 400.0,
-                    };
-                    let alpha = f32::from(mask.alpha()) * (1.0 - t);
-                    // tiny-skia's integer pipeline rounds interpolation and
-                    // coverage separately, within three channel levels of f32.
-                    assert!((f32::from(pixel.alpha()) - alpha).abs() <= 3.0);
-                    assert!((f32::from(pixel.red()) - alpha * (1.0 - t)).abs() <= 3.0);
-                    assert!(
-                        (f32::from(pixel.blue()) - alpha * t).abs() <= 3.0,
-                        "scale={scale}, t={t}, pixel={pixel:?}, mask={mask:?}, expected alpha={alpha}"
-                    );
-                    checked += 1;
-                }
-                assert!(checked > 100);
-                assert_eq!(
-                    painter.glyphs.len(),
-                    1,
-                    "screen position must not grow the glyph cache"
-                );
-                let mut tag = gradient_tag(20, 90, "MMM");
-                tag.typed = 2;
-                tag.verb = 1;
-                painter.paint_tag(&mut map, &tag, (400.0, 160.0), None);
-                assert!(
-                    map.pixels()
-                        .iter()
-                        .any(|p| p.red() == 255 && p.green() == 255 && p.blue() == 0)
-                );
-                assert!(map.pixels().iter().any(|p| p.red() == 0
-                    && p.green() == 180
-                    && p.blue() == 0
-                    && p.alpha() == 180));
-            }
-        }
-    }
-
-    #[test]
     fn query_has_its_own_font_colours_and_box_above_the_marks() {
-        let config = crate::config::Config::parse(
-            r##"
-[hints]
-size = 8
-text = "#ff0000"
-text_end = "#0000ff"
-background_end = "#ffffff"
-[words.matches]
-background = "#0000ff"
-padding = [0, 0]
-radius = 0
-[words.matches.current]
-background = "#ff00ff"
-[input]
-font = "serif"
-size = 28
-text = "#00ff00"
-verb = "#00ffff"
-background = "#111111"
-border = "#ffff00"
-border_width = 2
-radius = 0
-padding = [8, 12]
-position = "top-left"
-offset = [20, 20]
-"##,
-            &crate::keys::Layout::named("us", ""),
-        )
-        .unwrap();
-        let mut painter = Painter::new(
-            &config.style,
-            &config.marks,
-            &config.input.style,
-            &config.info,
-            1.0,
-        )
-        .unwrap();
+        let tags = Style {
+            size: 8.0,
+            text: Color::rgba(0xff, 0, 0, 0xff),
+            text_end: Some(Color::rgba(0, 0, 0xff, 0xff)),
+            background_end: Some(Color::rgba(0xff, 0xff, 0xff, 0xff)),
+            ..Style::default()
+        };
+        let mut marks = Marks::new(&tags);
+        marks.all.background = Color::rgba(0, 0, 0xff, 0xff);
+        marks.all.padding = [0.0, 0.0];
+        marks.all.radius = 0.0;
+        marks.current = Mark {
+            background: Color::rgba(0xff, 0, 0xff, 0xff),
+            ..marks.all
+        };
+        let input = Style {
+            font: "serif".into(),
+            size: 28.0,
+            text: Color::rgba(0, 0xff, 0, 0xff),
+            verb: Color::rgba(0, 0xff, 0xff, 0xff),
+            background: Color::rgba(0x11, 0x11, 0x11, 0xff),
+            border: Color::rgba(0xff, 0xff, 0, 0xff),
+            border_width: 2.0,
+            radius: 0.0,
+            padding: [8.0, 12.0],
+            position: Position::TopLeft,
+            offset: [20, 20],
+            ..crate::style::Input::new(&tags).style
+        };
+        let mut painter = Painter::new(&tags, &marks, &input, &Info::default(), 1.0).unwrap();
         let mut pixmap = Pixmap::new(300, 160).unwrap();
         assert!(painter.input.size("AB").0 > painter.tags.size("AB").0);
         let mut frame = Frame {
@@ -2400,8 +2089,7 @@ offset = [20, 20]
     #[test]
     fn match_count_uses_the_message_row_and_its_visibility() {
         let painter = boxed([10, 10]);
-        let input = crate::style::Input::new(&Style::default());
-        let status = Status::text(None, false, Some("save"), Some((1, 3)), &input);
+        let status = Status::text(None, false, Some("save"), Some((1, 3)));
         let mut frame = Frame {
             status: status.clone(),
             ..Frame::default()
@@ -2443,7 +2131,7 @@ offset = [20, 20]
                     status: Status {
                         info: message
                             .then(|| Message::new(crate::style::Notice::NoMatch, "no match")),
-                        ..Status::text(None, false, query, None, &input)
+                        ..Status::text(None, false, query, None)
                     },
                     ..Frame::default()
                 };
@@ -2700,12 +2388,15 @@ offset = [20, 20]
     #[test]
     #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
     fn translucent_input_fill_is_even_inside_the_border_while_the_outer_shadow_remains() {
-        let config = crate::config::Config::parse(
-            "[input]\nbackground = '#11111170'\nborder_width = 1\nradius = 12\nshadow = '#00000040'",
-            &crate::keys::Layout::named("us", ""),
-        ).unwrap();
+        let input = Style {
+            background: Color::rgba(0x11, 0x11, 0x11, 0x70),
+            border_width: 1.0,
+            radius: 12.0,
+            shadow: Color::rgba(0, 0, 0, 0x40),
+            ..crate::style::Input::new(&Style::default()).style
+        };
         for scale in [1.0, 1.25, 2.0] {
-            let style = &config.input.style;
+            let style = &input;
             let mut pixmap = Pixmap::new(320, 240).unwrap();
             let rect = Rect::from_xywh(30.0, 30.0, 80.0, 40.0).unwrap();
             let mut text = TextPainter::new(style, scale).unwrap();
@@ -2729,18 +2420,20 @@ offset = [20, 20]
 
     #[test]
     fn shadow_offset_and_size_control_extent_and_can_remove_the_top_fringe() {
-        let config = crate::config::Config::parse(
-            "[input]\nshadow = '#00000040'\nshadow_offset = [0, 4]\nshadow_size = 3\nradius = 8",
-            &crate::keys::Layout::named("us", ""),
-        )
-        .unwrap();
+        let input = Style {
+            shadow: Color::rgba(0, 0, 0, 0x40),
+            shadow_offset: [0, 4],
+            shadow_size: 3.0,
+            radius: 8.0,
+            ..crate::style::Input::new(&Style::default()).style
+        };
         let rect = Rect::from_xywh(30.0, 30.0, 80.0, 40.0).unwrap();
         let render = |style: &Style| {
             let mut pixmap = Pixmap::new(160, 200).unwrap();
             paint_shadow(&mut pixmap, rect, style, Transform::identity());
             pixmap
         };
-        let style = &config.input.style;
+        let style = &input;
         let down = render(style);
         let mut original = style.clone();
         original.shadow_offset = [0, 2];
@@ -2785,18 +2478,19 @@ offset = [20, 20]
 
     #[test]
     fn messages_keep_their_own_size_beside_large_input_and_when_shown_alone() {
-        let config = crate::config::Config::parse(
-            "[input]\nsize = 30\npadding = [12, 18]\nposition = 'top-left'\noffset = [10, 10]\n[messages]\nsize = 12",
-            &crate::keys::Layout::named("us", ""),
-        ).unwrap();
-        let mut painter = Painter::new(
-            &config.style,
-            &config.marks,
-            &config.input.style,
-            &config.info,
-            1.0,
-        )
-        .unwrap();
+        let tags = Style::default();
+        let input = Style {
+            size: 30.0,
+            padding: [12.0, 18.0],
+            position: Position::TopLeft,
+            offset: [10, 10],
+            ..crate::style::Input::new(&tags).style
+        };
+        let info = Info {
+            size: 12.0,
+            ..Info::default()
+        };
+        let mut painter = Painter::new(&tags, &Marks::new(&tags), &input, &info, 1.0).unwrap();
         let mut pixmap = Pixmap::new(800, 200).unwrap();
         let status = Status {
             info: Some(Message::new(Notice::NoMatch, "MMMM")),
@@ -2817,8 +2511,8 @@ offset = [20, 20]
                     && p.blue() == color.b
             })
         };
-        let typed = ink(config.input.style.text);
-        let message = ink(config.info.badges.no_match.color);
+        let typed = ink(input.text);
+        let message = ink(info.badges.no_match.color);
         assert!(message[1] > typed[3], "message follows the large query");
         assert!(
             message[3] - message[1] < typed[3] - typed[1],
@@ -2995,46 +2689,6 @@ offset = [20, 20]
             bounds(&band, |p| p.blue() > 160)[2]
         };
         assert_eq!(right(0..split), right(split..200));
-    }
-
-    #[test]
-    fn tags_in_pixels_have_their_own_look() {
-        let style = Style {
-            text: Color::rgba(255, 0, 0, 255),
-            background: Color::rgba(0, 0, 0, 255),
-            position: Position::TopLeft,
-            ..Style::default()
-        };
-        let teal = style.for_pixels().text;
-        let mut painter =
-            Painter::new(&style, &Marks::new(&style), &style, &Info::default(), 1.0).unwrap();
-        let tag = |x, kind| Tag {
-            at: Point::new(x, 20),
-            position: Position::TopLeft,
-            control: None,
-            text: "WW".into(),
-            typed: 0,
-            verb: 0,
-            target: None,
-            object: None,
-            kind,
-        };
-        let frame = Frame {
-            tags: vec![tag(20, Kind::Plain), tag(120, Kind::Pixels)],
-            ..Frame::default()
-        };
-        let mut pixmap = Pixmap::new(300, 60).unwrap();
-        painter.paint(&mut pixmap, &frame);
-        let is = |c: Color| {
-            move |p: PremultipliedColorU8| (p.red(), p.green(), p.blue()) == (c.r, c.g, c.b)
-        };
-        let red = bounds(&pixmap, is(style.text));
-        let pixels = bounds(&pixmap, is(teal));
-        assert!(red[2] <= 100, "[hints] letters only on the first: {red:?}");
-        assert!(
-            (120..200).contains(&pixels[0]) && pixels[2] <= 200,
-            "teal letters only on the second: {pixels:?}"
-        );
     }
 
     #[test]
@@ -3567,7 +3221,7 @@ mod collision_tests {
                 place(
                     tag.at,
                     tag.position,
-                    painter.look(tag).size(&tag.text),
+                    painter.tags.size(&tag.text),
                     (400.0, 300.0),
                 )
                 .unwrap(),
@@ -3626,108 +3280,6 @@ mod collision_tests {
             assert_eq!(at(25, 35), bottom, "{mark:?}: its bottom row");
             assert_eq!(at(25, 40), below, "{mark:?}: centered below the character");
             assert_eq!(at(21, 40), None, "{mark:?}: outside the dot diameter");
-        }
-    }
-
-    #[test]
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-    fn word_gradients_span_the_monitor_at_every_scale_and_stay_inside_marks() {
-        for (table, mark, field) in [
-            ("words.matches", "", "background"),
-            ("words.matches.current", "", "background"),
-            ("words.first_character", "mark = 'box'", "color"),
-            (
-                "words.first_character",
-                "mark = 'dot'\nthickness = 6",
-                "color",
-            ),
-            (
-                "words.first_character",
-                "mark = 'underline'\nthickness = 6",
-                "color",
-            ),
-        ] {
-            for direction in ["right", "left"] {
-                for alpha in ["ff", "00"] {
-                    let direction_field = if field == "color" {
-                        "direction"
-                    } else {
-                        "background_direction"
-                    };
-                    let config = crate::config::Config::parse(
-                        &format!("[{table}]\n{mark}\n{field} = '#ff0000'\n{field}_end = '#0000ff{alpha}'\n{direction_field} = '{direction}'\nradius = 0\npadding = [0, 0]"),
-                        &crate::keys::Layout::named("us", ""),
-                    ).unwrap();
-                    let rects = [BoxRect::new(10, 20, 60, 20), BoxRect::new(130, 20, 60, 20)];
-                    let mut frame = Frame::default();
-                    if table == "words.first_character" {
-                        frame.starts = rects.to_vec();
-                    } else {
-                        frame.highlights = rects
-                            .iter()
-                            .map(|&rect| Highlight {
-                                rect,
-                                current: table.ends_with("current"),
-                            })
-                            .collect();
-                    }
-                    let mut previous: Option<[[u8; 4]; 2]> = None;
-                    for scale in [1.0, 1.5, 2.0] {
-                        let mut painter = Painter::new(
-                            &config.style,
-                            &config.marks,
-                            &config.input.style,
-                            &config.info,
-                            scale,
-                        )
-                        .unwrap();
-                        let mut map =
-                            Pixmap::new((200.0 * scale) as u32, (100.0 * scale) as u32).unwrap();
-                        painter.paint(&mut map, &frame);
-                        let sample = |x: f32, y: f32| {
-                            map.pixel((x * scale) as u32, (y * scale) as u32).unwrap()
-                        };
-                        let (xs, y) = match config.marks.starts.mark {
-                            StartMark::Dot => ([40.0, 160.0], 44.0),
-                            StartMark::Underline => ([30.0, 150.0], 37.0),
-                            _ => ([30.0, 150.0], 30.0),
-                        };
-                        let samples = xs.map(|x| sample(x, y));
-                        let (start, end) = if direction == "right" {
-                            (samples[0], samples[1])
-                        } else {
-                            (samples[1], samples[0])
-                        };
-                        assert!(
-                            start.red() > end.red(),
-                            "{table}, {direction}, {scale}: gradient spans both marks"
-                        );
-                        if alpha == "ff" {
-                            assert!(end.blue() > start.blue());
-                            assert_eq!((start.alpha(), end.alpha()), (255, 255));
-                        } else {
-                            assert!(
-                                start.alpha() > end.alpha(),
-                                "endpoint alpha is interpolated"
-                            );
-                        }
-                        for (x, y) in [(5.0, 30.0), (100.0, 30.0), (30.0, 45.0), (195.0, 30.0)] {
-                            assert_eq!(sample(x, y).alpha(), 0, "outside the marks");
-                        }
-                        let channels = samples.map(|p| [p.red(), p.green(), p.blue(), p.alpha()]);
-                        if let Some(previous) = previous {
-                            assert!(
-                                channels
-                                    .iter()
-                                    .zip(previous)
-                                    .all(|(a, b)| a.iter().zip(b).all(|(a, b)| a.abs_diff(b) <= 2)),
-                                "same logical position across scales"
-                            );
-                        }
-                        previous = Some(channels);
-                    }
-                }
-            }
         }
     }
 
@@ -4744,7 +4296,7 @@ mod capture_replay {
             .map(|(target, label)| {
                 let text = label
                     .iter()
-                    .map(|&i| config.style.case.of(config.alphabet.letters()[i].label))
+                    .map(|&i| crate::style::upper(config.alphabet.letters()[i].label))
                     .collect();
                 let tag = crate::pick::tag(target, text, 0, &config);
                 Tag {
@@ -4788,7 +4340,7 @@ mod capture_replay {
             f.tags
                 .iter()
                 .map(|t| {
-                    let r = place(t.at, t.position, p.look(t).size(&t.text), size).unwrap();
+                    let r = place(t.at, t.position, p.tags.size(&t.text), size).unwrap();
                     BoxRect::new(
                         r.x() as i32,
                         r.y() as i32,

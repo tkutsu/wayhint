@@ -373,7 +373,7 @@ pub struct Search {
     located: HashMap<Span, Vec<Rect>>,
     matches: Vec<Match>,
     current: usize,
-    /// Where the first letter of each word shows, for `[words.first_character]`.
+    /// Where the first letter of each word shows, for `[words] first_character`.
     starts: Vec<Rect>,
 }
 

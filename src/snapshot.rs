@@ -178,7 +178,7 @@ impl Target {
         self.role != "window" || action == crate::action::Action::Left
     }
 
-    /// A pixel detection or fixed terminal fallback, drawn in `[hints.pixels]`.
+    /// A pixel detection or fixed terminal fallback.
     pub fn in_pixels(&self) -> bool {
         self.object.is_none()
             && [
