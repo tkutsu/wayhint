@@ -201,8 +201,9 @@ impl Desktop {
         Ok(())
     }
 
-    /// Reads `window`'s tree, unfiltered: what `dump --raw` prints.
-    pub fn read_tree(&self, window: &Window) -> Result<(tree::Tree, Stats)> {
+    /// Reads `window`'s trees, one a frame, unfiltered: what `dump --raw`
+    /// prints.
+    pub fn read_tree(&self, window: &Window) -> Result<Vec<(tree::Tree, Stats)>> {
         self.runtime
             .block_on(self.scanner.scan(window, self.bounds))
     }
@@ -336,9 +337,11 @@ impl Desktop {
             }
             let detector = options.pixels.filter(|_| window.kind == Kind::Client);
             match (read, detector) {
-                (Ok((tree, stats)), _) => {
-                    let filtered = filter::filter(&tree, options.hide_hidden);
-                    seen.push(Seen::Tree(tree, filtered, stats));
+                (Ok(trees), _) => {
+                    for (tree, stats) in trees {
+                        let filtered = filter::filter(&tree, options.hide_hidden);
+                        seen.push(Seen::Tree(tree, filtered, stats));
+                    }
                 }
                 (Err(e), None) => failed.push(Unread::new(window, e)),
                 (Err(no_tree), Some(detector)) => {
@@ -564,21 +567,22 @@ impl Desktop {
         snapshot.texts.retain(|_| keep.next().unwrap_or(true));
     }
 
-    /// One surface's tree: a client's from the frame with its title, a
-    /// layer's or popup's from its frame. Of several frames that may be a
+    /// One surface's trees: a client's from the frames that are its own
+    /// (one but for Steam's, see `atspi::pick_frames`), a layer's or
+    /// popup's from its frame. Of several frames that may be a
     /// layer's (two layers with one box, as a backdrop and a launcher
     /// over it), the one with controls, if just one has and every one was
     /// read whole: which of the two is on top can't be told, so two with
     /// controls get no tags. The tree keeps the one frame it came from, for
     /// [`Desktop::recheck`].
-    async fn read(&self, window: &Window, alpha: bool) -> Result<(tree::Tree, Stats)> {
+    async fn read(&self, window: &Window, alpha: bool) -> Result<Vec<(tree::Tree, Stats)>> {
         let bounds = Bounds {
             alpha,
             ..self.bounds
         };
         match window.frames.as_slice() {
             [] => self.scanner.scan(window, bounds).await,
-            [frame] => Ok(self.scanner.scan_frame(window, frame, bounds).await),
+            [frame] => Ok(vec![self.scanner.scan_frame(window, frame, bounds).await]),
             frames => {
                 let reads = frames
                     .iter()
@@ -608,7 +612,7 @@ impl Desktop {
                 };
                 let mut read = reads.swap_remove(pick);
                 read.0.window.frames = vec![frames[pick].clone()];
-                Ok(read)
+                Ok(vec![read])
             }
         }
     }
@@ -632,7 +636,9 @@ impl Desktop {
         let stack = self.stack(snapshot.monitor)?;
         let resolve = |now: &Window| {
             let read = self.runtime.block_on(self.read(now, false));
-            read.ok().map(|(tree, _)| tree.window.frames)
+            read.ok()
+                .and_then(|reads| reads.into_iter().next())
+                .map(|(tree, _)| tree.window.frames)
         };
         let owned = stack
             .windows
