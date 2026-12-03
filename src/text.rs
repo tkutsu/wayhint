@@ -24,7 +24,6 @@ use std::{collections::HashMap, ops::Range};
 
 use serde::Deserialize;
 use unicode_normalization::char::{decompose_canonical, is_combining_mark};
-use unicode_script::{Script, UnicodeScript as _};
 use unicode_segmentation::UnicodeSegmentation as _;
 
 use crate::geometry::{Point, Rect};
@@ -99,16 +98,6 @@ pub struct Text {
 }
 
 impl Text {
-    /// All letters must belong to an enabled writing system. Shared
-    /// punctuation, digits and combining accents don't require a script.
-    pub fn in_scripts(&self, scripts: &[Script]) -> bool {
-        self.content.chars().all(|c| {
-            !c.is_alphabetic()
-                || matches!(c.script(), Script::Common | Script::Inherited)
-                || scripts.contains(&c.script())
-        })
-    }
-
     /// Its characters `start..end`, counted from the start of the object.
     pub fn chars(&self, start: u32, end: u32) -> String {
         let skip = start.saturating_sub(self.start) as usize;
@@ -440,11 +429,6 @@ impl Search {
         }
     }
 
-    /// Whether either reading of the query finds text, before locating it.
-    pub fn has_query(&self) -> bool {
-        self.starts_a_word(&self.query) || self.verb_prefix && self.starts_a_word(self.verb_query())
-    }
-
     /// Takes back the last character; `false` if there was none.
     pub fn pop(&mut self) -> bool {
         let popped = self.query.pop().is_some();
@@ -452,16 +436,6 @@ impl Search {
             self.verb_prefix = false;
         }
         popped
-    }
-
-    /// Whether typing `typed` would find something at an eligible start.
-    /// A tag's label that does can't be told apart
-    /// from a query, so text mode never gives it to a tag.
-    pub fn starts_a_word(&self, typed: &str) -> bool {
-        let typed = Folded::new(typed);
-        self.folded
-            .iter()
-            .any(|text| text.find(typed.as_str()).next().is_some())
     }
 
     /// Every occurrence of the query in the texts, in no particular order.
@@ -832,9 +806,6 @@ mod tests {
             let mut search = Search::with_start(vec![read], boundary);
             let starts: Vec<_> = search.word_starts().iter().map(|span| span.start).collect();
             assert_eq!(starts, expected);
-            assert!(!search.starts_a_word("beta"));
-            assert!(search.starts_a_word("alpha"));
-            assert!(search.starts_a_word("'alpha"));
             search.push_verb('_');
             for c in "alpha".chars() {
                 search.push(c);
@@ -845,15 +816,6 @@ mod tests {
             assert_eq!(literal, usize::from(boundary == MatchStart::Sentence));
             assert_eq!(verbs, 2);
         }
-    }
-
-    #[test]
-    fn a_label_is_free_unless_typing_it_would_find_text() {
-        let search = Search::new(vec![text("Save add", Rect::default())]);
-        assert!(search.starts_a_word("s") && search.starts_a_word("A"));
-        assert!(search.starts_a_word("ad"));
-        assert!(!search.starts_a_word("av"), "inside a word");
-        assert!(!search.starts_a_word("d"));
     }
 
     fn text(content: &str, rect: Rect) -> Text {

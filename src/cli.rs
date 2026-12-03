@@ -10,9 +10,9 @@ use crate::{action::Action, geometry::Point, pixels::Detector};
 
 /// Keyboard hints for everything clickable on a Wayland desktop.
 ///
-/// With no command: type text you see on the focused monitor, or the tag
-/// of a control with no text, and Enter clicks it; then keep going until
-/// the configured close key (Esc by default).
+/// With no command: type text you see on the focused monitor and Enter
+/// clicks it, or press Tab for a tag on every control; then keep going
+/// until the configured close key (Esc by default).
 #[derive(Debug, Parser)]
 #[command(version, about, long_about)]
 pub struct Cli {
@@ -28,7 +28,7 @@ pub struct Cli {
     #[arg(long, value_name = "ACTION")]
     pub verb: Option<Action>,
 
-    /// Tags on every control and no text search: type a tag to click it
+    /// Start in hint mode, a tag on every control; Tab goes to find mode
     #[arg(long)]
     pub hints: bool,
 

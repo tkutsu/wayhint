@@ -118,6 +118,8 @@ pub struct State {
     pub pressed: u32,
     /// Reads keys as text while text mode is on; `None` otherwise.
     pub typist: Option<Typist>,
+    /// The run's mode, text or tags, as a launch asks it: Tab changes it.
+    pub text_run: bool,
     /// The real keyboard's keymap as xkb text, and its locks and layout,
     /// for the virtual keyboard of a modifier click to copy.
     pub keymap: Option<String>,

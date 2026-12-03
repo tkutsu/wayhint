@@ -20,16 +20,14 @@
 //!                   matches literally, with the default action
 //!                 Enter: the armed verb (or the default) on the current match
 //!                 one match left (with [words] auto_accept): as Enter
-//!                 a whole tag typed (with [words] fallback_hints): its target, as a tag
+//!                 Tab with nothing typed: over to hint mode (`pick.rs`)
 //!                 text that matches nothing: kept to edit, and named
 //! ```
 //!
-//! With `[words] fallback_hints`, targets that can't rely on typing keep a tag: those
-//! whose text wasn't read (an unnamed icon, a window read from pixels), has no
-//! word, or uses a script outside `[words] scripts`. Their labels are ones no
-//! searchable word starts with, so a whole
-//! label is never a query, and what's typed is both until one of them
-//! wins ([`Hints`]).
+//! Find mode shows no tags: every key is text. A control with nothing to
+//! type, an unnamed icon or a window read from pixels, is one Tab away, in
+//! hint mode, where every key is a tag letter. Neither mode has to guess
+//! which of the two a key meant.
 //!
 //! The text is read as text mode starts, and again with each refresh
 //! while nothing is typed, kept if it and the windows are as they were:
@@ -37,10 +35,7 @@
 //! wasn't asked about before, and only once the keys typed so far are all
 //! in. The match is checked again before acting on it (see `run.rs`).
 
-use std::{
-    collections::{HashMap, HashSet},
-    time::{Duration, Instant},
-};
+use std::time::{Duration, Instant};
 
 use anyhow::{Result, bail};
 
@@ -50,9 +45,9 @@ use crate::{
     desktop,
     geometry::{Point, Rect},
     keys::KeyCode,
-    overlay::{Event, Frame, Highlight, Overlay, Tag},
+    overlay::{Event, Frame, Highlight, Overlay},
     pick::{self, Mouse, Pick, Source},
-    selection::{self, Selector, relabel_free},
+    selection::{self, Selector},
     snapshot::{Snapshot, Target},
     status::{Message, Status},
     style::{Input, Notice, StartMark},
@@ -62,6 +57,10 @@ use crate::{
 /// How many characters `[words] auto_accept` waits for before acting on
 /// the only match: fewer match too much by chance.
 pub const UNIQUE: usize = 3;
+
+/// What a query that finds nothing says: what it can't read, hint mode
+/// can still tag.
+const NO_MATCH: &str = "no matching text · Tab for hints";
 
 /// A match chosen with Enter: what to do, the target it makes, and what its
 /// text must still read for the run to act on it.
@@ -81,155 +80,16 @@ pub struct Chosen {
     pub check: Option<Check>,
 }
 
-/// Text mode's tags: each tagged target, by its index in the snapshot, and
-/// its label, as indices into the alphabet. They're typed as the tags are,
-/// by the keys' positions, aliases too; what those keys type is the query.
-struct Hints(Vec<(usize, Vec<usize>)>);
-
-/// A label as drawn, lower case.
-fn spell(label: &[usize], config: &Config) -> String {
-    let letters = config.alphabet.letters();
-    label
-        .iter()
-        .flat_map(|&i| letters[i].label.to_lowercase())
-        .collect()
-}
-
-/// Whether `label` goes on from `pressed`: the tag letter each key typed
-/// so far is, if any.
-fn opens(label: &[usize], pressed: &[Option<usize>]) -> bool {
-    pressed.len() <= label.len() && label.iter().zip(pressed).all(|(&l, &p)| p == Some(l))
-}
-
-impl Hints {
-    /// Tags for targets without text in the configured writing systems, in
-    /// labels no word of it starts with. None without `[words] fallback_hints`.
-    fn new(search: &Search, shown: &Snapshot, config: &Config) -> Self {
-        Self::keeping(search, shown, config, &|_| None)
-    }
-
-    /// The same, where a target `kept` names a label for keeps it if it
-    /// can (see `selection::relabel_free`): a refresh moves no tag.
-    fn keeping(
-        search: &Search,
-        shown: &Snapshot,
-        config: &Config,
-        kept: &dyn Fn(usize) -> Option<Vec<usize>>,
-    ) -> Self {
-        if !config.text_hints {
-            return Self(Vec::new());
-        }
-        // A glyph or text outside the configured scripts needs a tag.
-        let found: HashSet<_> = search
-            .texts()
-            .iter()
-            .filter(|text| text.content.chars().any(char::is_alphanumeric))
-            .filter(|text| text.in_scripts(&config.text_scripts))
-            .filter_map(|text| match text.place {
-                Place::Object(index) => shown.texts[index].owner.as_ref(),
-                Place::Cells(_) => None,
-            })
-            .collect();
-        let untyped: Vec<usize> = (0..shown.targets.len())
-            .filter(|&i| {
-                shown.targets[i]
-                    .object
-                    .as_ref()
-                    .is_none_or(|o| !found.contains(o))
-            })
-            .collect();
-        let free = |label: &[usize]| !search.starts_a_word(&spell(label, config));
-        let before: Vec<Option<Vec<usize>>> = untyped.iter().map(|&i| kept(i)).collect();
-        let before: Vec<Option<&[usize]>> = before.iter().map(Option::as_deref).collect();
-        let labels = relabel_free(&before, config.alphabet.len(), &free);
-        Self(untyped.into_iter().zip(labels).collect())
-    }
-
-    /// The target whose whole label `pressed` is.
-    fn picked(&self, pressed: &[Option<usize>]) -> Option<usize> {
-        self.0
-            .iter()
-            .find(|(_, label)| label.len() == pressed.len() && opens(label, pressed))
-            .map(|t| t.0)
-    }
-
-    /// The target whose whole label `pressed` is, typed into `search`. A
-    /// label starts no word, but what an alias or another layout types
-    /// for it may: then it's text.
-    fn typed(&self, pressed: &[Option<usize>], search: &Search) -> Option<usize> {
-        self.picked(pressed).filter(|_| !search.has_query())
-    }
-
-    /// A completed hint acts on Enter, or while typing with autoaccept.
-    fn choice(
-        &self,
-        pressed: &[Option<usize>],
-        search: &Search,
-        config: &Config,
-        enter: bool,
-    ) -> Option<usize> {
-        self.typed(pressed, search)
-            .filter(|_| enter || config.hint_auto_accept)
-    }
-
-    /// Whether a key typed for one of `before`'s tags could pick another
-    /// target among these: a label new on its target crosses an old one's
-    /// path (see `selection::crosses`). `survivors[i]` is the index target
-    /// `i` had before, if it was there.
-    fn misleads(&self, before: &Self, survivors: &[Option<usize>]) -> bool {
-        self.0.iter().any(|(now, label)| {
-            before
-                .0
-                .iter()
-                .any(|(was, old)| survivors[*now] != Some(*was) && selection::crosses(old, label))
-        })
-    }
-
-    /// Whether a label goes on from `pressed`.
-    fn open(&self, pressed: &[Option<usize>]) -> bool {
-        self.0.iter().any(|(_, label)| opens(label, pressed))
-    }
-
-    /// The tags still open after `pressed`, drawn as `pick` draws its own:
-    /// with `[input] show_typed_hints`, only the letters left to type; without, the
-    /// whole label with what's typed dimmed.
-    fn tags(&self, pressed: &[Option<usize>], shown: &Snapshot, config: &Config) -> Vec<Tag> {
-        let done = pressed.len();
-        let (skip, dimmed) = if config.input.hints {
-            (done, 0)
-        } else {
-            (0, done)
-        };
-        self.0
-            .iter()
-            .filter(|(_, label)| opens(label, pressed))
-            .map(|(index, label)| {
-                let (skip, dimmed) = if done == label.len() {
-                    (0, done)
-                } else {
-                    (skip, dimmed)
-                };
-                let text = spell(label, config);
-                let text = text.chars().skip(skip).map(|c| config.style.case.of(c));
-                pick::tag(&shown.targets[*index], text.collect(), dimmed, config)
-            })
-            .collect()
-    }
-}
-
 /// Text mode as it stands: what was read, typed and armed, and what the
 /// info line says.
 #[allow(clippy::struct_excessive_bools)] // independent states of one text mode
 struct Typing {
     search: Search,
-    hints: Hints,
-    /// The verb typed so far, on a copy of the pick's selector. A block
-    /// opened by its tag hands it on to the lines' text mode (`pick::text`).
+    /// The verb typed so far, on a copy of the pick's selector: Tab hands
+    /// it on to hint mode.
     command: Selector,
     /// The command before a leading symbol: literal matches ignore that verb.
     literal: Option<Selector>,
-    /// For each character of the query, the tag letter its key is, if any.
-    pressed: Vec<Option<usize>>,
     /// The query changed since the matches were found.
     stale: bool,
     /// The help key has every key listed under the input box.
@@ -271,8 +131,6 @@ impl Typing {
                 && let Some(literal) = self.literal.take()
             {
                 self.command = literal;
-            } else {
-                self.pressed.pop();
             }
             true
         } else {
@@ -329,38 +187,29 @@ impl Typing {
         Ok(())
     }
 
-    /// What text mode shows: [`frame`], with the tags on the targets with
-    /// no text.
-    fn draw(&self, shown: &Snapshot, config: &Config) -> Frame {
+    /// What find mode shows: [`frame`], with the help or a query that
+    /// found nothing under the box.
+    fn draw(&self, config: &Config) -> Frame {
         let info = if self.help {
             Some(Message::new(Notice::Help, config.verbs.text_legend()))
         } else if config.info.no_match
             && !self.stale
             && !self.search.query().is_empty()
             && self.search.matches().is_empty()
-            && !self.hints.open(&self.pressed)
         {
-            Some(Message::new(Notice::NoMatch, "no matching text"))
+            Some(Message::new(Notice::NoMatch, NO_MATCH))
         } else {
             None
         };
-        let tags = self
-            .hints
-            .tags(&self.pressed, shown, config)
-            .into_iter()
-            .filter(|tag| {
-                tag.kind != crate::overlay::Kind::Window
-                    || self.command.armed().is_none()
-                        && self.command.act(Mods::NONE).action == Action::Left
-                        && !self.holding
-            })
-            .collect();
         let verb = self.selected_command().armed().map(Action::name);
-        let (search, input) = (Some(&self.search), &config.input);
-        Frame {
-            tags,
-            ..frame(search, self.stale, verb, self.holding, input, info)
-        }
+        frame(
+            Some(&self.search),
+            self.stale,
+            verb,
+            self.holding,
+            &config.input,
+            info,
+        )
     }
 
     /// Scans the windows and reads their text again, and if either
@@ -375,7 +224,7 @@ impl Typing {
     ) -> Result<Option<bool>> {
         // What shows while a slow scan goes on: `scanning` under the box.
         let busy = config.info.scanning.then(|| {
-            let mut busy = self.draw(shown, config);
+            let mut busy = self.draw(config);
             busy.status.info = Some(pick::scanning());
             busy
         });
@@ -398,28 +247,14 @@ impl Typing {
             || texts != self.search.texts();
         if !changed {
             if slowed {
-                overlay.update(&self.draw(shown, config))?;
+                overlay.update(&self.draw(config))?;
             }
             return Ok(Some(false));
         }
-        let survivors = fresh.survivors(shown);
-        let replaced = fresh.replaced(shown, &survivors);
-        let before: HashMap<usize, Vec<usize>> = self.hints.0.iter().cloned().collect();
         *shown = fresh;
         overlay.set_layout(shown);
         self.search = read(texts, shown, source, config);
-        let kept = |i: usize| survivors[i].and_then(|was| before.get(&was).cloned());
-        let hints = Hints::keeping(&self.search, shown, config, &kept);
-        // A key typed for an old tag during the scan must not land on
-        // another target, nor on its own target become something else.
-        let moved = replaced || hints.misleads(&self.hints, &survivors);
-        self.hints = hints;
-        let frame = self.draw(shown, config);
-        if moved {
-            overlay.show(&frame)?;
-        } else {
-            overlay.update(&frame)?;
-        }
+        overlay.update(&self.draw(config))?;
         Ok(Some(true))
     }
 }
@@ -471,18 +306,16 @@ fn keys(
     overlay.update(&frame(None, false, verb, holding, &config.input, None))?;
     let search = read(source.read_text(shown), shown, source, config);
     let mut now = Typing {
-        hints: Hints::new(&search, shown, config),
         search,
         command: selector.clone(),
         literal: None,
-        pressed: Vec::new(),
         stale: false,
         help: false,
         holding,
         jumped: None,
         aimed: false,
     };
-    overlay.update(&now.draw(shown, config))?;
+    overlay.update(&now.draw(config))?;
     // When the windows are next scanned again, as the tags' are, and
     // further apart while nothing changes (see `pick::slower`).
     let mut every = config.refresh;
@@ -532,7 +365,7 @@ fn keys(
                     now.aimed = true;
                 }
                 if matched || stale {
-                    overlay.update(&now.draw(shown, config))?;
+                    overlay.update(&now.draw(config))?;
                 }
                 continue;
             }
@@ -555,11 +388,10 @@ fn keys(
                 now.aimed = true;
             }
             if matched || stale {
-                overlay.update(&now.draw(shown, config))?;
+                overlay.update(&now.draw(config))?;
             }
             continue;
         }
-        let letter = config.alphabet.index_of(key.code);
         if config.verbs.is_repeat(key) && now.search.query().is_empty() {
             return Ok(Pick::Repeat);
         }
@@ -568,13 +400,13 @@ fn keys(
         // A key that types nothing and means nothing here (a modifier on
         // its own) leaves the info line as it is.
         let built_in = matches!(key.code, KeyCode::BACKSPACE | KeyCode::ENTER | KeyCode::TAB);
-        if typed.is_none() && letter.is_none() && action.is_none() && !help && !built_in {
+        if typed.is_none() && action.is_none() && !help && !built_in {
             continue;
         }
         // The help key, with nothing typed, lists every key until the next.
         if help && now.idle() {
             now.help = !now.help;
-            overlay.update(&now.draw(shown, config))?;
+            overlay.update(&now.draw(config))?;
             continue;
         }
         now.help = false;
@@ -602,9 +434,15 @@ fn keys(
             now.arm(action, mods, prefix);
             symbol = prefix.is_some();
             if !symbol {
-                overlay.update(&now.draw(shown, config))?;
+                overlay.update(&now.draw(config))?;
                 continue;
             }
+        }
+        // Tab with nothing typed: hint mode, the verb going along.
+        if key.code == KeyCode::TAB && now.search.query().is_empty() {
+            return Ok(Pick::Switch {
+                verb: now.command.armed(),
+            });
         }
         let edit = if symbol {
             true
@@ -614,33 +452,10 @@ fn keys(
                 // typed, the verb.
                 KeyCode::BACKSPACE => now.backspace(),
                 KeyCode::ENTER | KeyCode::TAB => false,
-                // Ctrl and Alt type nothing, AltGr isn't Alt; but they end a
-                // tag, as a Ctrl- or Alt-click, as with the tags.
+                // Ctrl and Alt type nothing; AltGr isn't Alt.
                 _ => match typed {
                     Some(c) if !mods.ctrl && !mods.alt => {
                         now.search.push(c);
-                        now.pressed.push(letter);
-                        true
-                    }
-                    _ if mods.ctrl || mods.alt => {
-                        let last = [now.pressed.as_slice(), &[letter]].concat();
-                        let Some(index) = now.hints.picked(&last) else {
-                            continue;
-                        };
-                        if !pick::available(&shown.targets[index], &now.command, holding) {
-                            continue;
-                        }
-                        if config.hint_auto_accept {
-                            return Ok(Pick::Target {
-                                index,
-                                act: now.command.act(mods),
-                            });
-                        }
-                        // Ctrl/Alt may type no character. Keep the tag's
-                        // letter so it can be edited or confirmed later.
-                        let Some(letter) = letter else { continue };
-                        now.search.push(config.alphabet.letters()[letter].label);
-                        now.pressed.push(Some(letter));
                         true
                     }
                     _ => continue,
@@ -648,16 +463,6 @@ fn keys(
             }
         };
         now.stale |= edit;
-        if edit
-            && key.code != KeyCode::BACKSPACE
-            && let Some(index) = now
-                .hints
-                .choice(&now.pressed, &now.search, config, false)
-                .filter(|&i| pick::available(&shown.targets[i], &now.command, holding))
-        {
-            let act = now.command.act(mods);
-            return Ok(Pick::Target { index, act });
-        }
         // Every key typed so far first: fast typing asks the apps once.
         // A key that moves through the matches needs them found.
         if now.stale && (!edit || !overlay.has_events()?) {
@@ -670,7 +475,6 @@ fn keys(
                 && edit
                 && key.code != KeyCode::BACKSPACE
                 && unique(&now.search)
-                && !now.hints.open(&now.pressed)
                 && let Some(chosen) = choose(
                     &now.search,
                     shown,
@@ -684,16 +488,6 @@ fn keys(
         }
         match key.code {
             KeyCode::ENTER => {
-                if let Some(index) = now
-                    .hints
-                    .choice(&now.pressed, &now.search, config, true)
-                    .filter(|&i| pick::available(&shown.targets[i], &now.command, holding))
-                {
-                    return Ok(Pick::Target {
-                        index,
-                        act: now.command.act(mods),
-                    });
-                }
                 // Nothing typed: at the pointer, as Enter is with the tags.
                 if now.search.verb_query().is_empty() && now.search.current().is_none() {
                     let act = now.command.act(mods);
@@ -709,7 +503,7 @@ fn keys(
             _ => {}
         }
         now.follow(mouse, shown, config)?;
-        overlay.update(&now.draw(shown, config))?;
+        overlay.update(&now.draw(config))?;
     }
 }
 
@@ -1309,11 +1103,9 @@ mod tests {
         let search = Search::new(texts);
         let config = config("");
         let now = Typing {
-            hints: Hints::new(&search, &shown, &config),
             search,
             command: Selector::new(shown.targets.len(), config.alphabet.len(), default),
             literal: None,
-            pressed: Vec::new(),
             stale: false,
             help: false,
             holding: false,
@@ -1325,48 +1117,38 @@ mod tests {
 
     #[test]
     fn no_match_message_follows_the_query_until_it_is_corrected() {
-        let (shown, mut now) = typing("save", Action::Left);
+        let (_, mut now) = typing("save", Action::Left);
         let mut config = config("");
         typed(&mut now.search, "sxyz");
-        now.pressed = vec![None; 4];
-        let message = Some(Message::new(Notice::NoMatch, "no matching text"));
-        assert_eq!(now.draw(&shown, &config).status.info, message);
+        let message = Some(Message::new(Notice::NoMatch, NO_MATCH));
+        assert_eq!(now.draw(&config).status.info, message);
 
         assert!(now.backspace());
         typed(&mut now.search, "");
-        assert_eq!(now.draw(&shown, &config).status.info, message);
+        assert_eq!(now.draw(&config).status.info, message);
         assert!(now.backspace());
         assert!(now.backspace());
         typed(&mut now.search, "");
         assert_eq!(
-            now.draw(&shown, &config).status.info,
+            now.draw(&config).status.info,
             Some(Message::new(Notice::Info, "1 match"))
         );
         assert!(now.backspace());
         typed(&mut now.search, "");
-        assert_eq!(now.draw(&shown, &config).status.info, None);
+        assert_eq!(now.draw(&config).status.info, None);
 
         typed(&mut now.search, "x");
-        now.pressed.push(None);
         now.stale = true;
         assert_eq!(
-            now.draw(&shown, &config).status.info,
+            now.draw(&config).status.info,
             Some(Message::new(Notice::Info, "finding matches")),
             "still finding matches"
         );
         now.stale = false;
-        now.hints = Hints(vec![(0, vec![0, 1])]);
-        now.pressed = vec![Some(0)];
-        assert_eq!(
-            now.draw(&shown, &config).status.info,
-            Some(Message::new(Notice::Info, "0 matches")),
-            "a fallback hint still matches"
-        );
-        now.pressed = vec![None];
-        assert_eq!(now.draw(&shown, &config).status.info, message);
+        assert_eq!(now.draw(&config).status.info, message);
         config.info.no_match = false;
         assert_eq!(
-            now.draw(&shown, &config).status.info,
+            now.draw(&config).status.info,
             Some(Message::new(Notice::Info, "0 matches")),
             "no-match warnings can be disabled"
         );
@@ -1523,7 +1305,7 @@ mod tests {
             assert!(literal.act.mods.ctrl && literal.aimed);
             assert_eq!(literal.target.name, "_hello.md hellooooo");
             assert!(
-                now.draw(&shown, &config(""))
+                now.draw(&config(""))
                     .status
                     .line()
                     .unwrap()
@@ -1534,7 +1316,7 @@ mod tests {
             assert_eq!(now.search.current().unwrap().span.start, 10);
             assert_eq!(choose_current(&now).act.action, Action::Hold);
             assert!(
-                now.draw(&shown, &config(""))
+                now.draw(&config(""))
                     .status
                     .line()
                     .unwrap()
@@ -1555,10 +1337,8 @@ mod tests {
         let (_, mut now) = typing("_hello.md hellooooo", Action::Left);
         now.arm(Action::Hold, Mods::NONE, Some('_'));
         typed(&mut now.search, "h");
-        now.pressed.push(Some(0));
         assert!(now.backspace());
         assert_eq!(now.search.query(), "_");
-        assert_eq!(now.pressed, []);
         assert_eq!(now.command.armed(), Some(Action::Hold));
         assert!(now.backspace());
         assert!(now.idle());
@@ -1589,21 +1369,6 @@ mod tests {
     }
 
     #[test]
-    fn either_symbol_reading_prevents_a_fallback_hint_from_winning() {
-        let hints = Hints(vec![(0, vec![0])]);
-        for label in ["_add", "add", "_add add"] {
-            let mut found = search(&[label]);
-            found.push_verb('_');
-            typed(&mut found, "a");
-            assert_eq!(hints.typed(&[Some(0)], &found), None, "{label}");
-        }
-        let mut found = search(&["save"]);
-        found.push_verb('_');
-        typed(&mut found, "a");
-        assert_eq!(hints.typed(&[Some(0)], &found), Some(0));
-    }
-
-    #[test]
     fn autoaccept_counts_the_verb_targets_query_without_its_symbol() {
         let mut found = search(&["hellooooo"]);
         found.push_verb('_');
@@ -1612,228 +1377,6 @@ mod tests {
         typed(&mut found, "l");
         assert!(unique(&found));
         assert!(found.current().unwrap().verb);
-    }
-
-    #[test]
-    fn text_mode_window_hints_hide_when_any_verb_is_armed() {
-        let (mut shown, found) = buttons("Save");
-        shown.targets[2].role = "window".into();
-        let config = config("");
-        let mut now = Typing {
-            hints: Hints::new(&found, &shown, &config),
-            search: found,
-            command: Selector::new(shown.targets.len(), config.alphabet.len(), Action::Left),
-            literal: None,
-            pressed: Vec::new(),
-            stale: false,
-            help: false,
-            holding: false,
-            jumped: None,
-            aimed: false,
-        };
-        assert!(
-            now.draw(&shown, &config)
-                .tags
-                .iter()
-                .any(|tag| tag.kind == crate::overlay::Kind::Window)
-        );
-        for action in Action::ALL {
-            now.command
-                .press(selection::Input::Verb(action, Mods::NONE));
-            assert!(
-                !now.draw(&shown, &config)
-                    .tags
-                    .iter()
-                    .any(|tag| tag.kind == crate::overlay::Kind::Window)
-            );
-        }
-        now.command.press(selection::Input::Backspace);
-        assert!(
-            now.draw(&shown, &config)
-                .tags
-                .iter()
-                .any(|tag| tag.kind == crate::overlay::Kind::Window)
-        );
-    }
-
-    #[test]
-    fn standard_mode_uses_hints_for_scripts_that_are_not_enabled() {
-        for (label, script) in [
-            ("Save", None),
-            ("Café", None),
-            ("cafe\u{301}", None),
-            ("42", None),
-            ("Αποθήκευση", Some("Greek")),
-            ("Αποθήκευση 42", Some("Greek")),
-            ("Save Αποθήκευση", Some("Greek")),
-            ("Сохранить", Some("Cyrillic")),
-            ("保存", Some("Han")),
-            ("حفظ", Some("Arabic")),
-            ("カタカナー", Some("Katakana")),
-        ] {
-            for enable in [false, true] {
-                let extra = script
-                    .filter(|_| enable)
-                    .map_or(String::new(), |s| format!(", {s:?}"));
-                let settings = config(&format!("[words]\nscripts = [\"Latin\"{extra}]"));
-                let (shown, mut found) = buttons(label);
-                let hints = Hints::new(&found, &shown, &settings);
-                let tagged = hints.0.iter().find(|(i, _)| *i == 0);
-                assert_eq!(tagged.is_some(), script.is_some() && !enable, "{label}");
-                if let Some((_, hint)) = tagged {
-                    let pressed: Vec<_> = hint.iter().copied().map(Some).collect();
-                    for c in spell(hint, &settings).chars() {
-                        found.push(c);
-                    }
-                    assert_eq!(hints.choice(&pressed, &found, &settings, false), Some(0));
-                }
-                assert_eq!(
-                    Hints::new(&found, &shown, &config("[words]\nfallback_hints = false")).0,
-                    []
-                );
-                assert!(
-                    found.starts_a_word(label),
-                    "the hint preserves text matching"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn hints_go_on_targets_with_no_text_in_letters_no_word_starts_with() {
-        let (shown, found) = buttons("Save add");
-        let hints = Hints::new(&found, &shown, &config(""));
-        // s and a start Save and add: the icon and the pixel tag get d and f.
-        assert_eq!(hints.0, [(1, vec![2]), (2, vec![3])]);
-        assert_eq!(hints.picked(&[Some(2)]), Some(1));
-        assert_eq!(hints.picked(&[Some(1)]), None);
-        assert!(hints.open(&[]) && hints.open(&[Some(3)]) && !hints.open(&[Some(1)]));
-        assert!(!hints.open(&[None]), "a key that's no tag letter");
-        let tags = hints.tags(&[], &shown, &config(""));
-        let texts: Vec<&str> = tags.iter().map(|t| t.text.as_str()).collect();
-        assert_eq!(texts, ["D", "F"]);
-        assert_eq!(tags[0].target, Some(shown.targets[1].hit));
-        let off = Hints::new(&found, &shown, &config("[words]\nfallback_hints = false"));
-        assert_eq!(off.0, Vec::<(usize, Vec<usize>)>::new());
-    }
-
-    #[test]
-    fn fallback_hints_can_use_letters_from_ineligible_word_starts() {
-        for mode in ["word", "line", "sentence"] {
-            let settings = config(&format!("[words]\nmatch_start = {mode:?}"));
-            let (shown, found) = buttons("Save add");
-            let mut found = Search::with_start(found.texts().to_vec(), settings.text_match_start);
-            let hints = Hints::new(&found, &shown, &settings);
-            assert!(
-                hints
-                    .0
-                    .iter()
-                    .all(|(_, label)| { !found.starts_a_word(&spell(label, &settings)) })
-            );
-            typed(&mut found, "a");
-            if mode == "word" {
-                assert!(found.has_query());
-                assert_eq!(hints.choice(&[Some(0)], &found, &settings, false), None);
-            } else {
-                assert!(!found.has_query());
-                assert_eq!(hints.choice(&[Some(0)], &found, &settings, false), Some(1));
-            }
-        }
-    }
-
-    #[test]
-    fn a_tag_is_typed_by_its_keys_aliases_too_unless_their_text_is_found() {
-        let config = config("[keys.aliases]\n\";\" = \"d\"");
-        let (shown, mut found) = buttons("Save add");
-        let hints = Hints::new(&found, &shown, &config);
-        let semicolon = crate::keys::KeyCode::from_evdev(39);
-        let pressed = [config.alphabet.index_of(semicolon)];
-        found.push(';');
-        assert_eq!(hints.typed(&pressed, &found), Some(1), "; is d's alias");
-        // Another layout: the d key types δ, which starts a word here.
-        let (_, mut greek) = buttons("Save δέντρο");
-        greek.push('δ');
-        assert_eq!(hints.typed(&[Some(2)], &greek), None, "δ is text");
-        let (_, mut latin) = buttons("Save add");
-        latin.push('δ');
-        assert_eq!(hints.typed(&[Some(2)], &latin), Some(1), "no word: the tag");
-    }
-
-    #[test]
-    fn text_modes_hints_wait_for_enter_independently_of_text_autoaccept() {
-        let (shown, mut found) = buttons("Save add");
-        typed(&mut found, "d");
-        let pressed = [Some(2)];
-        for text in [false, true] {
-            let config = config(&format!(
-                "[hints]\nauto_accept = false\n[words]\nauto_accept = {text}"
-            ));
-            let hints = Hints::new(&found, &shown, &config);
-            assert_eq!(hints.choice(&pressed, &found, &config, false), None);
-            assert_eq!(hints.choice(&pressed, &found, &config, true), Some(1));
-            assert_eq!(hints.choice(&[], &found, &config, true), None);
-            let tags = hints.tags(&pressed, &shown, &config);
-            assert_eq!((tags[0].text.as_str(), tags[0].typed), ("D", 1));
-        }
-        let config = config("");
-        let hints = Hints::new(&found, &shown, &config);
-        assert_eq!(hints.choice(&pressed, &found, &config, false), Some(1));
-    }
-
-    #[test]
-    fn a_text_with_no_word_leaves_its_target_a_hint() {
-        let (shown, found) = buttons("×");
-        let hints = Hints::new(&found, &shown, &config(""));
-        let tagged: Vec<usize> = hints.0.iter().map(|h| h.0).collect();
-        assert_eq!(tagged, [0, 1, 2]);
-    }
-
-    #[test]
-    fn unmatched_text_stays_typed_and_can_be_edited_back_to_a_tag() {
-        // A tag `xa`, with x and a the alphabet's letters 0 and 1.
-        let hints = Hints(vec![(0, vec![0, 1])]);
-        let mut found = search(&["contact"]);
-        let mut pressed = vec![Some(0)];
-        typed(&mut found, "x");
-        assert!(hints.open(&pressed));
-        typed(&mut found, "q");
-        pressed.push(None);
-        assert_eq!(found.matches(), []);
-        assert!(!hints.open(&pressed));
-        assert_eq!(found.query(), "xq", "unmatched text stays typed");
-        assert!(found.pop());
-        pressed.pop();
-        assert!(hints.open(&pressed), "Backspace restores the tag prefix");
-    }
-
-    #[test]
-    fn a_refresh_leaves_each_tag_on_its_target() {
-        let (shown, found) = buttons("Save add");
-        let config = config("");
-        // The icon had f and the pixel tag d: they keep them.
-        let kept = |i: usize| [None, Some(vec![3]), Some(vec![2])][i].clone();
-        let hints = Hints::keeping(&found, &shown, &config, &kept);
-        assert_eq!(hints.0, [(1, vec![3]), (2, vec![2])]);
-    }
-
-    #[test]
-    fn a_refresh_drops_keys_a_new_label_could_take() {
-        let (a, s) = (0, 1);
-        let before = Hints(vec![(0, vec![a]), (1, vec![s])]);
-        // a's target split into aa and a new target's as: a queued a, s
-        // would pick the new one.
-        let split = Hints(vec![(0, vec![a, a]), (1, vec![s]), (2, vec![a, s])]);
-        assert!(split.misleads(&before, &[Some(0), Some(1), None]));
-        // The other way: aa's target left and a new one took a.
-        let before = Hints(vec![(0, vec![a, a]), (1, vec![a, s])]);
-        let shorter = Hints(vec![(1, vec![a, s]), (2, vec![a])]);
-        assert!(shorter.misleads(&before, &[None, Some(1), None]));
-        // Same labels on the same targets, one gone: keys land as aimed.
-        let kept = Hints(vec![(0, vec![a, s])]);
-        assert!(!kept.misleads(&before, &[Some(1)]));
-        // A new target under a fresh first letter crosses no path.
-        let fresh = Hints(vec![(0, vec![a, a]), (1, vec![a, s]), (2, vec![s])]);
-        assert!(!fresh.misleads(&before, &[Some(0), Some(1), None]));
     }
 
     #[test]

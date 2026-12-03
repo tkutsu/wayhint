@@ -4,7 +4,7 @@
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 
 Click anything on your Hyprland desktop from the keyboard. Type a word you see
-and press `Enter`, or type the hint on a button with no text.
+and press `Enter`, or press `Tab` for a hint on every button.
 
 ![Wayhint finding doc across Chromium, Dolphin and Neovim, with Calculator alongside](docs/images/text-search.png)
 
@@ -42,15 +42,15 @@ Reopen an app after changing its setup.
 
 | Key | Action |
 |---|---|
-| Letters | Search text or type a hint |
+| Letters | Find text, or type a hint in hint mode |
 | `Enter` | Click the match |
-| `Tab` | Next match |
+| `Tab` | Switch between find and hint mode; next match once you've typed |
 | Arrows | Nearest match, or move the pointer |
 | `Esc` | Close |
 | `/` | Show every key |
 
 Type a capital first to change the click: `R` right, `M` middle, `D` double,
-`O` hover, `H` drag. `wayhint --hints` shows a hint on every control.
+`O` hover, `H` drag. `wayhint --hints` starts in hint mode.
 
 ## Settings
 

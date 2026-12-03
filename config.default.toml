@@ -82,12 +82,9 @@
 # padding = [1, 3]  # Inside spacing in logical pixels: [vertical, horizontal]. Default: inherit hints.padding.
 
 [words]
-# scripts = ["Latin"]  # Unicode writing systems that need no fallback hint. Default: ["Latin"].
-# For Greek too, use ["Latin", "Greek"]. Script codes such as "Latn" and "Grek" also work.
 # match_start = "word"  # Begin matching at word, line or sentence starts. Default: "word".
 # cursor = "center"  # Place the pointer at the start, center or end of the selected text match. Default: "center".
 # auto_accept = false  # Act on a unique text match after at least 3 typed characters. Default: false.
-# fallback_hints = true  # Show tags for targets without text or with unlisted scripts. Default: true.
 # icon_names = false  # Search icon buttons by their accessibility names. Default: false.
 
 [words.matches]

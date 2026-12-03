@@ -192,6 +192,7 @@ impl Overlay {
             held: Mods::NONE,
             pressed: 0,
             typist: None,
+            text_run: false,
             keymap: None,
             locks: Locks::default(),
             events: VecDeque::new(),
@@ -285,20 +286,22 @@ impl Overlay {
     }
 
     /// A second launch wakes the loop and leaves through normal cleanup;
-    /// it hears whether this run is in its mode (`text_run`).
+    /// it hears whether this run is in its mode (`text_run`, until
+    /// [`Self::set_text_run`] changes it).
     pub fn listen_for_toggle(
         &mut self,
         socket: UnixDatagram,
         verbs: &crate::config::Verbs,
         text_run: bool,
     ) -> Result<()> {
+        self.state.text_run = text_run;
         let (tags, text) = (verbs.uses_escape(false), verbs.uses_escape(true));
         let source = Generic::new(socket, Interest::READ, Mode::Level);
         self.event_loop
             .handle()
             .insert_source(source, move |_, socket, state: &mut State| {
                 let uses_escape = if state.typist.is_some() { text } else { tags };
-                match crate::toggle::receive(socket, uses_escape, text_run) {
+                match crate::toggle::receive(socket, uses_escape, state.text_run) {
                     Ok(Some(crate::toggle::Request::Stop)) => {
                         state.events.push_front(Event::Interrupted);
                     }
@@ -312,6 +315,11 @@ impl Overlay {
             })
             .map_err(|e| anyhow::anyhow!("listening for the toggle shortcut: {}", e.error))?;
         Ok(())
+    }
+
+    /// The mode a launch hears this run is in, after Tab switched it.
+    pub fn set_text_run(&mut self, text: bool) {
+        self.state.text_run = text;
     }
 
     /// Listens to Hyprland for this monitor showing another workspace,

@@ -20,7 +20,6 @@ use std::{
 
 use anyhow::{Context as _, Result, anyhow, bail};
 use serde::{Deserialize, Serialize};
-use unicode_script::Script;
 
 use crate::{
     action::Action,
@@ -147,45 +146,16 @@ impl FileHints {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct FileWords {
-    /// Writing systems whose text needs no fallback hint; Latin by default.
-    scripts: Option<Vec<String>>,
     match_start: MatchStart,
     cursor: TextCursor,
     /// Act on the only match left, without Enter.
     auto_accept: bool,
     /// Search buttons by name even when they show only an icon.
     icon_names: Option<bool>,
-    /// Tags on the targets typing can't find: on unless `false`.
-    #[serde(rename = "fallback_hints")]
-    hints: Option<bool>,
     /// Match appearance.
     matches: FileMarks,
     #[serde(rename = "first_character")]
     starts: FileStarts,
-}
-
-impl FileWords {
-    /// Decode Unicode script names before any keyboard grab.
-    fn scripts(&self) -> Result<Vec<Script>> {
-        let Some(names) = &self.scripts else {
-            return Ok(vec![Script::Latin]);
-        };
-        names
-            .iter()
-            .map(|name| {
-                Script::from_full_name(name)
-                    .or_else(|| Script::from_short_name(name))
-                    .filter(|script| {
-                        !matches!(script, Script::Common | Script::Inherited | Script::Unknown)
-                    })
-                    .ok_or_else(|| {
-                        anyhow!(
-                            "[words] scripts: {name:?} is not a writing system; use Unicode names such as Latin or Greek, or codes such as Latn or Grek"
-                        )
-                    })
-            })
-            .collect()
-    }
 }
 
 /// `[input]`: the box for what's typed, with the
@@ -740,11 +710,6 @@ pub struct Config {
     /// Act on the only match left once the query is long enough, without
     /// Enter: `[words] auto_accept`.
     pub text_auto_accept: bool,
-    /// Tags, in text mode, on the targets with no text to type:
-    /// `[words] fallback_hints`.
-    pub text_hints: bool,
-    /// Writing systems whose text needs no hint: `[words] scripts`.
-    pub text_scripts: Vec<Script>,
     /// Boundaries where a query may begin: `[words] match_start`.
     pub text_match_start: MatchStart,
     /// Return to the pre-command position after an action: `[pointer] restore_on_action`.
@@ -989,6 +954,7 @@ impl Verbs {
             ),
             ("arrows", "move the pointer"),
             ("Backspace", "take back a key"),
+            ("Tab", "find mode, with nothing typed"),
         ] {
             if keys::named(key) == Some(self.close.0.code) {
                 continue;
@@ -1011,8 +977,7 @@ impl Verbs {
             lines.push(format!("{label}\tthe last command again"));
         }
         for (key, what) in [
-            ("tag", "a control with no text"),
-            ("Tab", "the next match, the pointer with it"),
+            ("Tab", "the next match; with nothing typed, hint mode"),
             (
                 "arrows",
                 "next match in that direction; with no query or match, move the pointer",
@@ -1303,7 +1268,6 @@ impl Config {
         let alphabet = Alphabet::resolve(letters, &file.keys.aliases, layout, &verbs.taken())?;
         let hint_auto_accept = file.hints.auto_accept.unwrap_or(true);
         let scan = file.scan_options()?;
-        let text_scripts = file.words.scripts()?;
         let style = file.hints.resolve();
         style.validate()?;
         let starts = file.words.starts.resolve()?;
@@ -1333,8 +1297,6 @@ impl Config {
             info,
             text_cursor: file.words.cursor,
             text_auto_accept: file.words.auto_accept,
-            text_hints: file.words.hints.unwrap_or(true),
-            text_scripts,
             text_match_start: file.words.match_start,
             restore_on_action: file.pointer.restore_on_action.unwrap_or(false),
             restore_on_exit: file.pointer.restore_on_exit.unwrap_or(false),
@@ -1356,7 +1318,6 @@ impl Config {
 
     /// `[words]`'s own settings, for `wayhint config`.
     fn render_words(&self) -> String {
-        let scripts: Vec<_> = self.text_scripts.iter().map(|s| s.full_name()).collect();
         let match_start = match self.text_match_start {
             MatchStart::Word => "word",
             MatchStart::Line => "line",
@@ -1368,10 +1329,9 @@ impl Config {
             TextCursor::End => "end",
         };
         format!(
-            "\n[words]\nscripts = {scripts:?}   # writing systems that need no fallback hint\nmatch_start = \"{match_start}\"   # begin matching at word, line or sentence starts\ncursor = \"{cursor}\"   # start, center or end of the selected match\nauto_accept = {}   # act on the only match left, once {} characters are typed; false requires Enter\nfallback_hints = {}   # tags on the targets with no text to type, in letters no word starts with\nicon_names = {}   # search icon buttons by their accessibility names\n",
+            "\n[words]\nmatch_start = \"{match_start}\"   # begin matching at word, line or sentence starts\ncursor = \"{cursor}\"   # start, center or end of the selected match\nauto_accept = {}   # act on the only match left, once {} characters are typed; false requires Enter\nicon_names = {}   # search icon buttons by their accessibility names\n",
             self.text_auto_accept,
             crate::search::UNIQUE,
-            self.text_hints,
             self.scan.icon_names,
         )
     }
@@ -1570,7 +1530,7 @@ mod tests {
         assert!(err.ends_with("lists the keys it knows)"), "{err}");
         let other = format!(
             "{:#}",
-            Config::parse("[words]\nscripts = 1", &us()).unwrap_err()
+            Config::parse("[words]\nmatch_start = 1", &us()).unwrap_err()
         );
         assert!(!other.contains("rebuild"), "{other}");
     }
@@ -1878,31 +1838,6 @@ mod tests {
                 "{text:?} reads back the same"
             );
         }
-    }
-
-    #[test]
-    fn word_scripts_default_to_latin_and_round_trip() {
-        assert_eq!(
-            Config::parse("", &us()).unwrap().text_scripts,
-            [Script::Latin]
-        );
-        for (scripts, expected) in [
-            ("[\"Latin\", \"Greek\"]", vec![Script::Latin, Script::Greek]),
-            ("[\"Latn\", \"Grek\"]", vec![Script::Latin, Script::Greek]),
-            ("[\"Cyrillic\"]", vec![Script::Cyrillic]),
-            ("[]", vec![]),
-        ] {
-            let config = Config::parse(&format!("[words]\nscripts = {scripts}"), &us()).unwrap();
-            assert_eq!(config.text_scripts, expected);
-            assert_eq!(Config::parse(&config.render(), &us()).unwrap(), config);
-        }
-        for name in ["English", "Greekk", "Common", "Inherited", "Unknown"] {
-            let error = Config::parse(&format!("[words]\nscripts = [{name:?}]"), &us())
-                .unwrap_err()
-                .to_string();
-            assert!(error.contains("[words] scripts"), "{error}");
-        }
-        assert!(Config::parse("[words]\nscripts = \"Greek\"", &us()).is_err());
     }
 
     #[test]

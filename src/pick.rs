@@ -50,6 +50,9 @@ pub enum Pick {
     /// The monitor shows another workspace: nothing chosen, and the tags
     /// are for windows that left.
     Rescan,
+    /// Tab with nothing typed: the other mode, on the same scan, with the
+    /// armed verb.
+    Switch { verb: Option<Action> },
 }
 
 /// What the input box's second line says, besides `no targets` while
@@ -181,14 +184,14 @@ pub fn pick(
     if start.text {
         // An empty frame opens the keys, with no tag to flash first.
         overlay.show(&Frame::default())?;
-        return text(
+        return search::search(
             overlay,
-            config,
             shown,
-            selector,
+            &selector,
             start.holding,
             mouse,
             source,
+            config,
         );
     }
     overlay.show(&tags(&selector, shown, &said))?;
@@ -277,6 +280,15 @@ pub fn pick(
         {
             mouse.move_by(by, &mut overlay.motion())?;
             continue;
+        }
+        // Tab with no letter typed: find mode, the verb going along.
+        if key.code == KeyCode::TAB
+            && selector.typed().is_empty()
+            && config.verbs.action_of(key).is_none()
+        {
+            return Ok(Pick::Switch {
+                verb: selector.armed(),
+            });
         }
         // A key that means nothing (a modifier on its own) leaves the
         // message up; any other key takes it down.
@@ -389,36 +401,6 @@ fn rescan(
     } else {
         Refresh::Unchanged
     }))
-}
-
-/// A text run's pick: text mode (`search::search`) until a match, a tag
-/// or the close key. A block's tag opens it, as in [`pick`], and text mode
-/// goes on in its lines. While a hold keeps a button down (`holding`),
-/// the close key lets go where it is.
-fn text(
-    overlay: &mut Overlay,
-    config: &Config,
-    shown: &mut Snapshot,
-    mut selector: Selector,
-    holding: bool,
-    mouse: &mut dyn Mouse,
-    source: &mut dyn Source,
-) -> Result<Pick> {
-    loop {
-        match search::search(overlay, shown, &selector, holding, mouse, source, config)? {
-            Pick::Target { index, act } if !shown.targets[index].opens.is_empty() => {
-                if open(shown, index, &*source, config) {
-                    selector.reopen(shown.targets.len(), config.alphabet.len());
-                    // A verb typed before the block's tag goes on to its
-                    // lines, as `pick`'s does.
-                    if act.action != selector.act(Mods::NONE).action {
-                        selector.press(Input::Verb(act.action, Mods::NONE));
-                    }
-                }
-            }
-            pick => return Ok(pick),
-        }
-    }
 }
 
 /// What a key means, an arrow aside: a built-in key, else a verb or

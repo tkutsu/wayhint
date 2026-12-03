@@ -1,7 +1,8 @@
-//! One run per Wayland session, in one mode: tags or text. Launching
+//! One run per Wayland session, in find or hint mode at a time. Launching
 //! again asks the current run to leave through its normal cleanup. The
-//! same mode's launch is its off switch; the other mode's takes over once
-//! the old run is gone, so each mode is a compositor shortcut of its own.
+//! launch of the mode the run is in now is its off switch; the other
+//! mode's takes over once the old run is gone. Tab switches modes inside a
+//! run, and the run tells a launch the mode it's in at that moment.
 
 use std::{
     env,

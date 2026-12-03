@@ -38,13 +38,13 @@
 //! found in the new scan by its accessibility object, not by its tag or
 //! where it was. A pixel target has none, so it can't be repeated.
 //!
-//! A run is in one mode: text mode, unless `--hints` asks for tags alone.
-//! In text mode, every round, the tags of targets whose text can be typed
-//! go, and typing searches the windows' text instead (`search.rs`); the
-//! other tags stay, typed as before. `Enter` acts on the current match as on a tag, after its text
-//! is read again and found unchanged, and the close key ends the run. The
-//! compositor's shortcuts switch modes: launching one stops a run in the
-//! other (`toggle.rs`).
+//! A run is in one of two modes at a time: find mode, unless `--hints`
+//! starts it in hint mode. Find mode shows no tags: typing searches the
+//! windows' text (`search.rs`), and `Enter` acts on the current match as
+//! on a tag, after its text is read again and found unchanged. Hint mode
+//! tags every target. Tab with nothing typed goes over to the other mode
+//! on the same scan, and the mode stays for the rounds after. The close
+//! key ends the run; a launch hears the mode the run is in (`toggle.rs`).
 //!
 //! Each part was built to run alone first (`dump`, `overlay --from`,
 //! `click --at`), so a failure here is in the wiring, not in a part.
@@ -262,19 +262,30 @@ impl Session {
             // every round's. `snapshot` is what the pick ends
             // in: the last scan, or a block opened in it.
             let mut snapshot = scans.latest.clone();
-            let first = Start {
-                verb: start.verb.take(),
-                text: start.text,
-                holding: self.held.is_some(),
+            // Tab flips the mode on the same scan, and the mode stays
+            // for the rounds after.
+            let picked = loop {
+                let first = Start {
+                    verb: start.verb.take(),
+                    text: start.text,
+                    holding: self.held.is_some(),
+                };
+                match pick::pick(
+                    &mut self.overlay,
+                    config,
+                    &mut snapshot,
+                    first,
+                    &mut Hand::new(&mut self.pointer, &self.screens, &mut self.home),
+                    &mut scans,
+                )? {
+                    Pick::Switch { verb } => {
+                        start.text = !start.text;
+                        start.verb = verb;
+                        self.overlay.set_text_run(start.text);
+                    }
+                    picked => break picked,
+                }
             };
-            let picked = pick::pick(
-                &mut self.overlay,
-                config,
-                &mut snapshot,
-                first,
-                &mut Hand::new(&mut self.pointer, &self.screens, &mut self.home),
-                &mut scans,
-            )?;
             // Moved out, so `scans` lets go of the desktop for the click.
             let scanned = scans.latest;
             let done = match picked {
@@ -284,7 +295,8 @@ impl Session {
                 Pick::Rescan if static_mode => return Ok(()),
                 // Nothing was done, so `--once` goes on too, and the letters
                 // typed so far go with the old tags.
-                Pick::Rescan => continue,
+                // A switch is taken by the loop above, which picks again.
+                Pick::Rescan | Pick::Switch { .. } => continue,
                 // Enter with nothing typed: the cursor is already there,
                 // with no target to re-check, or to repeat on. Nor any telling
                 // what's under it, so a click there ends the run in case it
