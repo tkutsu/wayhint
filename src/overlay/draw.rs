@@ -29,7 +29,7 @@ use crate::{
     overlay::font,
     placement::{self, Label},
     space::Space,
-    status::{Message, Status},
+    status::{Message, Mode, Status},
     style::{Color, Direction, Gradient, Info, Mark, Marks, Position, StartMark, Style},
 };
 
@@ -889,7 +889,11 @@ impl Painter {
                 .draw(pixmap, rect, &rows, Some(&mut self.icons), false, None);
         } else {
             let [pad_y, pad_x] = style.padding;
+            // The border is the mode's colour, for the frame alone.
+            let border = self.accent(frame.status.mode);
+            let border = std::mem::replace(&mut self.input.style.border, border);
             self.input.draw(pixmap, rect, &[], None, false, None);
+            self.input.style.border = border;
             self.input.draw_rows(
                 pixmap,
                 (rect.left() + pad_x, rect.top() + pad_y),
@@ -907,6 +911,17 @@ impl Painter {
                 Some(&mut self.icons),
                 None,
             );
+        }
+    }
+
+    /// The input box's border in `mode`: the current match's outline in find
+    /// mode, the tags' fill in hint mode, `[input] border` between rounds.
+    fn accent(&self, mode: Option<Mode>) -> Color {
+        let tags = &self.tags.style;
+        match mode {
+            Some(Mode::Text) => self.marks.current.border,
+            Some(Mode::Tags) => tags.background_end.unwrap_or(tags.background),
+            None => self.input.style.border,
         }
     }
 
@@ -2406,12 +2421,9 @@ offset = [20, 20]
     }
 
     #[test]
-    fn an_empty_placeholder_hides_the_box_until_input_or_a_message() {
+    fn the_box_names_the_mode_and_hides_only_between_rounds() {
         let style = Style::default();
-        let input = crate::style::Input {
-            placeholder: String::new(),
-            ..crate::style::Input::new(&style)
-        };
+        let input = crate::style::Input::new(&style);
         let mut painter = Painter::new(
             &style,
             &Marks::new(&style),
@@ -2420,35 +2432,49 @@ offset = [20, 20]
             1.0,
         )
         .unwrap();
-        let mut pixmap = Pixmap::new(800, 600).unwrap();
-        for (query, message, visible) in [
-            (None, false, false),
-            (Some(""), false, false),
-            (Some("x"), false, true),
-            (Some(""), false, false),
-            (Some(""), true, true),
-            (None, true, true),
-            (Some(""), false, false),
-        ] {
-            let frame = Frame {
-                status: Status {
-                    info: message.then(|| Message::new(crate::style::Notice::NoMatch, "no match")),
-                    ..Status::text(None, false, query, None, &input)
-                },
-                ..Frame::default()
-            };
-            assert_eq!(
-                painter.rows(&frame, 800.0).len(),
-                usize::from(visible),
-                "query {query:?}, message {message}: no empty row above a warning"
-            );
-            painter.paint(&mut pixmap, &frame);
-            assert_eq!(
-                pixmap.pixels().iter().any(|pixel| pixel.alpha() > 0),
-                visible,
-                "query {query:?}, message {message}"
-            );
+        let drawn = |painter: &mut Painter, frame: &Frame| {
+            let mut pixmap = Pixmap::new(800, 600).unwrap();
+            painter.paint(&mut pixmap, frame);
+            pixmap.pixels().iter().any(|pixel| pixel.alpha() > 0)
+        };
+        for query in [None, Some(""), Some("x")] {
+            for message in [false, true] {
+                let frame = Frame {
+                    status: Status {
+                        info: message
+                            .then(|| Message::new(crate::style::Notice::NoMatch, "no match")),
+                        ..Status::text(None, false, query, None, &input)
+                    },
+                    ..Frame::default()
+                };
+                let rows = painter.rows(&frame, 800.0);
+                assert_eq!(rows.len(), 1 + usize::from(message), "{query:?} {message}");
+                assert!(drawn(&mut painter, &frame), "{query:?} {message}");
+            }
         }
+        let hints = Frame {
+            status: Status::tags(String::new(), None, false, true),
+            ..Frame::default()
+        };
+        assert_eq!(painter.rows(&hints, 800.0)[0].text, crate::status::HINTS);
+        assert!(
+            !drawn(&mut painter, &Frame::default()),
+            "nothing between rounds"
+        );
+    }
+
+    #[test]
+    fn the_box_border_is_the_modes_colour() {
+        let style = Style::default();
+        let marks = Marks::new(&style);
+        let input = crate::style::Input::new(&style);
+        let painter = Painter::new(&style, &marks, &input.style, &Info::default(), 1.0).unwrap();
+        assert_eq!(painter.accent(Some(Mode::Text)), marks.current.border);
+        assert_eq!(
+            painter.accent(Some(Mode::Tags)),
+            style.background_end.unwrap_or(style.background)
+        );
+        assert_eq!(painter.accent(None), input.style.border);
     }
 
     #[test]

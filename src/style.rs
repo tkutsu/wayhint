@@ -692,8 +692,6 @@ pub struct Input {
     pub hints: bool,
     pub prefix: String,
     pub suffix: String,
-    /// Shown, dimmed, while nothing is typed.
-    pub placeholder: String,
     pub style: Style,
 }
 
@@ -706,7 +704,6 @@ impl Input {
             autohide: Duration::ZERO,
             prefix: String::new(),
             suffix: String::new(),
-            placeholder: String::new(),
             style: Style {
                 size: 18.0,
                 text: Color::rgba(0xe8, 0xdc, 0xc4, 0xff),
@@ -734,13 +731,11 @@ impl Input {
              visible = {}   # false: not drawn, still sent to a listener such as a bar\n\
              autohide = {}   # seconds without typing; 0 disables hiding\n\
              show_typed_hints = {}   # typed tag letters show here, and leave the tags\n\
-             placeholder = {}   # shown while nothing is typed in text mode\n\
              prefix = {}   # before the query, as \"find: \"\n\
              suffix = {}   # after the query, before the match count\n{fields}",
             self.visible,
             self.autohide.as_secs(),
             self.hints,
-            quote(&self.placeholder),
             quote(&self.prefix),
             quote(&self.suffix),
         )

@@ -11,6 +11,13 @@ use serde::Serialize;
 
 use crate::style::{Input, Notice};
 
+/// What the box says in find mode with nothing typed: the box is always
+/// there while a run takes keys, so the mode is never a guess.
+pub const FIND: &str = "Find · Tab for hints";
+
+/// The same in hint mode.
+pub const HINTS: &str = "Hints · Tab to find";
+
 /// The input box, whole: which mode, what's typed, its first line, the
 /// match count, the message.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -57,7 +64,7 @@ pub enum Role {
     /// The tag letters typed.
     TagInput,
     Query,
-    /// `[input] placeholder`, while nothing is typed in text mode.
+    /// [`FIND`] or [`HINTS`], while nothing is typed.
     Placeholder,
     /// `[input] prefix` and `suffix`, around the query.
     Prefix,
@@ -103,7 +110,7 @@ impl Status {
     /// With the tags up: `typed`, the letters typed so far, show after
     /// `drop` while `holding`, else after the armed `verb`, both dimmed.
     /// Without `hints` the letters stay on the tags, and the line has only
-    /// the verb.
+    /// the verb. With nothing typed or armed, [`HINTS`].
     pub fn tags(typed: String, verb: Option<&'static str>, holding: bool, hints: bool) -> Self {
         let lead = if holding {
             Some((Role::Drop, "drop"))
@@ -119,6 +126,9 @@ impl Status {
         if !shown.is_empty() {
             segments.push(Segment::new(Role::TagInput, shown, false));
         }
+        if segments.is_empty() && typed.is_empty() {
+            segments.push(Segment::new(Role::Placeholder, HINTS, true));
+        }
         Self {
             mode: Some(Mode::Tags),
             input: typed,
@@ -132,8 +142,8 @@ impl Status {
     /// Text mode: `drop` while `holding`, else the armed `verb`, dimmed,
     /// then the `query` between `[input] prefix` and `suffix`. Its
     /// `position` goes in the info line; `None` while matches are being
-    /// found. With nothing typed, `[input] placeholder`,
-    /// dimmed. `query` is `None` while the windows' text is being read.
+    /// found. With nothing typed or armed, [`FIND`], dimmed. `query` is
+    /// `None` while the windows' text is being read.
     pub fn text(
         verb: Option<&'static str>,
         holding: bool,
@@ -153,17 +163,11 @@ impl Status {
             pending: true,
         };
         let matches = match query {
-            None => {
-                if !input.placeholder.is_empty() {
-                    segments.push(Segment::new(Role::Placeholder, &input.placeholder, true));
+            None | Some("") => {
+                if segments.is_empty() {
+                    segments.push(Segment::new(Role::Placeholder, FIND, true));
                 }
-                Some(pending)
-            }
-            Some("") => {
-                if !input.placeholder.is_empty() {
-                    segments.push(Segment::new(Role::Placeholder, &input.placeholder, true));
-                }
-                None
+                query.is_none().then_some(pending)
             }
             Some(query) => {
                 let decorated = [
@@ -314,8 +318,8 @@ mod tests {
         assert_eq!(held.verb, Some("right"), "still armed underneath");
         assert_eq!(
             Status::tags(String::new(), None, false, true).line(),
-            None,
-            "nothing typed, nothing to show"
+            Some((HINTS.into(), HINTS.chars().count())),
+            "nothing typed: the mode, dimmed"
         );
         assert_eq!(
             Status::tags("A".into(), None, false, true).line(),
@@ -334,24 +338,23 @@ mod tests {
     #[test]
     fn text_mode_reads_then_counts() {
         let input = Input {
-            placeholder: "text".into(),
             prefix: "find [".into(),
             suffix: "]".into(),
             ..Input::new(&Style::default())
         };
         let reading = Status::text(Some("double"), false, None, None, &input);
-        assert_eq!(reading.line(), Some(("double text".into(), 11)));
+        assert_eq!(reading.line(), Some(("double ".into(), 7)));
         assert_eq!(reading.info, None, "nothing typed yet");
         assert!(reading.matches.unwrap().pending);
         let holding = Status::text(Some("double"), true, Some(""), None, &input);
         assert_eq!(
             holding.line(),
-            Some(("drop text".into(), 9)),
+            Some(("drop ".into(), 5)),
             "drop beats a verb"
         );
         assert!(holding.holding);
         let empty = Status::text(None, false, Some(""), Some((0, 0)), &input);
-        assert_eq!(empty.line(), Some(("text".into(), 4)));
+        assert_eq!(empty.line(), Some((FIND.into(), FIND.chars().count())));
         assert_eq!(empty.matches, None, "nothing typed, nothing counted");
         let found = Status::text(Some("double"), false, Some("αλλ"), Some((1, 2)), &input);
         assert_eq!(

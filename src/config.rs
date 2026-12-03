@@ -168,7 +168,6 @@ struct FileInput {
     autohide: Option<u32>,
     #[serde(rename = "show_typed_hints")]
     hints: Option<bool>,
-    placeholder: Option<String>,
     prefix: String,
     suffix: String,
     font: Option<String>,
@@ -216,13 +215,12 @@ impl FileInput {
                 "[{table}] position: auto is for tags; give center, top, bottom, left, right or a corner"
             );
         }
-        let placeholder = self.placeholder.unwrap_or(base.placeholder);
-        if [&placeholder, &self.prefix, &self.suffix]
+        if [&self.prefix, &self.suffix]
             .iter()
             .any(|s| s.chars().any(char::is_control))
         {
             bail!(
-                "[{table}] placeholder, prefix and suffix must be single-line text without control characters"
+                "[{table}] prefix and suffix must be single-line text without control characters"
             );
         }
         Ok(Input {
@@ -233,7 +231,6 @@ impl FileInput {
             hints: self.hints.unwrap_or(base.hints),
             prefix: self.prefix,
             suffix: self.suffix,
-            placeholder,
             style,
         })
     }
@@ -2891,19 +2888,5 @@ offset = [-13, 17]
             let again = Config::parse(&config.render(), &us()).unwrap();
             assert_eq!((again.input.visible, again.info.visible), (input, info));
         }
-    }
-
-    #[test]
-    fn the_placeholder_is_empty_unless_set() {
-        assert_eq!(Config::parse("", &us()).unwrap().input.placeholder, "");
-        let config = Config::parse("[input]\nplaceholder = \"find…\"", &us()).unwrap();
-        assert_eq!(config.input.placeholder, "find…");
-        let again = Config::parse(&config.render(), &us()).unwrap();
-        assert_eq!(again.input, config.input);
-        let err = format!(
-            "{:#}",
-            Config::parse("[input]\nplaceholder = \"a\\nb\"", &us()).unwrap_err()
-        );
-        assert!(err.contains("single-line"), "{err}");
     }
 }

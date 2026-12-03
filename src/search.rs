@@ -60,7 +60,7 @@ pub const UNIQUE: usize = 3;
 
 /// What a query that finds nothing says: what it can't read, hint mode
 /// can still tag.
-const NO_MATCH: &str = "no matching text · Tab for hints";
+const NO_MATCH: &str = "no match · Tab for hints";
 
 /// A match chosen with Enter: what to do, the target it makes, and what its
 /// text must still read for the run to act on it.
@@ -636,7 +636,7 @@ fn choose(
 /// `stale` while the query's matches are being found: the info line says so,
 /// and nothing is marked. The box names the armed
 /// `verb`, or `drop` while `holding`, dimmed, before the query; with no
-/// query yet, it shows `[input] placeholder`, dimmed too. Under it, `info`
+/// query or verb yet, it names find mode, dimmed too. Under it, `info`
 /// reports no match or lists the keys, taking priority over the match count.
 fn frame(
     search: Option<&Search>,
@@ -753,9 +753,10 @@ mod tests {
     fn the_tags_go_and_the_pill_says_what_is_typed() {
         let loading = frame(None, false, None);
         assert!(loading.tags.is_empty(), "target tags are hidden");
-        assert!(
-            loading.status.line().is_none(),
-            "empty placeholder stays hidden"
+        assert_eq!(
+            loading.status.line().unwrap().0,
+            crate::status::FIND,
+            "the box names the mode before anything is typed"
         );
         let mut found = search(&["contact", "control"]);
         let pill = |found: &Search, stale| {
@@ -816,14 +817,10 @@ mod tests {
         assert_eq!(display(true).0, "double find [αλλ]");
         assert_eq!(display(false).1, 7, "only the armed verb is dimmed");
         assert_eq!(found.query(), "αλλ", "decorations are display only");
-        let empty = Input {
-            placeholder: "find…".into(),
-            ..input
-        };
-        let waiting = super::frame(Some(&search(&["x"])), false, None, false, &empty, None);
-        assert_eq!(waiting.status.line().unwrap().0, "find…");
-        let reading = super::frame(None, false, None, false, &empty, None);
-        assert_eq!(reading.status.line().unwrap().0, "find…");
+        let waiting = super::frame(Some(&search(&["x"])), false, None, false, &input, None);
+        assert_eq!(waiting.status.line().unwrap().0, crate::status::FIND);
+        let reading = super::frame(None, false, None, false, &input, None);
+        assert_eq!(reading.status.line().unwrap().0, crate::status::FIND);
     }
 
     #[test]

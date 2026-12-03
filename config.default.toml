@@ -126,7 +126,6 @@
 # visible = true  # Draw the input box; false still sends updates to a listening bar. Default: true.
 # autohide = 0  # Hide typed input after this many seconds without typing; 0 disables hiding. Default: 0.
 # show_typed_hints = true  # Show typed tag letters here and remove them from the tags. Default: true.
-# placeholder = ""  # Text shown while the query is empty; an empty string hides the idle input. Default: "".
 # prefix = ""  # Text before the query, such as "find: ". Default: "".
 # suffix = ""  # Text after the query and before the match count. Default: "".
 # font = "sans-serif:bold"  # Fontconfig pattern used to draw text. Default: inherit hints.font.
