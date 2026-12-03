@@ -86,7 +86,8 @@ impl fmt::Display for Color {
 ///
 /// `Auto` starts as `Left`, at the box's start, then the overlay moves the
 /// tag outside an edge, aligned to its centre: left, below, above, then right. Aligned rows
-/// and columns share the side toward their screen edge; two blocked
+/// and columns share the side toward their screen edge, unless a column
+/// has more text beside it on that side: then it takes the other; two blocked
 /// members make the whole line try another side. Boxed in, it stays at
 /// the centre. The input box has no `Auto`: nothing is beside it.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]

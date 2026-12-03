@@ -471,12 +471,26 @@ impl Painter {
                     })
                     .sum::<f32>()
                     / line.len() as f32;
-                let preferred = match (vertical, centre <= 0.5) {
+                let mut preferred = match (vertical, centre <= 0.5) {
                     (true, true) => Side::Left,
                     (true, false) => Side::Right,
                     (false, true) => Side::Above,
                     (false, false) => Side::Below,
                 };
+                // A column's text (checkbox labels, say) wins over the screen
+                // edge: its hints go to the side with less text beside them.
+                if vertical {
+                    let other = if preferred == Side::Left {
+                        Side::Right
+                    } else {
+                        Side::Left
+                    };
+                    if self.inked(frame, &line, preferred, area)
+                        > self.inked(frame, &line, other, area)
+                    {
+                        preferred = other;
+                    }
+                }
                 lines.push((centre.min(1.0 - centre), line, preferred));
             }
         }
@@ -526,6 +540,30 @@ impl Painter {
             }
         }
         sides
+    }
+
+    /// How many of `line`'s members show ink where `side` puts their tag,
+    /// leaving out the cell nearest the control: its own edge is ink too.
+    fn inked(
+        &self,
+        frame: &Frame,
+        line: &[(usize, BoxRect)],
+        side: Side,
+        area: (f32, f32),
+    ) -> usize {
+        let Some(space) = &self.space else {
+            return 0;
+        };
+        line.iter()
+            .filter(|&&(i, control)| {
+                let mut probe = self.side_rect(&frame.tags[i], control, side, area);
+                probe.w -= 4;
+                if side == Side::Right {
+                    probe.x += 4;
+                }
+                space.ink(probe) > 0
+            })
+            .count()
     }
 
     /// Shared rows reserve the bubble's rendered position, including its shift.
@@ -4025,6 +4063,31 @@ mod collision_tests {
                     (false, false) => assert_eq!(rect.y, control.bottom() + BESIDE),
                 }
                 assert_eq!(tag.target, Some(control.center()));
+            }
+        }
+    }
+
+    #[test]
+    fn auto_columns_take_the_side_without_text_beside_them() {
+        // Checkboxes on the right half with their labels after them, and
+        // the mirror: labels before checkboxes on the left half.
+        for (x, label_x, side) in [(320, 340, Side::Left), (60, 10, Side::Right)] {
+            let column: Vec<_> = (0..3)
+                .map(|i| BoxRect::new(x, 60 + i * 24, 16, 16))
+                .collect();
+            let labels: Vec<_> = column
+                .iter()
+                .map(|c| BoxRect::new(label_x, c.y + 2, 46, 12))
+                .collect();
+            let mut painter = among(&column);
+            painter.set_space(AREA, &labels, vec![(AREA, AREA)], column.clone());
+            let frame = Frame {
+                tags: column.iter().map(|&r| auto_tag(r, "EA")).collect(),
+                ..Frame::default()
+            };
+            let arranged = painter.arrange(&frame, (400.0, 300.0));
+            for (tag, &control) in arranged.tags.iter().zip(&column) {
+                assert_eq!(tag.at, on(side, control, "EA").origin(), "column at {x}");
             }
         }
     }
