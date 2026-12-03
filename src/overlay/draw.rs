@@ -726,6 +726,20 @@ impl Painter {
             .unwrap_or(screen)
     }
 
+    /// The layer `tag`'s target is on, if it is on one: the surface whose
+    /// labels may use the whole screen ([`label_region`]). A layer has no
+    /// picture, so a tag inside it may cover its text unseen: a bar's track
+    /// title, beside its one button.
+    fn layer_of(&self, tag: &Tag) -> Option<BoxRect> {
+        let target = tag.target?;
+        let &(surface, labels) = self
+            .regions
+            .iter()
+            .rev()
+            .find(|(surface, _)| surface.contains(target))?;
+        (labels != surface).then_some(surface)
+    }
+
     /// Window tags yield to every ordinary label and small control.
     fn window_boxes(
         &self,
@@ -759,7 +773,8 @@ impl Painter {
 
     /// An `Auto` tag by its `control`: on the first side of
     /// `Side::ORDER` that stays in bounds and limits target and hint coverage,
-    /// or on its line's shared side. The look's offset is
+    /// or on its line's shared side. A control on a layer takes such a side
+    /// off the layer first, if one is. The look's offset is
     /// included in clearance checks. Each tag keeps its side until the next scan.
     fn beside(
         &mut self,
@@ -771,11 +786,18 @@ impl Painter {
     ) -> BoxRect {
         let rect = |side: Side| self.side_rect(tag, control, side, area);
         let clear = |side: Side| side == Side::Center || around.clear(rect(side), control);
+        let layer = self.layer_of(tag);
+        let off_layer = |side: Side| layer.is_none_or(|l| rect(side).intersect(l).is_none());
         let key = tag.placement_key();
         let kept = key.as_ref().and_then(|key| self.sides.get(key)).copied();
-        let side = kept
-            .or(shared)
-            .unwrap_or_else(|| Side::ORDER.into_iter().find(|&s| clear(s)).unwrap());
+        let side = kept.or(shared).unwrap_or_else(|| {
+            let mut order = Side::ORDER.into_iter();
+            order
+                .clone()
+                .find(|&s| clear(s) && off_layer(s))
+                .or_else(|| order.find(|&s| clear(s)))
+                .unwrap()
+        });
         let result = rect(side);
         if let Some(key) = key {
             if shared.is_some() {
@@ -4325,6 +4347,26 @@ mod collision_tests {
                 "top bar hints must share the clear row below"
             );
         }
+    }
+
+    #[test]
+    fn a_lone_bar_control_puts_its_tag_off_the_bar() {
+        // The bar's media button, 2026-12-03: its track title is drawn
+        // beside it, where the tag went (left), but the bar has no picture.
+        let bar = BoxRect::new(0, 0, 400, 38);
+        let media = BoxRect::new(180, 0, 38, 38);
+        let mut painter = among(&[media]);
+        painter.regions = vec![label_region(
+            bar,
+            crate::desktop::Kind::Layer { level: 1 },
+            AREA,
+        )];
+        let (got, _) = auto(&mut painter, media, "WC");
+        assert_eq!(got.y, media.bottom() + BESIDE, "below the bar");
+        // A client's control keeps the first clear side: left.
+        let mut painter = among(&[media]);
+        let (got, _) = auto(&mut painter, media, "WC");
+        assert_eq!(got.right(), media.x - BESIDE);
     }
 
     #[test]
