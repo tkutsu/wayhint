@@ -87,6 +87,9 @@ pub struct Stats {
     pub requests: usize,
     /// Why the scan stopped early, if it did.
     pub incomplete: Option<String>,
+    /// Why the window had no accessibility tree, when its tags came from
+    /// its pixels instead.
+    pub no_tree: Option<String>,
 }
 
 /// An open connection to the accessibility bus.
@@ -411,6 +414,7 @@ impl<'c> Walk<'c> {
             nodes,
             requests: self.requests.get(),
             incomplete: self.incomplete.take(),
+            no_tree: None,
         }
     }
 
@@ -542,7 +546,8 @@ impl<'c> Walk<'c> {
         let apps = self.find_apps(a11y, window.pid).await?;
         if apps.is_empty() {
             // Qt apps don't rejoin a restarted bus (Qt 6.12), and Chromium and
-            // Electron apps don't join without the flag.
+            // Electron apps don't join without the flag and the variable:
+            // Chromium 158 ignores the flag alone.
             let bus = self.bus_started().await;
             if started(window.pid)
                 .zip(bus)
@@ -556,7 +561,8 @@ impl<'c> Walk<'c> {
             }
             bail!(
                 "pid {} isn't on the accessibility bus, so wayhint can't see its controls \
-                 (Chromium and Electron apps join it with --force-renderer-accessibility)",
+                 (Chromium and Electron apps join it with --force-renderer-accessibility \
+                 and ACCESSIBILITY_ENABLED=1 in their environment)",
                 window.pid
             );
         }

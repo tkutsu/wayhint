@@ -775,8 +775,9 @@ fn noticed<T: Send>(work: impl FnOnce() -> T + Send, slow: &mut dyn FnMut()) -> 
 /// cut short, each once a run (`warned` holds what was said), grouped by
 /// app. An empty scan is valid: keep listening for fresh targets or the
 /// toggle shortcut.
-/// Pixel tags are logged once a run too: they're how a
-/// window with no tree is meant to work.
+/// Pixel tags are logged once a run too, with why the window had no tree:
+/// they're how such a window is meant to work, but an app that should have
+/// one (Chromium missing its setup) needs saying why.
 fn report(snapshot: &Snapshot, unread: &[Unread], warned: &mut HashSet<String>) -> Vec<String> {
     let incomplete = snapshot.windows.iter().filter_map(|scanned| {
         let why = scanned.stats.incomplete.as_ref()?;
@@ -793,8 +794,14 @@ fn report(snapshot: &Snapshot, unread: &[Unread], warned: &mut HashSet<String>) 
     for scanned in snapshot.windows.iter().filter(|s| s.pixels) {
         let class = &scanned.window.class;
         if warned.insert(format!("pixels {class}")) {
+            let why = scanned
+                .stats
+                .no_tree
+                .as_deref()
+                .map(|why| format!(": {why}"))
+                .unwrap_or_default();
             desktop::log(&format!(
-                "wayhint: tags in {class} come from its pixels ({:.0} ms)",
+                "wayhint: tags in {class} come from its pixels ({:.0} ms){why}",
                 scanned.stats.ms
             ));
         }

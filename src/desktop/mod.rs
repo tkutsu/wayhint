@@ -346,7 +346,8 @@ impl Desktop {
                 (Err(e), None) => failed.push(Unread::new(window, e)),
                 (Err(no_tree), Some(detector)) => {
                     match look(&mut self.camera, window, detector, false, until) {
-                        Ok((found, picture, stats)) => {
+                        Ok((found, picture, mut stats)) => {
+                            stats.no_tree = Some(format!("{no_tree:#}"));
                             seen.push(Seen::Pixels(window.clone(), found, Some(picture), stats));
                         }
                         Err(e) => {

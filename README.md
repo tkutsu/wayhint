@@ -32,11 +32,12 @@ theirs still get hints, guessed from their pixels and drawn in teal.
 | App | Setup |
 |---|---|
 | Qt | `hl.env("QT_LINUX_ACCESSIBILITY_ALWAYS_ON", "1")` in your Hyprland config |
-| Chromium, Electron | `--force-renderer-accessibility` in `~/.config/chromium-flags.conf` or `electron-flags.conf` |
+| Chromium, Electron | `--force-renderer-accessibility` in `~/.config/chromium-flags.conf` or `electron-flags.conf`, and `hl.env("ACCESSIBILITY_ENABLED", "1")` |
 | GTK, Firefox | Nothing, or `gsettings set org.gnome.desktop.interface toolkit-accessibility true` if controls are missing |
 | Kitty | `allow_remote_control socket-only` and `listen_on unix:${XDG_RUNTIME_DIR}/kitty-{kitty_pid}.sock` in `kitty.conf` |
 
-Reopen an app after changing its setup.
+Reopen an app after changing its setup. An `hl.env` line reaches apps that
+your bar or launcher opens only after you log in again.
 
 ## Keys
 
