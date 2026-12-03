@@ -18,8 +18,8 @@
 # hover = "O"  # Move to a target without clicking. Default: "O".
 # back = "B"  # Mouse back-button shortcut. Default: "B".
 # forward = "F"  # Mouse forward-button shortcut. Default: "F".
-# scroll_up = "PageUp"  # Scroll the focused window up immediately by pointer.scroll_steps notches. Default: "PageUp".
-# scroll_down = "PageDown"  # Scroll the focused window down immediately by pointer.scroll_steps notches. Default: "PageDown".
+# scroll_up = "PageUp"  # Scroll the focused window up immediately by pointer.scroll_steps notches; held, it keeps scrolling. Default: "PageUp".
+# scroll_down = "PageDown"  # Scroll the focused window down immediately by pointer.scroll_steps notches; held, it keeps scrolling. Default: "PageDown".
 # hold = "H"  # Hold the mouse button; the next tag or Enter releases it on that target. Default: "H".
 # repeat = "Space"  # Repeat the last command on its target; false disables the shortcut. Default: "Space".
 # help = "/"  # Show available keys and their actions. Default: "/".

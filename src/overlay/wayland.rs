@@ -115,6 +115,10 @@ pub struct State {
     pub holds: Holds,
     /// Text entry's repeat clock, shared by both keyboard routes.
     pub repeat: Repeat,
+    /// The keys bound to scrolling, which act as they go down, and the
+    /// held one's clock: it scrolls on until it's let go.
+    pub scroll_keys: Vec<KeyCode>,
+    pub wheel: Repeat,
     /// Passes the app what the input-method grab takes from it and wayhint
     /// doesn't use (see `keyboard.rs`). Made before the first grab, so a
     /// key let go the moment the grab starts still reaches the app.
@@ -187,6 +191,7 @@ impl State {
         self.repeat.clear();
         // Its release would go to the app now.
         self.peek.held = false;
+        self.wheel.clear();
         match std::mem::replace(&mut self.grab, Grab::Released) {
             Grab::InputMethod { method, grab } => {
                 grab.release();
@@ -257,10 +262,10 @@ impl State {
     /// is, so `pick` skips them; what they hold arrives as `modifiers`. The
     /// release of a key pressed before the grab goes on to the app.
     ///
-    /// An arrow acts as it goes down, and again while held (`hold.rs`):
-    /// it never ends the pick, so acting early leaves no release behind
-    /// for the app. Every other key acts as it's let go, in the order the
-    /// keys went down (`gate.rs`), except while typing (see
+    /// An arrow or a scroll key acts as it goes down, and again while held
+    /// (`hold.rs`): it never ends the pick, so acting early leaves no
+    /// release behind for the app. Every other key acts as it's let go, in
+    /// the order the keys went down (`gate.rs`), except while typing (see
     /// [`Event::Typed`]).
     ///
     /// The peek key is neither: it fades the overlay while it's down, and
@@ -288,9 +293,11 @@ impl State {
                 self.events.push_back(Event::Typed(key, self.held, typed));
                 if typist.repeats(code) {
                     self.repeat.clear();
+                    // A scroll key repeats on the wheel's clock instead.
                     if (typed.is_some() || code == KeyCode::BACKSPACE)
                         && !self.held.ctrl
                         && !self.held.alt
+                        && !self.scroll_keys.contains(&code)
                     {
                         self.repeat.press(code, Instant::now());
                     }
@@ -299,10 +306,15 @@ impl State {
                 if code.is_arrow() {
                     self.holds.press(code, Instant::now());
                 }
-            } else if code.is_arrow() {
+            } else if code.is_arrow() || self.scroll_keys.contains(&code) {
                 self.gate.forget(code);
                 self.events.push_back(Event::Key(key, self.held));
-                self.holds.press(code, Instant::now());
+                if code.is_arrow() {
+                    self.holds.press(code, Instant::now());
+                }
+            }
+            if self.scroll_keys.contains(&code) {
+                self.wheel.press(code, Instant::now());
             }
             if code == KeyCode::ENTER || code.is_arrow() {
                 self.repeat.clear();
@@ -310,6 +322,7 @@ impl State {
             return;
         }
         self.repeat.release(code);
+        self.wheel.release(code);
         if self.seen.release(code)
             && let Some(passthrough) = &self.passthrough
         {
@@ -339,6 +352,16 @@ impl State {
             };
             self.events.push_back(event);
         }
+    }
+
+    /// A held scroll key's next notch, with the modifiers held now.
+    pub fn wheel_due(&mut self, now: Instant) -> Option<Event> {
+        let code = self.wheel.due(now)?;
+        let key = Key {
+            code,
+            shift: shifted(self.pressed),
+        };
+        Some(Event::Wheel(key, self.held))
     }
 
     /// Decode repeats with the current layout and modifiers, after pending releases.
@@ -605,6 +628,7 @@ impl KeyboardHandler for State {
         if matches!(self.grab, Grab::Exclusive) {
             self.holds.clear();
             self.repeat.clear();
+            self.wheel.clear();
             self.events.push_back(Event::KeyboardLost);
         }
     }

@@ -21,13 +21,20 @@ fn scroll_keys_act_on_press_and_remain_held_until_release() -> Result<()> {
     let generation = overlay.state.gate.redrawn();
     overlay.state.gate.synced(generation);
     let code = KeyCode::PAGE_DOWN;
+    overlay.set_scroll_keys(vec![code]);
     overlay.state.key(code.evdev(), true);
     let event = overlay.next_event(Some(Instant::now() + Duration::from_millis(30)))?;
     anyhow::ensure!(
         matches!(event, Some(Event::Key(key, _)) if key.code == code),
         "a held scroll key must act before release; got {event:?}"
     );
+    let event = overlay.next_event(Some(Instant::now() + Duration::from_millis(400)))?;
+    anyhow::ensure!(
+        matches!(event, Some(Event::Wheel(key, _)) if key.code == code),
+        "a held scroll key must scroll on; got {event:?}"
+    );
     overlay.state.key(code.evdev(), false);
+    anyhow::ensure!(!overlay.holding(), "release must stop the scroll");
     Ok(())
 }
 

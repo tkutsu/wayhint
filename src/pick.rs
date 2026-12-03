@@ -29,11 +29,16 @@ const TOP_SPEED: u16 = 4;
 /// The longest a screen that stays the same waits between refreshes: each
 /// one that finds nothing changed doubles `[scan] refresh_ms`, up to this.
 const IDLE_REFRESH: Duration = Duration::from_secs(2);
+/// How often a scan that came due while a key was held looks again
+/// whether it's been let go.
+pub const HELD_RECHECK: Duration = Duration::from_millis(50);
 
 /// How a pick ended.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Pick {
-    /// Scroll the currently focused window, without choosing a target.
+    /// Scroll the focused window, and start over: with Ctrl or Alt held
+    /// (a zoom), which the virtual keyboard holds outside the pick, or
+    /// with text typed. Any other scroll goes on in the pick ([`scroll`]).
     Scroll { act: Act },
     /// Do `act` at the target at `index`.
     Target { index: usize, act: Act },
@@ -118,6 +123,10 @@ pub trait Source {
     /// Whether the point `at` of window `window` of `shown` is in view: on
     /// the monitor, with nothing over it.
     fn shows(&self, shown: &Snapshot, window: usize, at: Point) -> bool;
+    /// Where a scroll turns the wheel: the pointer, if it's on the focused
+    /// window, else that window's middle. None with no focused window in
+    /// view, or no windows (a saved snapshot).
+    fn scroll_target(&mut self) -> Result<Option<Point>>;
 }
 
 /// The pointer, as the arrows move it and text mode's matches take it. A
@@ -127,6 +136,50 @@ pub trait Mouse {
     fn move_by(&mut self, by: Point, keep_going: &mut dyn FnMut() -> Result<bool>) -> Result<()>;
     /// Moves it to `at`.
     fn move_to(&mut self, at: Point) -> Result<()>;
+    /// Turns the wheel where it is: `notches` down, or up for a `way` of -1.
+    fn wheel(&mut self, way: i32, notches: u16) -> Result<()>;
+}
+
+/// A scroll key went down, and the pick goes on: the focused window
+/// scrolls `[pointer] scroll_steps` notches, the pointer first going onto
+/// it if it's elsewhere (the close key brings it back). Whether it
+/// scrolled: not with no focused window in view. Held, the key turns one
+/// notch a tick ([`wheel`]). The caller hides the tags while the page
+/// moves, and scans again `[pointer] settle_ms` after the last notch.
+pub fn scroll(
+    action: Action,
+    config: &Config,
+    mouse: &mut dyn Mouse,
+    source: &mut dyn Source,
+) -> Result<bool> {
+    let Some(at) = source.scroll_target()? else {
+        return Ok(false);
+    };
+    mouse.move_to(at)?;
+    mouse.wheel(way(action), config.scroll)?;
+    Ok(true)
+}
+
+/// A held scroll key's next notch, if `key` still scrolls: not with Ctrl
+/// or Alt down now, as only a scroll outside the pick passes them on.
+pub fn wheel(key: Key, mods: Mods, config: &Config, mouse: &mut dyn Mouse) -> Result<bool> {
+    let action = config.verbs.action_of(key).filter(|a| a.scrolls());
+    let Some(action) = action.filter(|_| mods.is_empty()) else {
+        return Ok(false);
+    };
+    mouse.wheel(way(action), 1)?;
+    Ok(true)
+}
+
+/// The wheel's way for a scroll verb: down is positive.
+fn way(action: Action) -> i32 {
+    if action == Action::ScrollUp { -1 } else { 1 }
+}
+
+/// When the windows are scanned after a scroll: once the app has had
+/// `[pointer] settle_ms` to move the page.
+pub fn after_scroll(config: &Config) -> Instant {
+    Instant::now() + config.settle
 }
 
 /// Shows tags for `shown`'s targets and reads keys until one is picked.
@@ -165,6 +218,7 @@ pub fn pick(
 ) -> Result<Pick> {
     shown.merge_nearby(config.merge_distance);
     overlay.set_layout(shown);
+    overlay.set_scroll_keys(config.verbs.scroll_keys());
     let mut selector = Selector::new(
         shown.targets.len(),
         config.alphabet.len(),
@@ -203,6 +257,9 @@ pub fn pick(
     let mut every = config.refresh;
     let next = |every: Option<Duration>| every.map(|every| Instant::now() + every);
     let mut due = next(every);
+    // A scroll moved the page under the tags, so they're hidden until
+    // the next scan.
+    let mut scrolled = false;
     loop {
         let Some(event) = overlay.next_event(due)? else {
             let now = Instant::now();
@@ -210,17 +267,21 @@ pub fn pick(
                 continue;
             }
             // A scan holds up the keys for as long as it takes, so none
-            // while an arrow is held: the pointer would freeze mid-move.
+            // while an arrow or a scroll key is held: the pointer would
+            // freeze mid-move. It goes ahead once the key is let go.
             if overlay.holding() {
-                due = next(every);
+                due = Some(now + HELD_RECHECK);
                 continue;
             }
             // A source that can't change is asked once.
             due = None;
-            // What shows while a slow scan goes on: the tags as they are,
-            // and `scanning` under what's typed.
+            // What shows while a slow scan goes on: the tags as they are
+            // (none after a scroll), and `scanning` under what's typed.
             let busy = config.info.scanning.then(|| {
                 let mut busy = tags(&selector, shown, &said);
+                if scrolled {
+                    busy = busy.bare();
+                }
                 busy.status.info = Some(scanning());
                 busy
             });
@@ -231,10 +292,12 @@ pub fn pick(
                 }
             };
             let refresh = rescan(config, shown, &mut selector, source, &mut slow)?;
+            // A source that can't change has nothing to scroll.
             let Some(refresh) = refresh else {
                 continue;
             };
-            if refresh != Refresh::Unchanged || slowed {
+            let hidden = std::mem::take(&mut scrolled);
+            if refresh != Refresh::Unchanged || slowed || hidden {
                 overlay.set_layout(shown);
                 let frame = tags(&selector, shown, &said);
                 if refresh == Refresh::Retag {
@@ -261,6 +324,12 @@ pub fn pick(
             Event::Key(key, mods) => (key, mods),
             Event::Held(direction, ticks) => {
                 mouse.move_by(held_arrow(direction, ticks, config), &mut overlay.motion())?;
+                continue;
+            }
+            Event::Wheel(key, mods) => {
+                if scrolled && wheel(key, mods, config, mouse)? {
+                    due = Some(after_scroll(config));
+                }
                 continue;
             }
             // Only text mode types, and it reads its own keys.
@@ -311,9 +380,18 @@ pub fn pick(
         if let Input::Verb(action, mods) = input
             && action.scrolls()
         {
-            return Ok(Pick::Scroll {
-                act: Act { action, mods },
-            });
+            if !mods.is_empty() {
+                return Ok(Pick::Scroll {
+                    act: Act { action, mods },
+                });
+            }
+            if scroll(action, config, mouse, source)? {
+                overlay.update(&tags(&selector, shown, &said).bare())?;
+                scrolled = true;
+                due = Some(after_scroll(config));
+                every = config.refresh;
+            }
+            continue;
         }
         said = Said::Nothing;
         // The command as it stood before this key: what a block opens with.
@@ -652,6 +730,10 @@ mod tests {
 
         fn shows(&self, _: &Snapshot, _: usize, _: Point) -> bool {
             unreachable!("refresh tests do not locate text")
+        }
+
+        fn scroll_target(&mut self) -> Result<Option<Point>> {
+            unreachable!("refresh tests do not scroll")
         }
     }
 

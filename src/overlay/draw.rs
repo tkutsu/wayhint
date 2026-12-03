@@ -72,6 +72,17 @@ pub struct Frame {
     pub status: Status,
 }
 
+impl Frame {
+    /// The input box alone, while the page under the tags and marks is
+    /// moving (a scroll), until a scan finds where they went.
+    pub fn bare(self) -> Self {
+        Self {
+            status: self.status,
+            ..Self::default()
+        }
+    }
+}
+
 /// A translucent box over one line of a match in text mode.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct Highlight {

@@ -106,6 +106,9 @@ pub enum Event {
     /// All held arrows as one direction and tick count (see `hold.rs`).
     /// Their presses came as keys; releases bring no extra movement.
     Held(Point, u16),
+    /// A scroll key still held: one more notch (see `hold.rs`), with the
+    /// modifiers held now. Its press came as a key, or typed nothing.
+    Wheel(Key, Mods),
     /// While typing is on ([`Overlay::start_typing`]): a key as it's
     /// pressed, with the character it types, if any. Every key but Enter
     /// comes this way, and its release brings nothing: acting on presses
@@ -209,6 +212,8 @@ impl Overlay {
             seen: gate::Seen::default(),
             holds: hold::Holds::default(),
             repeat: hold::Repeat::default(),
+            scroll_keys: Vec::new(),
+            wheel: hold::Repeat::wheel(),
             passthrough: None,
             held: Mods::NONE,
             pressed: 0,
@@ -433,9 +438,15 @@ impl Overlay {
             .collect();
     }
 
-    /// Whether an arrow is held down, ticking.
+    /// Whether an arrow or a scroll key is held down, ticking.
     pub fn holding(&self) -> bool {
-        !self.state.holds.is_empty()
+        !self.state.holds.is_empty() || self.state.wheel.next().is_some()
+    }
+
+    /// The keys bound to scrolling: they act as they go down, and go on
+    /// while held, as [`Event::Wheel`]s.
+    pub fn set_scroll_keys(&mut self, keys: Vec<KeyCode>) {
+        self.state.scroll_keys = keys;
     }
 
     /// Poll input between motion frames; releasing or changing arrows stops
@@ -691,6 +702,7 @@ impl Overlay {
             .retain(|e| !matches!(e, Event::Key(..) | Event::Held(..) | Event::Typed(..)));
         self.state.holds.clear();
         self.state.repeat.clear();
+        self.state.wheel.clear();
         self.state.gate.redrawn()
     }
 
@@ -722,11 +734,15 @@ impl Overlay {
                 }
                 return Ok(Some(event));
             }
+            if let Some(event) = self.state.wheel_due(now) {
+                return Ok(Some(event));
+            }
             let tick = self.state.holds.next();
             let wake = until
                 .into_iter()
                 .chain(tick)
                 .chain(self.state.repeat.next())
+                .chain(self.state.wheel.next())
                 .chain(self.autohide.until)
                 .chain(self.shaking.map(|_| now + SHAKE_FRAME))
                 .min();

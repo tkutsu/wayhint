@@ -667,6 +667,14 @@ impl pick::Source for Scans<'_> {
         let address = &shown.windows[window].window.address;
         desktop::shows(&self.stack, self.monitor, address, at)
     }
+
+    fn scroll_target(&mut self) -> Result<Option<Point>> {
+        let at = self.desktop.scroll_target()?;
+        if at.is_none() {
+            desktop::log("wayhint: no focused window is visible to scroll");
+        }
+        Ok(at)
+    }
 }
 
 /// The pointer for a pick, moved by the virtual pointer. Where it was
@@ -710,6 +718,10 @@ impl pick::Mouse for Hand<'_> {
         }
         self.pointer.go(at)?;
         Ok(())
+    }
+
+    fn wheel(&mut self, way: i32, notches: u16) -> Result<()> {
+        self.pointer.wheel(way, notches)
     }
 }
 

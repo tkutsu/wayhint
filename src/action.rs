@@ -78,10 +78,10 @@ impl Action {
             Self::Back => "the mouse's back button",
             Self::Forward => "the mouse's forward button",
             Self::ScrollUp => {
-                "scroll the focused window up immediately, [pointer] scroll_steps notches"
+                "scroll the focused window up immediately, [pointer] scroll_steps notches; held, it keeps going"
             }
             Self::ScrollDown => {
-                "scroll the focused window down immediately, [pointer] scroll_steps notches"
+                "scroll the focused window down immediately, [pointer] scroll_steps notches; held, it keeps going"
             }
             Self::Hold => "press and keep down; the next tag or Enter lets go there",
         }

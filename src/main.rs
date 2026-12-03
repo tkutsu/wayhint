@@ -160,6 +160,11 @@ impl pick::Source for Saved {
     fn shows(&self, _: &Snapshot, _: usize, _: Point) -> bool {
         true
     }
+
+    fn scroll_target(&mut self) -> Result<Option<Point>> {
+        eprintln!("wayhint: nothing to scroll in a saved snapshot");
+        Ok(None)
+    }
 }
 
 /// No pointer to move: the overlay alone clicks nothing, so the arrows do
@@ -170,6 +175,10 @@ impl pick::Mouse for Saved {
     }
 
     fn move_to(&mut self, _: Point) -> Result<()> {
+        Ok(())
+    }
+
+    fn wheel(&mut self, _: i32, _: u16) -> Result<()> {
         Ok(())
     }
 }

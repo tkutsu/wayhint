@@ -456,7 +456,9 @@ impl Desktop {
         snapshot.targets.sort_by_key(|t| (t.hit.y, t.hit.x));
     }
 
-    /// Aim the wheel at the visible part of the window focused right now.
+    /// Aim the wheel at the visible part of the window focused right now:
+    /// where the pointer is, if it's there, so the arrows can pick which
+    /// pane scrolls, else its middle.
     pub fn scroll_target(&self) -> Result<Option<Point>> {
         let Some(window) = focused_window()? else {
             return Ok(None);
@@ -465,7 +467,15 @@ impl Desktop {
             return Ok(None);
         };
         let stack = self.stack(window.monitor)?;
-        Ok(visible_window(&stack, &window.address, monitor.rect).map(Rect::center))
+        let Some(visible) = visible_window(&stack, &window.address, monitor.rect) else {
+            return Ok(None);
+        };
+        let pointer = cursor()?;
+        Ok(Some(if visible.contains(pointer) {
+            pointer
+        } else {
+            visible.center()
+        }))
     }
 
     /// Capture what labels may cover separately from target detection. An

@@ -136,8 +136,8 @@ impl Pointer {
         self.glide(at)?;
         sleep(ARRIVE);
         match action {
-            Action::ScrollUp => self.scroll(-1)?,
-            Action::ScrollDown => self.scroll(1)?,
+            Action::ScrollUp => self.wheel(-1, self.notches)?,
+            Action::ScrollDown => self.wheel(1, self.notches)?,
             Action::Hold => self.button(BTN_LEFT, true)?,
             _ => {
                 let (button, count) = presses(action);
@@ -169,10 +169,10 @@ impl Pointer {
         self.handled()
     }
 
-    /// Turns the wheel down, or up for a `way` of -1, one frame a notch,
-    /// as a mouse wheel sends them.
-    fn scroll(&mut self, way: i32) -> Result<()> {
-        for _ in 0..self.notches {
+    /// Turns the wheel `notches` notches down, or up for a `way` of -1,
+    /// one frame a notch, as a mouse wheel sends them.
+    pub fn wheel(&mut self, way: i32, notches: u16) -> Result<()> {
+        for _ in 0..notches {
             self.device.axis_source(AxisSource::Wheel);
             self.device
                 .axis_discrete(now(), Axis::VerticalScroll, NOTCH * f64::from(way), way);

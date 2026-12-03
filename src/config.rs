@@ -664,6 +664,12 @@ impl Verbs {
         self.keys.iter().find(|v| v.1 == key).map(|v| v.0)
     }
 
+    /// The keys that scroll, by position: held, they scroll on.
+    pub fn scroll_keys(&self) -> Vec<KeyCode> {
+        let scrolls = self.keys.iter().filter(|v| v.0.scrolls());
+        scrolls.map(|v| v.1.code).collect()
+    }
+
     /// Whether `key` is the repeat key.
     pub fn is_repeat(&self, key: Key) -> bool {
         self.repeat.as_ref().is_some_and(|(k, _)| *k == key)

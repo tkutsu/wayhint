@@ -1,5 +1,6 @@
 //! Held keys: arrows share one movement clock; text uses the compositor's
-//! repeat settings. Pure: the time comes in as an argument.
+//! repeat settings, a scroll key wayhint's own. Pure: the time comes in as
+//! an argument.
 //!
 //! An arrow acts as it goes down, like a key repeat: then again every
 //! `EVERY` once it has been down for `DELAY`, until it's let go. The input
@@ -15,8 +16,12 @@ use crate::{geometry::Point, keys::KeyCode};
 const DELAY: Duration = Duration::from_millis(250);
 /// How often a held arrow ticks after that.
 const EVERY: Duration = Duration::from_millis(25);
+/// How often a held scroll key turns the wheel another notch after `DELAY`:
+/// the seat's key repeat (often 25-50 a second) would race down the page.
+const NOTCH_EVERY: Duration = Duration::from_millis(50);
 
-/// The latest held text key, using the compositor's repeat settings.
+/// The latest held key that repeats: a text key, at the compositor's
+/// repeat settings, or a scroll key ([`Repeat::wheel`]).
 #[derive(Debug, Default)]
 pub struct Repeat {
     timing: Option<(Duration, Duration)>,
@@ -24,6 +29,14 @@ pub struct Repeat {
 }
 
 impl Repeat {
+    /// A scroll key's: again after `DELAY`, then every `NOTCH_EVERY`.
+    pub const fn wheel() -> Self {
+        Self {
+            timing: Some((DELAY, NOTCH_EVERY)),
+            held: None,
+        }
+    }
+
     pub fn configure(&mut self, rate: u32, delay: u32) {
         self.timing = (rate > 0).then(|| {
             (
@@ -175,6 +188,18 @@ mod tests {
         repeat.configure(0, 250);
         repeat.press(KeyCode::SPACE, start);
         assert_eq!(repeat.next(), None);
+    }
+
+    #[test]
+    fn a_held_scroll_key_turns_the_wheel_after_the_arrow_delay_then_steadily() {
+        let start = Instant::now();
+        let mut wheel = Repeat::wheel();
+        wheel.press(KeyCode::PAGE_DOWN, start);
+        assert_eq!(wheel.due(start + DELAY / 2), None, "a tap scrolls once");
+        assert_eq!(wheel.due(start + DELAY), Some(KeyCode::PAGE_DOWN));
+        assert_eq!(wheel.next(), Some(start + DELAY + NOTCH_EVERY));
+        wheel.release(KeyCode::PAGE_DOWN);
+        assert_eq!(wheel.next(), None);
     }
 
     #[test]

@@ -100,6 +100,9 @@ struct Typing {
     /// action point, and whether the arrows moved the pointer since.
     jumped: Option<((usize, u32), Point)>,
     aimed: bool,
+    /// A scroll moved the page under the tags and marks, so they're
+    /// hidden until the next refresh.
+    scrolled: bool,
 }
 
 impl Typing {
@@ -236,9 +239,13 @@ impl Typing {
         // What shows while a slow scan goes on: `scanning` under the box.
         let busy = config.info.scanning.then(|| {
             let mut busy = self.draw(config);
+            if self.scrolled {
+                busy = busy.bare();
+            }
             busy.status.info = Some(pick::scanning());
             busy
         });
+        let scrolled = std::mem::take(&mut self.scrolled);
         let mut slowed = false;
         let fresh = source.rescan(&mut || {
             if let Some(busy) = &busy {
@@ -257,7 +264,7 @@ impl Typing {
             || fresh.texts != shown.texts
             || texts != self.search.texts();
         if !changed {
-            if slowed {
+            if slowed || scrolled {
                 overlay.update(&self.draw(config))?;
             }
             return Ok(Some(false));
@@ -332,6 +339,7 @@ fn keys(
         holding,
         jumped: None,
         aimed: false,
+        scrolled: false,
     };
     overlay.update(&now.draw(config))?;
     // When the windows are next scanned again, as the tags' are, and
@@ -345,15 +353,18 @@ fn keys(
         let Some(event) = overlay.next_event(refresh)? else {
             let at = Instant::now();
             if refresh.is_some_and(|due| due <= at) {
-                // A scan holds up the keys, so none while an arrow is
-                // held: the pointer would freeze mid-move.
-                if !overlay.holding() {
-                    every = match now.refresh(overlay, shown, source, config)? {
-                        None => None,
-                        Some(false) => every.map(pick::slower),
-                        Some(true) => config.refresh,
-                    };
+                // A scan holds up the keys, so none while an arrow or a
+                // scroll key is held: the pointer would freeze mid-move.
+                // It goes ahead once the key is let go.
+                if overlay.holding() {
+                    due = Some(at + pick::HELD_RECHECK);
+                    continue;
                 }
+                every = match now.refresh(overlay, shown, source, config)? {
+                    None => None,
+                    Some(false) => every.map(pick::slower),
+                    Some(true) => config.refresh,
+                };
                 due = next(every);
             }
             continue;
@@ -384,6 +395,12 @@ fn keys(
                 }
                 if matched || stale {
                     overlay.update(&now.draw(config))?;
+                }
+                continue;
+            }
+            Event::Wheel(key, mods) => {
+                if now.scrolled && pick::wheel(key, mods, config, mouse)? {
+                    due = Some(pick::after_scroll(config));
                 }
                 continue;
             }
@@ -451,9 +468,20 @@ fn keys(
                     && crate::keys::name_of(key.code).is_none()
             });
             if action.scrolls() && prefix.is_none() {
-                return Ok(Pick::Scroll {
-                    act: Act { action, mods },
-                });
+                // What's typed would match text scrolled away, and a
+                // zoom needs the virtual keyboard: both start over.
+                if !mods.is_empty() || !now.idle() {
+                    return Ok(Pick::Scroll {
+                        act: Act { action, mods },
+                    });
+                }
+                if pick::scroll(action, config, mouse, source)? {
+                    overlay.update(&now.draw(config).bare())?;
+                    now.scrolled = true;
+                    due = Some(pick::after_scroll(config));
+                    every = config.refresh;
+                }
+                continue;
             }
             now.arm(action, mods, prefix);
             symbol = prefix.is_some();
@@ -1106,6 +1134,7 @@ mod tests {
             holding: false,
             jumped: None,
             aimed: false,
+            scrolled: false,
         };
         (shown, now)
     }
@@ -1191,6 +1220,9 @@ mod tests {
             fn shows(&self, _: &Snapshot, _: usize, _: Point) -> bool {
                 true
             }
+            fn scroll_target(&mut self) -> Result<Option<Point>> {
+                unreachable!()
+            }
         }
         #[derive(Default)]
         struct Pointer(Vec<Point>);
@@ -1201,6 +1233,9 @@ mod tests {
             fn move_to(&mut self, at: Point) -> Result<()> {
                 self.0.push(at);
                 Ok(())
+            }
+            fn wheel(&mut self, _: i32, _: u16) -> Result<()> {
+                unreachable!()
             }
         }
         for enabled in [false, true] {
