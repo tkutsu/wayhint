@@ -18,16 +18,21 @@ use serde::Serialize;
 
 use crate::{
     cli::Dump,
-    desktop::{self, Desktop, Kind, Monitor, Window, filter},
+    desktop::{self, Desktop, Kind, Monitor, ScanOptions, Window, filter},
     geometry::Rect,
-    pixels::{Detector, Found},
+    pixels::Found,
     snapshot::{Read, Snapshot},
     text::{MatchStart, Place, Search, Text},
 };
 
 pub fn run(args: &Dump, config: Option<&std::path::Path>) -> Result<()> {
+    let options = crate::config::scan_options(config)?;
     if args.surfaces {
-        return surfaces(args.pixels, config);
+        let options = ScanOptions {
+            pixels: args.pixels,
+            ..options
+        };
+        return surfaces(&options);
     }
     let window = match &args.address {
         Some(address) => {
@@ -42,7 +47,7 @@ pub fn run(args: &Dump, config: Option<&std::path::Path>) -> Result<()> {
         return print(&desktop::read_pixels(
             &window,
             detector,
-            &crate::config::terminal_processes(config)?,
+            &options.terminals,
         )?);
     }
 
@@ -73,7 +78,7 @@ pub fn run(args: &Dump, config: Option<&std::path::Path>) -> Result<()> {
             stats: &stats,
         });
     }
-    let filtered = filter::filter(&tree, crate::config::hide_hidden(config)?);
+    let filtered = filter::filter(&tree, options.hide_hidden);
     let mut snapshot = Snapshot::build(1, window.monitor, [Read::Tree(&tree, &filtered, &stats)]);
     if let Some(monitor) = desktop::monitors()?
         .into_iter()
@@ -84,7 +89,7 @@ pub fn run(args: &Dump, config: Option<&std::path::Path>) -> Result<()> {
             &monitor,
             &desktop::Stack::default(),
             &[],
-            crate::config::icon_names(config)?,
+            options.icon_names,
         );
     }
     if let Some(query) = &args.text {
@@ -172,29 +177,15 @@ struct Surfaces<'a> {
 }
 
 /// `dump --surfaces`: the focused monitor's stack, scanned as a run scans
-/// it, with `pixels` for the windows without a tree.
-fn surfaces(pixels: Option<Detector>, config: Option<&std::path::Path>) -> Result<()> {
+/// it, with `options.pixels` for the windows without a tree.
+fn surfaces(options: &ScanOptions) -> Result<()> {
     let monitor = desktop::monitors()?
         .into_iter()
         .find(|m| m.focused)
         .context("no monitor has focus")?;
     let mut desktop = Desktop::connect()?;
     let stack = desktop.stack(monitor.id)?;
-    let terminals = crate::config::terminal_processes(config)?;
-    let terminal_hint = crate::config::terminal_hint(config)?;
-    let window_hint = crate::config::window_hint(config)?;
-    let hide_hidden = crate::config::hide_hidden(config)?;
-    let icon_names = crate::config::icon_names(config)?;
-    let (snapshot, unread) = desktop.scan(
-        &stack,
-        &monitor,
-        pixels,
-        terminal_hint,
-        window_hint,
-        hide_hidden,
-        icon_names,
-        &terminals,
-    );
+    let (snapshot, unread) = desktop.scan(&stack, &monitor, options);
     let tags = |w: &Window| {
         let targets = snapshot.targets.iter();
         targets

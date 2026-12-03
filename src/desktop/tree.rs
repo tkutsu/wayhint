@@ -7,7 +7,10 @@
 
 use serde::{Deserialize, Serialize};
 
-use crate::{desktop::Window, geometry::Rect};
+use crate::{
+    desktop::Window,
+    geometry::{Point, Rect},
+};
 
 /// Where an accessible object lives on the bus: the app's unique bus name
 /// (`:1.42`) and the object's path. Enough to ask the same object again at
@@ -74,10 +77,24 @@ pub struct Details {
 #[derive(Debug, Clone, Serialize, Deserialize)]
 pub struct Tree {
     pub window: Window,
+    /// Where the frame's coordinates start inside the window: zero but for
+    /// a frame drawn inside another (see `atspi::frame_offset`).
+    #[serde(default, skip_serializing_if = "is_zero")]
+    pub offset: Point,
     pub nodes: Vec<Node>,
 }
 
+#[allow(clippy::trivially_copy_pass_by_ref)] // serde passes a reference
+fn is_zero(point: &Point) -> bool {
+    *point == Point::default()
+}
+
 impl Tree {
+    /// Where the nodes' boxes are measured from, global.
+    pub const fn origin(&self) -> Point {
+        self.window.rect.origin().offset(self.offset)
+    }
+
     /// Indices of `index`'s ancestors, nearest first, up to the frame.
     ///
     /// `std::iter::successors` builds an iterator from a first item and a

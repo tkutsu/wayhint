@@ -365,6 +365,10 @@ impl Folded {
     }
 }
 
+/// Where a span is, a box per line, as the app said; `None` if it ran out
+/// of time to say.
+pub type Located = Option<Vec<Rect>>;
+
 /// One text mode: the texts it searches, what's typed, the matches and the
 /// current one.
 pub struct Search {
@@ -503,8 +507,11 @@ impl Search {
     }
 
     /// What the app said about `spans`: for each, its boxes, a line each.
-    pub fn located(&mut self, spans: &[Span], boxes: Vec<Vec<Rect>>) {
-        self.located.extend(spans.iter().copied().zip(boxes));
+    /// One it had no time for (`None`) stays wanted.
+    pub fn located(&mut self, spans: &[Span], boxes: Vec<Located>) {
+        let answered = spans.iter().copied().zip(boxes);
+        self.located
+            .extend(answered.filter_map(|(span, boxes)| Some((span, boxes?))));
     }
 
     /// The first word character at each eligible start: the spans a one-letter query
@@ -873,6 +880,7 @@ mod tests {
                 let (x, w) = (s.start as i32 * 10, (s.end - s.start) as i32 * 10);
                 vec![Rect::new(x, y, w, 10)]
             })
+            .map(Some)
             .collect();
         search.located(&wanted, boxes);
     }
@@ -938,6 +946,7 @@ mod tests {
                     vec![Rect::new(x, y, 10, 10)]
                 }
             })
+            .map(Some)
             .collect();
         search.located(&spans, boxes);
         assert!(search.wanted().is_empty(), "typing `a` asks nothing more");
@@ -987,6 +996,7 @@ mod tests {
         let boxes = spans
             .iter()
             .map(|s| vec![search.texts[s.text].rect])
+            .map(Some)
             .collect();
         search.located(&spans, boxes);
         search.update(&everywhere);
@@ -1188,6 +1198,7 @@ mod tests {
                 1 => vec![Rect::new(0, 2000, 20, 20)],
                 _ => vec![Rect::new(80, 0, 20, 20)],
             })
+            .map(Some)
             .collect();
         search.located(&wanted, boxes);
         search.update(&|_, at: Point| at.x != 90);
@@ -1205,7 +1216,7 @@ mod tests {
         let mut search = Search::new(vec![text("hidden", Rect::new(43, 148, 216, 15))]);
         search.push('h');
         let spans = search.wanted();
-        search.located(&spans, vec![vec![Rect::new(294, 148, 24, 15)]]);
+        search.located(&spans, vec![Some(vec![Rect::new(294, 148, 24, 15)])]);
         search.update(&everywhere);
         search.mark_starts(&spans, &everywhere);
         assert!(
@@ -1220,7 +1231,7 @@ mod tests {
         let mut search = Search::new(vec![text("h", Rect::new(0, 0, 40, 20))]);
         search.push('h');
         let spans = search.wanted();
-        search.located(&spans, vec![vec![Rect::new(30, 0, 20, 20)]]);
+        search.located(&spans, vec![Some(vec![Rect::new(30, 0, 20, 20)])]);
         search.update(&everywhere);
         search.mark_starts(&spans, &everywhere);
         let shown = Rect::new(30, 0, 10, 20);
@@ -1236,7 +1247,7 @@ mod tests {
             search.push('h');
             let spans = search.wanted();
             let shown = Rect::new(30, 0, 10, 20);
-            search.located(&spans, vec![vec![shown]]);
+            search.located(&spans, vec![Some(vec![shown])]);
             search.update(&everywhere);
             search.mark_starts(&spans, &everywhere);
             assert_eq!(search.current().expect("character shows").parts, [shown]);
@@ -1259,7 +1270,10 @@ mod tests {
         let mut search = Search::new(vec![text("save as", Rect::new(0, 0, 40, 20))]);
         "save as".chars().for_each(|c| search.push(c));
         let wanted = search.wanted();
-        let lines = vec![vec![Rect::new(0, 0, 40, 10), Rect::new(0, 10, 20, 10)]];
+        let lines = vec![Some(vec![
+            Rect::new(0, 0, 40, 10),
+            Rect::new(0, 10, 20, 10),
+        ])];
         search.located(&wanted, lines);
         search.update(&everywhere);
         let found = search.current().expect("one match");

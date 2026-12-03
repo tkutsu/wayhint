@@ -17,7 +17,7 @@ use crate::{
     snapshot::{Snapshot, Target},
     status::{Message, Status},
     style::{Notice, Position},
-    text::{Span, Text},
+    text::{Located, Span, Text},
 };
 
 /// How far inside its monitor's edge the arrows stop the pointer, in px.
@@ -108,7 +108,7 @@ pub trait Source {
     fn read_text(&mut self, shown: &Snapshot) -> Vec<Text>;
     /// Where each of `spans` of `texts` is on screen: a global box per
     /// line, none if the app can't say.
-    fn locate(&mut self, shown: &Snapshot, texts: &[Text], spans: &[Span]) -> Vec<Vec<Rect>>;
+    fn locate(&mut self, shown: &Snapshot, texts: &[Text], spans: &[Span]) -> Vec<Located>;
     /// Whether the point `at` of window `window` of `shown` is in view: on
     /// the monitor, with nothing over it.
     fn shows(&self, shown: &Snapshot, window: usize, at: Point) -> bool;
@@ -380,16 +380,7 @@ fn rescan(
     // refresh. Keys that could now pick another target must go, and so
     // must keys for an object reused for a different action, or a
     // replacement window with identical pixel boxes.
-    let replaced = fresh.targets.iter().zip(&survivors).any(|(now, was)| {
-        was.is_some_and(|i| {
-            let old = &shown.targets[i];
-            fresh.windows[now.window].window.address != shown.windows[old.window].window.address
-                || now.role != old.role
-                || now.name != old.name
-                || now.editable != old.editable
-                || now.opens != old.opens
-        })
-    });
+    let replaced = fresh.replaced(shown, &survivors);
     *shown = fresh;
     Ok(Some(if misleads || replaced {
         Refresh::Retag
@@ -415,9 +406,14 @@ fn text(
 ) -> Result<Pick> {
     loop {
         match search::search(overlay, shown, &selector, holding, mouse, source, config)? {
-            Pick::Target { index, .. } if !shown.targets[index].opens.is_empty() => {
+            Pick::Target { index, act } if !shown.targets[index].opens.is_empty() => {
                 if open(shown, index, &*source, config) {
                     selector.reopen(shown.targets.len(), config.alphabet.len());
+                    // A verb typed before the block's tag goes on to its
+                    // lines, as `pick`'s does.
+                    if act.action != selector.act(Mods::NONE).action {
+                        selector.press(Input::Verb(act.action, Mods::NONE));
+                    }
                 }
             }
             pick => return Ok(pick),
@@ -652,7 +648,7 @@ mod tests {
             unreachable!("refresh tests do not enter text mode")
         }
 
-        fn locate(&mut self, _: &Snapshot, _: &[Text], _: &[Span]) -> Vec<Vec<Rect>> {
+        fn locate(&mut self, _: &Snapshot, _: &[Text], _: &[Span]) -> Vec<Located> {
             unreachable!("refresh tests do not locate text")
         }
 

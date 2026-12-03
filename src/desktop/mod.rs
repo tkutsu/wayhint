@@ -60,7 +60,7 @@ use crate::{
     pixels::{self, Detector, Found, Frame},
     snapshot::{Read, Snapshot, Target},
     space::Space,
-    text::{Check, Place, Span, Text},
+    text::{Check, Located, Place, Span, Text},
 };
 
 /// How long the re-check may take: one object, four small requests.
@@ -280,25 +280,21 @@ impl Desktop {
     /// keeps what deserves a tag: on `monitor`, and not under a surface
     /// that may be above its own. A client that can't be read (not on the
     /// accessibility bus, or no frame clearly its own) is tagged from its
-    /// pixels with `pixels`, or gets no tags when that's `None`. Terminals
-    /// get one focus tag when `terminal_hint` is on, independently. A layer or
+    /// pixels with `options.pixels`, or gets no tags when that's `None`.
+    /// Terminals get one focus tag when `options.terminal_hint` is on,
+    /// independently. A layer or
     /// popup that can't be read gets none, since Hyprland's window export
     /// only takes pictures of clients. kitty's surfaces left without tags
     /// (its windows with no pixels, its dropdown layer) are kept untagged,
     /// for text mode to ask kitty what they show. Why comes back next to
     /// the snapshot, with any frames `stack` couldn't place.
-    #[allow(clippy::too_many_arguments, clippy::fn_params_excessive_bools)] // independent scan settings, shared by runs and dumps
     pub fn scan(
         &mut self,
         stack: &Stack,
         monitor: &Monitor,
-        pixels: Option<Detector>,
-        terminal_hint: bool,
-        window_hint: bool,
-        hide_hidden: bool,
-        icon_names: bool,
-        terminals: &[String],
+        options: &ScanOptions,
     ) -> (Snapshot, Vec<Unread>) {
+        let terminals = &options.terminals;
         // A layer with no frame only covers.
         let readable: Vec<&Window> = stack
             .windows
@@ -316,7 +312,7 @@ impl Desktop {
             if is_terminal(w, terminals) {
                 bail!("{}: terminal focus is read separately", w.class);
             }
-            self.read(w).await
+            self.read(w, options.hide_hidden).await
         });
         let reads = self.runtime.block_on(future::join_all(reads));
         let until = Instant::now() + CAPTURE_TIMEOUT;
@@ -333,15 +329,15 @@ impl Desktop {
             .collect();
         for (window, read) in readable.into_iter().zip(reads) {
             if is_terminal(window, terminals) {
-                if terminal_hint {
+                if options.terminal_hint {
                     seen.push(read_terminal(window));
                 }
                 continue;
             }
-            let detector = pixels.filter(|_| window.kind == Kind::Client);
+            let detector = options.pixels.filter(|_| window.kind == Kind::Client);
             match (read, detector) {
                 (Ok((tree, stats)), _) => {
-                    let filtered = filter::filter(&tree, hide_hidden);
+                    let filtered = filter::filter(&tree, options.hide_hidden);
                     seen.push(Seen::Tree(tree, filtered, stats));
                 }
                 (Err(e), None) => failed.push(Unread::new(window, e)),
@@ -361,7 +357,8 @@ impl Desktop {
             .windows
             .iter()
             .filter(|w| {
-                w.kind != Kind::Popup && (is_kitty(w) || window_hint && w.kind == Kind::Client)
+                w.kind != Kind::Popup
+                    && (is_kitty(w) || options.window_hint && w.kind == Kind::Client)
             })
             .filter(|w| !seen.iter().any(|s| s.address() == w.address))
             .map(|w| Seen::Untagged(w.clone()))
@@ -390,7 +387,13 @@ impl Desktop {
                 Seen::Tree(..) => {}
             }
         }
-        self.layout(&mut snapshot, monitor, stack, &unpictured, icon_names);
+        self.layout(
+            &mut snapshot,
+            monitor,
+            stack,
+            &unpictured,
+            options.icon_names,
+        );
         let unscanned = stack.windows.iter().filter(|w| {
             !snapshot
                 .windows
@@ -401,7 +404,7 @@ impl Desktop {
             let covers: Vec<Rect> = above(stack, &window.address).map(|w| w.rect).collect();
             snapshot.obstacles.extend(in_view([window.rect], &covers));
         }
-        if window_hint {
+        if options.window_hint {
             Self::window_hints(&mut snapshot, stack, monitor);
         }
         (snapshot, failed)
@@ -577,14 +580,18 @@ impl Desktop {
     /// read whole: which of the two is on top can't be told, so two with
     /// controls get no tags. The tree keeps the one frame it came from, for
     /// [`Desktop::recheck`].
-    async fn read(&self, window: &Window) -> Result<(tree::Tree, Stats)> {
+    async fn read(&self, window: &Window, alpha: bool) -> Result<(tree::Tree, Stats)> {
+        let bounds = Bounds {
+            alpha,
+            ..self.bounds
+        };
         match window.frames.as_slice() {
-            [] => self.scanner.scan(window, self.bounds).await,
-            [frame] => Ok(self.scanner.scan_frame(window, frame, self.bounds).await),
+            [] => self.scanner.scan(window, bounds).await,
+            [frame] => Ok(self.scanner.scan_frame(window, frame, bounds).await),
             frames => {
                 let reads = frames
                     .iter()
-                    .map(|f| self.scanner.scan_frame(window, f, self.bounds));
+                    .map(|f| self.scanner.scan_frame(window, f, bounds));
                 let mut reads = future::join_all(reads).await;
                 // A scan cut short may have missed the controls that would
                 // make two frames with them.
@@ -618,8 +625,14 @@ impl Desktop {
     /// Asks a target's object again, right before clicking it: still there,
     /// still the same thing, same place, still in view, and nothing over it.
     /// A pixel target has no object: its window must still be where it was,
-    /// with nothing over the spot.
-    pub fn recheck(&self, snapshot: &Snapshot, target: &Target) -> Result<Verdict> {
+    /// with nothing over the spot. With `hide_hidden`, one now fully
+    /// transparent is refused, as the scan would have left it out.
+    pub fn recheck(
+        &self,
+        snapshot: &Snapshot,
+        target: &Target,
+        hide_hidden: bool,
+    ) -> Result<Verdict> {
         // Where the surface is now and how big, unless it's gone, something
         // came over the spot (a dialog opened, a popup closed), or the frame
         // its tags came from isn't clearly its own any more (a layer that
@@ -627,7 +640,7 @@ impl Desktop {
         let scanned = &snapshot.windows[target.window].window;
         let stack = self.stack(snapshot.monitor)?;
         let resolve = |now: &Window| {
-            let read = self.runtime.block_on(self.read(now));
+            let read = self.runtime.block_on(self.read(now, false));
             read.ok().map(|(tree, _)| tree.window.frames)
         };
         let owned = stack
@@ -646,8 +659,9 @@ impl Desktop {
             .flatten();
         let read = self
             .scanner
-            .read(object, &target.clips, menu, RECHECK_TIMEOUT);
-        let fresh = self.runtime.block_on(read).ok();
+            .read(object, &target.clips, menu, hide_hidden, RECHECK_TIMEOUT);
+        let offset = snapshot.windows[target.window].offset;
+        let fresh = self.runtime.block_on(read).ok().map(|f| f.moved(offset));
         Ok(recheck::verdict(target, fresh.as_ref(), window))
     }
 
@@ -720,7 +734,7 @@ impl Desktop {
     /// why the reading stopped early, if it did. A menu's items were read
     /// by the scan; the rest are asked now.
     fn read_objects(&self, snapshot: &Snapshot) -> (Vec<Text>, Option<String>) {
-        let origin = |window: usize| snapshot.windows[window].window.rect.origin();
+        let origin = |window: usize| snapshot.windows[window].origin();
         let (items, asked): (Vec<_>, Vec<_>) = snapshot
             .texts
             .iter()
@@ -769,10 +783,10 @@ impl Desktop {
     }
 
     /// Where each of `spans` of `texts` (read from `snapshot`) is on
-    /// screen: a global box per line, none if the app can't say. A text
-    /// that is a name has no characters to ask about; a terminal's isn't
-    /// asked, its cells say.
-    pub fn locate(&self, snapshot: &Snapshot, texts: &[Text], spans: &[Span]) -> Vec<Vec<Rect>> {
+    /// screen: a global box per line, none if the app can't say, `None` if
+    /// it ran out of time. A text that is a name has no characters to ask
+    /// about; a terminal's isn't asked, its cells say.
+    pub fn locate(&self, snapshot: &Snapshot, texts: &[Text], spans: &[Span]) -> Vec<Located> {
         let asks: Vec<Option<(&ObjectId, u32, u32)>> = spans
             .iter()
             .map(|s| match texts[s.text].place {
@@ -789,7 +803,7 @@ impl Desktop {
         boxes
             .into_iter()
             .zip(spans)
-            .map(|(parts, span)| placed(snapshot, &texts[span.text], span, parts))
+            .map(|(parts, span)| Some(placed(snapshot, &texts[span.text], span, parts?)))
             .collect()
     }
 
@@ -817,8 +831,12 @@ impl Desktop {
                 let (now, parts) = self.runtime.block_on(future::join(read, locate));
                 let now = now?;
                 ensure!(now == *text, "the text changed");
-                let origin = snapshot.windows[window].window.rect.origin();
-                let parts = parts.concat();
+                let origin = snapshot.windows[window].origin();
+                let parts = parts
+                    .into_iter()
+                    .collect::<Option<Vec<_>>>()
+                    .context("the app took too long to say where it is")?
+                    .concat();
                 ensure!(
                     still_under(&parts, origin, target.hit, *whole),
                     "the text moved"
@@ -866,7 +884,7 @@ fn placed(snapshot: &Snapshot, text: &Text, span: &Span, parts: Vec<Rect>) -> Ve
         Place::Cells(cells) => cells.boxes(span.start, span.end),
         Place::Object(index) if snapshot.texts[*index].named => vec![text.rect],
         Place::Object(_) => {
-            let origin = snapshot.windows[text.window].window.rect.origin();
+            let origin = snapshot.windows[text.window].origin();
             parts.into_iter().map(|r| r.offset(origin)).collect()
         }
     }
@@ -1053,6 +1071,26 @@ fn is_terminal(window: &Window, terminals: &[String]) -> bool {
                 .and_then(|n| n.to_str())
                 .is_some_and(|exe| name.eq_ignore_ascii_case(exe))
     })
+}
+
+/// What a scan tags, shared by runs and dumps: `[pixels]`, `[hints]
+/// window_hint` and `hide_hidden`, `[words] icon_names`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+#[allow(clippy::struct_excessive_bools)] // independent settings
+pub struct ScanOptions {
+    /// How a window with no accessibility tree is read, `None` for not
+    /// at all.
+    pub pixels: Option<Detector>,
+    /// A terminal cursor/fallback tag, independent of window hints and pixels.
+    pub terminal_hint: bool,
+    /// One focus hint per client window.
+    pub window_hint: bool,
+    /// Leave out controls the app says are fully transparent.
+    pub hide_hidden: bool,
+    /// Search icon buttons by their accessibility name.
+    pub icon_names: bool,
+    /// Executable basenames or window classes read as terminal input areas.
+    pub terminals: Vec<String>,
 }
 
 /// One focus target on Kitty's active cursor cell, without capturing pixels.
@@ -1296,16 +1334,15 @@ mod tests {
         let mut desktop = Desktop::connect().unwrap();
         for pixels in [None, Some(Detector::Fast), Some(Detector::Full)] {
             for enabled in [true, false] {
-                let (snapshot, unread) = desktop.scan(
-                    &stack,
-                    &monitor,
+                let options = ScanOptions {
                     pixels,
-                    enabled,
-                    false,
-                    true,
-                    true,
-                    &["kitty".into()],
-                );
+                    terminal_hint: enabled,
+                    window_hint: false,
+                    hide_hidden: true,
+                    icon_names: true,
+                    terminals: vec!["kitty".into()],
+                };
+                let (snapshot, unread) = desktop.scan(&stack, &monitor, &options);
                 assert!(
                     unread.is_empty(),
                     "{:?}",
@@ -1607,7 +1644,14 @@ mod tests {
         let wanted = search.wanted();
         let boxes = wanted
             .iter()
-            .map(|span| placed(&snapshot, &search.texts()[span.text], span, Vec::new()))
+            .map(|span| {
+                Some(placed(
+                    &snapshot,
+                    &search.texts()[span.text],
+                    span,
+                    Vec::new(),
+                ))
+            })
             .collect();
         search.located(&wanted, boxes);
         search.update(&|_, _| true);

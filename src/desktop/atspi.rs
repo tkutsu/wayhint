@@ -64,6 +64,9 @@ const IN_FLIGHT: usize = 8;
 pub struct Bounds {
     pub time: Duration,
     pub nodes: usize,
+    /// Whether each control is asked if it's fully transparent: only
+    /// `[hints] hide_hidden` drops those, and it's a request per control.
+    pub alpha: bool,
 }
 
 impl Default for Bounds {
@@ -71,6 +74,7 @@ impl Default for Bounds {
         Self {
             time: Duration::from_secs(1),
             nodes: 5_000,
+            alpha: true,
         }
     }
 }
@@ -149,11 +153,12 @@ impl Scanner {
     pub async fn scan(&self, window: &Window, bounds: Bounds) -> Result<(Tree, Stats)> {
         let started = Instant::now();
         let walk = self.walk(started + bounds.time);
-        let frame = walk
+        let (frame, offset) = walk
             .find_frame(&self.a11y, window)
             .await
             .with_context(|| window.class.clone())?;
-        Ok(walk.scan(window, frame, bounds, started).await)
+        let (tree, stats) = walk.scan(window, frame, bounds, started).await;
+        Ok((Tree { offset, ..tree }, stats))
     }
 
     /// Reads the tree under `frame`, a frame already known to be `window`'s
@@ -172,6 +177,7 @@ impl Scanner {
             walk.mark_incomplete(format!("the menu didn't answer: {e:#}"));
             let tree = Tree {
                 window: window.clone(),
+                offset: Point::default(),
                 nodes: Vec::new(),
             };
             return (tree, walk.stats(0, started));
@@ -229,20 +235,22 @@ impl Scanner {
     }
 
     /// Asks one object again: role, name, states and box, and the boxes of
-    /// the scroll areas in `clips`, in one bounded go. In an open `menu`,
-    /// as the menu's scan read it.
+    /// the scroll areas in `clips`, in one bounded go, and with `alpha`
+    /// whether it's fully transparent. In an open `menu`, as the menu's
+    /// scan read it.
     pub async fn read(
         &self,
         object: &ObjectId,
         clips: &[ObjectId],
         menu: Option<&ObjectId>,
+        alpha: bool,
         timeout: Duration,
     ) -> Result<Fresh> {
         let mut walk = self.walk(Instant::now() + timeout);
         if let Some(menu) = menu {
             walk.enter_menu(menu).await?;
         }
-        walk.read_fresh(object, clips).await
+        walk.read_fresh(object, clips, alpha).await
     }
 
     /// Reads the text of `objects`, each with the part of its window it
@@ -268,22 +276,24 @@ impl Scanner {
     }
 
     /// Where each of `spans` (characters `start..end` of an object) is in
-    /// its window: a box per line, none if the app can't say, the time ran
-    /// out, or there was nothing to ask.
+    /// its window: a box per line, none if the app can't say or there was
+    /// nothing to ask. `None` for one the time ran out on: its answer may be
+    /// cut short, so it's asked again rather than kept.
     pub async fn locate(
         &self,
         spans: &[Option<(&ObjectId, u32, u32)>],
         timeout: Duration,
-    ) -> Vec<Vec<Rect>> {
+    ) -> Vec<Option<Vec<Rect>>> {
         let walk = self.walk(Instant::now() + timeout);
         stream::iter(spans)
             .map(|&span| {
                 let walk = &walk;
                 async move {
-                    match span {
-                        Some((object, start, end)) => walk.locate(object, start, end).await,
-                        None => Vec::new(),
-                    }
+                    let Some((object, start, end)) = span else {
+                        return Some(Vec::new());
+                    };
+                    let boxes = walk.locate(object, start, end).await;
+                    (Instant::now() < walk.deadline).then_some(boxes)
                 }
             })
             .buffered(IN_FLIGHT)
@@ -504,12 +514,13 @@ impl<'c> Walk<'c> {
         Ok(frames)
     }
 
-    /// Steps 1 and 2: the frame of `window` in the tree.
+    /// Steps 1 and 2: the frame of `window` in the tree, and where its
+    /// coordinates start inside the window (see [`frame_offset`]).
     async fn find_frame(
         &self,
         a11y: &AccessibilityConnection,
         window: &Window,
-    ) -> Result<ObjectId> {
+    ) -> Result<(ObjectId, Point)> {
         let apps = self.find_apps(a11y, window.pid).await?;
         if apps.is_empty() {
             // Qt apps don't rejoin a restarted bus (Qt 6.12), and Chromium and
@@ -538,13 +549,20 @@ impl<'c> Walk<'c> {
             for frame in self.call(app.get_children()).await? {
                 let id = object_id(&frame);
                 let proxy: AccessibleProxy = self.proxy(&id).await?;
-                let name = self.call(proxy.name()).await.unwrap_or_default();
-                let states = self.call(proxy.get_state()).await.unwrap_or_default();
-                frames.push((id, name, states.contains(State::Active)));
+                let component: ComponentProxy = self.proxy(&id).await?;
+                let (name, states, screen) = tokio::join!(
+                    self.call(proxy.name()),
+                    self.call(proxy.get_state()),
+                    self.call(component.get_extents(CoordType::Screen))
+                );
+                let screen = screen.ok().map(|(x, y, w, h)| Rect::new(x, y, w, h));
+                let active = states.unwrap_or_default().contains(State::Active);
+                frames.push((id, name.unwrap_or_default(), active, screen));
             }
         }
+        let boxes: Vec<Option<Rect>> = frames.iter().map(|f| f.3).collect();
         pick_frame(&frames, &window.title, window.focused)
-            .map(|(id, _, _)| id.clone())
+            .map(|(id, _, _, screen)| (id.clone(), frame_offset(&boxes, *screen, window.rect)))
             .with_context(|| {
                 format!(
                     "{} windows and none is clearly {:?}",
@@ -565,9 +583,10 @@ impl<'c> Walk<'c> {
         let nodes = self.read_tree(frame, window.rect, bounds.nodes).await;
         let mut tree = Tree {
             window: window.clone(),
+            offset: Point::default(),
             nodes,
         };
-        self.read_candidates(&mut tree).await;
+        self.read_candidates(&mut tree, bounds.alpha).await;
         self.read_scroll_areas(&mut tree).await;
         let stats = self.stats(tree.nodes.len(), started);
         (tree, stats)
@@ -775,18 +794,11 @@ impl<'c> Walk<'c> {
     }
 
     /// Name, box and action names of one candidate.
-    async fn details(&self, node: &Node) -> Result<(Details, Rect)> {
+    async fn details(&self, node: &Node, alpha: bool) -> Result<(Details, Rect)> {
         let accessible: AccessibleProxy = self.proxy(&node.object).await?;
         let name = self.call(accessible.name());
         let bounds = self.extents(&node.object);
-        let hidden = async {
-            let Ok(component) = self.proxy::<ComponentProxy<'_>>(&node.object).await else {
-                return false;
-            };
-            self.call(component.get_alpha())
-                .await
-                .is_ok_and(|alpha| alpha == 0.0)
-        };
+        let hidden = async { alpha && self.transparent(&node.object).await };
         let actions = async {
             if !node.action {
                 return Ok(Vec::new());
@@ -821,14 +833,25 @@ impl<'c> Walk<'c> {
         ))
     }
 
+    /// Whether the app says `object` is fully transparent; not if it
+    /// doesn't answer.
+    async fn transparent(&self, object: &ObjectId) -> bool {
+        let Ok(component) = self.proxy::<ComponentProxy<'_>>(object).await else {
+            return false;
+        };
+        self.call(component.get_alpha())
+            .await
+            .is_ok_and(|alpha| alpha == 0.0)
+    }
+
     /// Step 4a: details for every candidate, eight at a time.
-    async fn read_candidates(&self, tree: &mut Tree) {
+    async fn read_candidates(&self, tree: &mut Tree, alpha: bool) {
         let wanted: Vec<usize> = (0..tree.nodes.len())
             .filter(|&i| filter::is_candidate(&tree.nodes[i]))
             .collect();
         let nodes = &tree.nodes;
         let results: Vec<_> = stream::iter(&wanted)
-            .map(|&i| self.details(&nodes[i]))
+            .map(|&i| self.details(&nodes[i], alpha))
             .buffered(IN_FLIGHT)
             .collect()
             .await;
@@ -984,17 +1007,24 @@ impl<'c> Walk<'c> {
     }
 
     /// The re-check's read of one object and the scroll areas above it.
-    async fn read_fresh(&self, object: &ObjectId, clips: &[ObjectId]) -> Result<Fresh> {
+    async fn read_fresh(
+        &self,
+        object: &ObjectId,
+        clips: &[ObjectId],
+        alpha: bool,
+    ) -> Result<Fresh> {
         let accessible: AccessibleProxy = self.proxy(object).await?;
         // A scroll area that fails to answer is `None`, not an error: the
         // object itself answered, and the verdict says which part didn't.
         let clips = future::join_all(clips.iter().map(|c| async { self.extents(c).await.ok() }));
-        let (role, name, states, bounds, clips) = tokio::join!(
+        let hidden = async { alpha && self.transparent(object).await };
+        let (role, name, states, bounds, clips, hidden) = tokio::join!(
             self.call(accessible.get_role()),
             self.call(accessible.name()),
             self.call(accessible.get_state()),
             self.extents(object),
             clips,
+            hidden,
         );
         let role = match role {
             Ok(role) => role.name().to_string(),
@@ -1008,6 +1038,7 @@ impl<'c> Walk<'c> {
             states,
             bounds: bounds?,
             clips,
+            hidden,
         })
     }
 }
@@ -1050,6 +1081,28 @@ fn worth_entering(
     }
 }
 
+/// An app's top-level frame: its id, name, whether it's active, and its box
+/// in screen coordinates, if it gave one.
+type TopFrame = (ObjectId, String, bool, Option<Rect>);
+
+/// Where `frame`'s coordinates start inside `window`, both screen boxes.
+/// An app's frames are its windows, each measuring from its own corner, but
+/// Steam (XWayland) draws its store as a frame of its own inside the main
+/// one: 92 px down, its boxes would land that far up. Screen coordinates say
+/// where it is only when one of the app's `frames` is exactly the window:
+/// on Wayland an app's screen is its window, and a scaled XWayland app
+/// counts in other pixels. Otherwise zero.
+fn frame_offset(frames: &[Option<Rect>], frame: Option<Rect>, window: Rect) -> Point {
+    let trusted = frames.contains(&Some(window));
+    match frame {
+        Some(frame) if trusted && window.intersect(frame) == Some(frame) => {
+            let (at, corner) = (frame.origin(), window.origin());
+            Point::new(at.x - corner.x, at.y - corner.y)
+        }
+        _ => Point::default(),
+    }
+}
+
 /// The frame whose name is the window title. Several with that title (two
 /// Chromium windows on "New Tab"), or none: the one active frame among them,
 /// but only for the focused window. "Active" means focused, so for any other
@@ -1059,11 +1112,7 @@ fn worth_entering(
 ///
 /// The returned reference borrows from `frames`, and the lifetime `'f` says
 /// so: the caller can't drop the list while holding the answer.
-fn pick_frame<'f>(
-    frames: &'f [(ObjectId, String, bool)],
-    title: &str,
-    focused: bool,
-) -> Option<&'f (ObjectId, String, bool)> {
+fn pick_frame<'f>(frames: &'f [TopFrame], title: &str, focused: bool) -> Option<&'f TopFrame> {
     let by_title: Vec<_> = frames.iter().filter(|f| f.1 == title).collect();
     if let [one] = by_title.as_slice() {
         return Some(one);
@@ -1351,12 +1400,12 @@ mod tests {
             bus: ":1.1".into(),
             path: n.into(),
         };
-        let pick = |frames: &[(ObjectId, String, bool)], title: &str, focused: bool| {
+        let pick = |frames: &[TopFrame], title: &str, focused: bool| {
             pick_frame(frames, title, focused).map(|f| f.0.path.clone())
         };
         let frames = vec![
-            (id("/a"), "Inbox".to_string(), false),
-            (id("/b"), "New Tab".to_string(), true),
+            (id("/a"), "Inbox".to_string(), false, None),
+            (id("/b"), "New Tab".to_string(), true, None),
         ];
         assert_eq!(pick(&frames, "Inbox", true).as_deref(), Some("/a"));
         assert_eq!(pick(&frames, "Inbox", false).as_deref(), Some("/a"));
@@ -1367,8 +1416,8 @@ mod tests {
             "unfocused: the active frame is some other window"
         );
         let twins = vec![
-            (id("/a"), "New Tab".to_string(), false),
-            (id("/b"), "New Tab".to_string(), true),
+            (id("/a"), "New Tab".to_string(), false, None),
+            (id("/b"), "New Tab".to_string(), true, None),
         ];
         assert_eq!(
             pick(&twins, "New Tab", true).as_deref(),
@@ -1377,9 +1426,33 @@ mod tests {
         );
         assert_eq!(pick(&twins, "New Tab", false), None);
         let both = vec![
-            (id("/a"), "New Tab".to_string(), true),
-            (id("/b"), "New Tab".to_string(), true),
+            (id("/a"), "New Tab".to_string(), true, None),
+            (id("/b"), "New Tab".to_string(), true, None),
         ];
         assert_eq!(pick(&both, "New Tab", true), None, "still two: refuse");
+    }
+
+    #[test]
+    fn a_frame_inside_its_window_starts_at_its_corner() {
+        // Steam, 2026-12-03: the client, its store frame, a hidden menu.
+        let window = Rect::new(516, 63, 1529, 1344);
+        let store = Rect::new(517, 155, 1527, 1201);
+        let frames = [
+            Some(window),
+            Some(store),
+            Some(Rect::new(584, 129, 145, 231)),
+        ];
+        assert_eq!(
+            frame_offset(&frames, Some(store), window),
+            Point::new(1, 92)
+        );
+        assert_eq!(
+            frame_offset(&frames, Some(window), window),
+            Point::default()
+        );
+        // Wayland: every frame at the screen's corner, none the window.
+        let wayland = [Some(Rect::new(0, 0, 1529, 1344))];
+        assert_eq!(frame_offset(&wayland, wayland[0], window), Point::default());
+        assert_eq!(frame_offset(&frames, None, window), Point::default());
     }
 }

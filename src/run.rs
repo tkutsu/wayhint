@@ -71,7 +71,7 @@ use crate::{
     search::Chosen,
     snapshot::{Snapshot, Target},
     status::Status,
-    text::{Span, Text},
+    text::{Located, Span, Text},
 };
 
 /// How long a scan goes on before the input box says `scanning`: a quick
@@ -399,7 +399,10 @@ impl Session {
         if !target.allows(command.act.action) {
             return Ok(Done::Refused);
         }
-        match self.desktop.recheck(snapshot, target)? {
+        match self
+            .desktop
+            .recheck(snapshot, target, config.scan.hide_hidden)?
+        {
             Verdict::Click { .. } if target.role == "window" => {
                 self.overlay.clear()?;
                 if !self.overlay.grabs_without_focus() {
@@ -634,7 +637,7 @@ impl pick::Source for Scans<'_> {
         reading.texts
     }
 
-    fn locate(&mut self, shown: &Snapshot, texts: &[Text], spans: &[Span]) -> Vec<Vec<Rect>> {
+    fn locate(&mut self, shown: &Snapshot, texts: &[Text], spans: &[Span]) -> Vec<Located> {
         self.desktop.locate(shown, texts, spans)
     }
 
@@ -703,16 +706,7 @@ fn scan(
     let (stack, (scanned, unread)) = noticed(
         || {
             let stack = desktop.stack(monitor.id)?;
-            let scan = desktop.scan(
-                &stack,
-                monitor,
-                config.pixels,
-                config.terminal_hint,
-                config.window_hint,
-                config.hide_hidden,
-                config.icon_names,
-                &config.terminal_processes,
-            );
+            let scan = desktop.scan(&stack, monitor, &config.scan);
             anyhow::Ok((stack, scan))
         },
         slow,
@@ -933,6 +927,7 @@ mod tests {
                     ..desktop::Stats::default()
                 },
                 pixels: false,
+                offset: crate::geometry::Point::default(),
             }],
             targets: Vec::new(),
             obstacles: Vec::new(),

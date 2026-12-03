@@ -55,7 +55,7 @@ use clap::Parser as _;
 use crate::{
     cli::{Cli, Command},
     config::Config,
-    geometry::{Point, Rect},
+    geometry::Point,
     keys::Layout,
     overlay::Overlay,
     pick::Pick,
@@ -126,8 +126,13 @@ impl pick::Source for Saved {
         Vec::new()
     }
 
-    fn locate(&mut self, _: &Snapshot, _: &[text::Text], spans: &[text::Span]) -> Vec<Vec<Rect>> {
-        vec![Vec::new(); spans.len()]
+    fn locate(
+        &mut self,
+        _: &Snapshot,
+        _: &[text::Text],
+        spans: &[text::Span],
+    ) -> Vec<text::Located> {
+        vec![Some(Vec::new()); spans.len()]
     }
 
     fn shows(&self, _: &Snapshot, _: usize, _: Point) -> bool {

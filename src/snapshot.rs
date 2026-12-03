@@ -18,7 +18,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     desktop::{
         Kind, Stats, Window,
-        filter::{self, Filtered},
+        filter::{self, Filtered, Reason},
         tree::{Node, ObjectId, Tree},
     },
     geometry::{Point, Rect},
@@ -116,6 +116,26 @@ pub struct Scanned {
     /// Tagged from its pixels: it has no accessibility tree.
     #[serde(default)]
     pub pixels: bool,
+    /// Where its tree's coordinates start inside it (see [`Tree::offset`]).
+    #[serde(default)]
+    pub offset: Point,
+}
+
+impl Scanned {
+    /// `window`, read with no tree: its boxes are its own.
+    fn untreed(window: &Window, stats: &Stats, pixels: bool) -> Self {
+        Self {
+            window: window.clone(),
+            stats: stats.clone(),
+            pixels,
+            offset: Point::default(),
+        }
+    }
+
+    /// Where boxes its app reports are measured from, global.
+    pub const fn origin(&self) -> Point {
+        self.window.rect.origin().offset(self.offset)
+    }
 }
 
 /// Something that gets a tag. Global logical coordinates throughout.
@@ -251,11 +271,7 @@ impl Snapshot {
                             },
                         )
                     });
-                    windows.push(Scanned {
-                        window: seen.clone(),
-                        stats: stats.clone(),
-                        pixels: false,
-                    });
+                    windows.push(Scanned::untreed(seen, stats, false));
                     continue;
                 }
                 Read::Pixels {
@@ -265,23 +281,15 @@ impl Snapshot {
                     stats,
                 } => {
                     targets.extend(pixel_targets(window, seen.rect.origin(), scale, found));
-                    windows.push(Scanned {
-                        window: seen.clone(),
-                        stats: stats.clone(),
-                        pixels: true,
-                    });
+                    windows.push(Scanned::untreed(seen, stats, true));
                     continue;
                 }
                 Read::Untagged(seen) => {
-                    windows.push(Scanned {
-                        window: seen.clone(),
-                        stats: Stats::default(),
-                        pixels: false,
-                    });
+                    windows.push(Scanned::untreed(seen, &Stats::default(), false));
                     continue;
                 }
             };
-            let origin = tree.window.rect.origin();
+            let origin = tree.origin();
             let scrollers = filter::scroll_areas(tree);
             targets.extend(filtered.kept.iter().map(|kept| {
                 let node = &tree.nodes[kept.node];
@@ -314,6 +322,7 @@ impl Snapshot {
                 window: tree.window.clone(),
                 stats: stats.clone(),
                 pixels: false,
+                offset: tree.offset,
             });
         }
         // `sort_by_key` with a tuple sorts by y first, then x: tuples compare
@@ -448,6 +457,23 @@ impl Snapshot {
             .collect()
     }
 
+    /// Whether a target found again (`survivors`, as [`Self::survivors`]
+    /// gives them) is something else now: in another window, or another
+    /// role, name, kind of field or block. A key typed for it before must
+    /// not act on what it became.
+    pub fn replaced(&self, before: &Self, survivors: &[Option<usize>]) -> bool {
+        self.targets.iter().zip(survivors).any(|(now, was)| {
+            was.is_some_and(|i| {
+                let old = &before.targets[i];
+                self.windows[now.window].window.address != before.windows[old.window].window.address
+                    || now.role != old.role
+                    || now.name != old.name
+                    || now.editable != old.editable
+                    || now.opens != old.opens
+            })
+        })
+    }
+
     /// What makes `target` the same one in another scan.
     fn same<'a>(&'a self, target: &'a Target) -> Same<'a> {
         if let Some(object) = &target.object {
@@ -478,11 +504,24 @@ fn text_sources(
     window: usize,
     scrollers: &BTreeSet<usize>,
 ) -> Vec<TextSource> {
-    let origin = tree.window.rect.origin();
+    let origin = tree.origin();
     let menu = tree.window.kind == Kind::Menu;
     let tagged: HashSet<usize> = filtered.kept.iter().map(|kept| kept.node).collect();
+    // What `[hints] hide_hidden` left untagged, and what's inside it, isn't
+    // searched either.
+    let hidden: HashSet<usize> = filtered
+        .dropped
+        .iter()
+        .filter(|d| d.reason == Reason::Hidden)
+        .map(|d| d.node)
+        .collect();
     let sources = filter::text_sources(tree).into_iter();
     sources
+        .filter(|&(node, _)| {
+            !std::iter::once(node)
+                .chain(tree.ancestors(node))
+                .any(|i| hidden.contains(&i))
+        })
         .filter_map(|(node, area)| {
             let read = &tree.nodes[node];
             let item = if menu {
@@ -791,6 +830,11 @@ mod tests {
             [None, Some(1)],
             "the same box in another window is another target"
         );
+        // The same object, renamed: found again, but something else now.
+        let survivors = after.survivors(&before);
+        assert!(!after.replaced(&before, &survivors));
+        after.targets[2].name = "Delete".into();
+        assert!(after.replaced(&before, &survivors));
     }
 
     #[test]
@@ -837,6 +881,7 @@ mod tests {
         let texts = |kind| {
             let tree = Tree {
                 window: Window { kind, ..window() },
+                offset: Point::default(),
                 nodes: nodes.clone(),
             };
             let filtered = filter::filter(&tree, true);
@@ -854,5 +899,49 @@ mod tests {
         assert!(menu[0].named && menu[0].button.is_none());
         let client = texts(Kind::Client);
         assert!(client.iter().all(|t| t.menu.is_none()), "asked as ever");
+    }
+
+    #[test]
+    fn a_transparent_control_is_not_searched_when_hidden_ones_are_left_out() {
+        use crate::desktop::tree::{Details, States};
+
+        let check_box = Node {
+            object: ObjectId {
+                bus: ":1.1".into(),
+                path: "/remember".into(),
+            },
+            parent: None,
+            role: "check box".into(),
+            states: States {
+                showing: true,
+                visible: true,
+                enabled: true,
+                sensitive: true,
+                ..States::default()
+            },
+            action: true,
+            component: true,
+            text: false,
+            bounds: Some(Rect::new(10, 10, 100, 20)),
+            details: Some(Details {
+                name: "Remember me".into(),
+                actions: vec!["click".into()],
+                hidden: true,
+            }),
+        };
+        let tree = Tree {
+            window: window(),
+            offset: Point::default(),
+            nodes: vec![check_box],
+        };
+        let searched = |hide_hidden| {
+            let filtered = filter::filter(&tree, hide_hidden);
+            let stats = Stats::default();
+            Snapshot::build(1, 0, [Read::Tree(&tree, &filtered, &stats)])
+                .texts
+                .len()
+        };
+        assert_eq!(searched(true), 0);
+        assert_eq!(searched(false), 1);
     }
 }

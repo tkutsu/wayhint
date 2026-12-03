@@ -223,8 +223,8 @@ impl Hints {
 struct Typing {
     search: Search,
     hints: Hints,
-    /// The verb typed so far, on a copy: a block opened here starts its
-    /// lines' text mode from the pick's selector again.
+    /// The verb typed so far, on a copy of the pick's selector. A block
+    /// opened by its tag hands it on to the lines' text mode (`pick::text`).
     command: Selector,
     /// The command before a leading symbol: literal matches ignore that verb.
     literal: Option<Selector>,
@@ -403,6 +403,7 @@ impl Typing {
             return Ok(Some(false));
         }
         let survivors = fresh.survivors(shown);
+        let replaced = fresh.replaced(shown, &survivors);
         let before: HashMap<usize, Vec<usize>> = self.hints.0.iter().cloned().collect();
         *shown = fresh;
         overlay.set_layout(shown);
@@ -410,8 +411,8 @@ impl Typing {
         let kept = |i: usize| survivors[i].and_then(|was| before.get(&was).cloned());
         let hints = Hints::keeping(&self.search, shown, config, &kept);
         // A key typed for an old tag during the scan must not land on
-        // another target.
-        let moved = hints.misleads(&self.hints, &survivors);
+        // another target, nor on its own target become something else.
+        let moved = replaced || hints.misleads(&self.hints, &survivors);
         self.hints = hints;
         let frame = self.draw(shown, config);
         if moved {
@@ -921,6 +922,7 @@ mod tests {
                 let x = s.start as i32 * 10;
                 vec![Rect::new(x, y, (s.end - s.start) as i32 * 10, 20)]
             })
+            .map(Some)
             .collect();
         search.located(&wanted, boxes);
         search.update(&|_, _: Point| true);
@@ -1076,7 +1078,11 @@ mod tests {
         }]);
         "me".chars().for_each(|c| found.push(c));
         let wanted = found.wanted();
-        let boxes = wanted.iter().map(|s| cells.boxes(s.start, s.end)).collect();
+        let boxes = wanted
+            .iter()
+            .map(|s| cells.boxes(s.start, s.end))
+            .map(Some)
+            .collect();
         found.located(&wanted, boxes);
         found.update(&|_, _| true);
         let shown = Snapshot::build(1, 0, std::iter::empty());
@@ -1137,7 +1143,7 @@ mod tests {
         }]);
         "set".chars().for_each(|c| found.push(c));
         let wanted = found.wanted();
-        found.located(&wanted, vec![vec![rect]]);
+        found.located(&wanted, vec![Some(vec![rect])]);
         found.update(&|_, _| true);
         let act = Act {
             action: Action::Right,
@@ -1192,10 +1198,10 @@ mod tests {
         let wanted = found.wanted();
         found.located(
             &wanted,
-            vec![vec![
+            vec![Some(vec![
                 Rect::new(-100, 0, 40, 20),
                 Rect::new(-100, 20, 80, 20),
-            ]],
+            ])],
         );
         found.update(&|_, _| true);
         let act = Act {
@@ -1369,8 +1375,8 @@ mod tests {
     #[test]
     #[allow(clippy::too_many_lines)] // One input sequence exercises pending-match navigation.
     fn arrows_select_pending_matches_and_move_the_pointer_only_when_enabled() -> Result<()> {
-        struct Located;
-        impl Source for Located {
+        struct Spaced;
+        impl Source for Spaced {
             fn rescan(&mut self, _: &mut dyn FnMut()) -> Result<Option<Snapshot>> {
                 unreachable!()
             }
@@ -1380,13 +1386,18 @@ mod tests {
             fn read_text(&mut self, _: &Snapshot) -> Vec<Text> {
                 unreachable!()
             }
-            fn locate(&mut self, _: &Snapshot, texts: &[Text], spans: &[Span]) -> Vec<Vec<Rect>> {
+            fn locate(
+                &mut self,
+                _: &Snapshot,
+                texts: &[Text],
+                spans: &[Span],
+            ) -> Vec<crate::text::Located> {
                 spans
                     .iter()
                     .map(|span| {
                         let x = i32::try_from(span.start).unwrap() * 10;
                         let w = i32::try_from(span.end - span.start).unwrap() * 10;
-                        vec![Rect::new(x, texts[span.text].rect.y, w, 20)]
+                        Some(vec![Rect::new(x, texts[span.text].rect.y, w, 20)])
                     })
                     .collect()
             }
@@ -1410,7 +1421,7 @@ mod tests {
             config.move_on_select = enabled;
             config.text_cursor = TextCursor::End;
             let (shown, mut now) = typing("contact control", Action::Left);
-            let mut source = Located;
+            let mut source = Spaced;
             let right = Point::new(10, 0);
             assert!(!now.navigate(right, &shown, &mut source), "empty input");
             now.arm(Action::Right, Mods::NONE, None);

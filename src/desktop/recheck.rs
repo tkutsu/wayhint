@@ -29,6 +29,21 @@ pub struct Fresh {
     /// The box of each scroll area in the target's `clips` now, in the
     /// same order; `None` for one that didn't answer.
     pub clips: Vec<Option<Rect>>,
+    /// The app says it's fully transparent (asked with `[hints]
+    /// hide_hidden` only).
+    pub hidden: bool,
+}
+
+impl Fresh {
+    /// The same read, its boxes moved `by`: from a frame's corner to its
+    /// window's (see `Scanned::offset`).
+    pub fn moved(mut self, by: Point) -> Self {
+        self.bounds = self.bounds.offset(by);
+        for clip in self.clips.iter_mut().flatten() {
+            *clip = clip.offset(by);
+        }
+        self
+    }
 }
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -94,7 +109,7 @@ pub fn verdict(target: &Target, fresh: Option<&Fresh>, window: Option<Rect>) -> 
         return Verdict::Refuse(Why::Gone);
     };
     let now = fresh.bounds.offset(window.origin());
-    let why = if !fresh.states.showing {
+    let why = if !fresh.states.showing || fresh.hidden {
         Some(Why::Hidden)
     } else if !fresh.states.enabled && !fresh.states.sensitive {
         Some(Why::Disabled)
@@ -197,6 +212,7 @@ mod tests {
             states,
             bounds: Rect::new(10, 10, 80, 30),
             clips: Vec::new(),
+            hidden: false,
         }
     }
 
@@ -264,6 +280,14 @@ mod tests {
         hidden.states.showing = false;
         assert_eq!(
             verdict(&t, Some(&hidden), Some(WINDOW)),
+            Verdict::Refuse(Why::Hidden)
+        );
+        let transparent = Fresh {
+            hidden: true,
+            ..fresh()
+        };
+        assert_eq!(
+            verdict(&t, Some(&transparent), Some(WINDOW)),
             Verdict::Refuse(Why::Hidden)
         );
         let mut off = fresh();

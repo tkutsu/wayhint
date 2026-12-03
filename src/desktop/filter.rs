@@ -562,6 +562,7 @@ mod tests {
         Kind, Window,
         tree::{Details, ObjectId, States},
     };
+    use crate::geometry::Point;
 
     /// A small tree builder, so each test reads like the window it models.
     struct Builder {
@@ -629,6 +630,7 @@ mod tests {
             };
             Tree {
                 window,
+                offset: Point::default(),
                 nodes: self.nodes,
             }
         }

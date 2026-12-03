@@ -24,6 +24,7 @@ use unicode_script::Script;
 
 use crate::{
     action::Action,
+    desktop::ScanOptions,
     keys::{self, DEFAULT_ALPHABET, Key, KeyCode, Layout},
     pixels::Detector,
     style::{
@@ -51,6 +52,25 @@ struct File {
     words: FileWords,
     input: Option<FileInput>,
     messages: FileInfo,
+}
+
+impl File {
+    /// What a scan tags, from `[pixels]`, `[hints]` and `[words]`.
+    fn scan_options(&self) -> Result<ScanOptions> {
+        self.pixels.validate()?;
+        Ok(ScanOptions {
+            pixels: match self.pixels.detector {
+                Pixels::Full => Some(Detector::Full),
+                Pixels::Fast => Some(Detector::Fast),
+                Pixels::Off => None,
+            },
+            terminal_hint: self.pixels.terminal_hint,
+            window_hint: self.hints.window_hint.unwrap_or(true),
+            hide_hidden: self.hints.hide_hidden.unwrap_or(true),
+            icon_names: self.words.icon_names.unwrap_or(false),
+            terminals: self.pixels.terminal_processes.clone(),
+        })
+    }
 }
 
 /// `[hints]`: completed tags and their appearance.
@@ -515,31 +535,9 @@ impl FilePixels {
     }
 }
 
-/// Pixel dumps use the same terminal list without needing a keyboard keymap.
-pub fn terminal_processes(explicit: Option<&Path>) -> Result<Vec<String>> {
-    let file = unkeyed(explicit)?;
-    file.pixels.validate()?;
-    Ok(file.pixels.terminal_processes)
-}
-
-/// Surface dumps share the terminal hint switch without needing a keymap.
-pub fn terminal_hint(explicit: Option<&Path>) -> Result<bool> {
-    Ok(unkeyed(explicit)?.pixels.terminal_hint)
-}
-
-/// Surface dumps share the window hint switch without needing a keymap.
-pub fn window_hint(explicit: Option<&Path>) -> Result<bool> {
-    Ok(unkeyed(explicit)?.hints.window_hint.unwrap_or(true))
-}
-
-/// Hidden-target filtering is shared by runs and dumps without decoding keys.
-pub fn hide_hidden(explicit: Option<&Path>) -> Result<bool> {
-    Ok(unkeyed(explicit)?.hints.hide_hidden.unwrap_or(true))
-}
-
-/// Whether text search includes icon names, without decoding key bindings.
-pub fn icon_names(explicit: Option<&Path>) -> Result<bool> {
-    Ok(unkeyed(explicit)?.words.icon_names.unwrap_or(false))
+/// What a scan tags, for dumps: as a run reads it, without decoding the keys.
+pub fn scan_options(explicit: Option<&Path>) -> Result<ScanOptions> {
+    unkeyed(explicit)?.scan_options()
 }
 
 /// Text dumps use the run's matching boundaries without decoding key bindings.
@@ -743,10 +741,6 @@ pub struct Config {
     pub verbs: Verbs,
     /// Act on a completed tag without Enter, including text mode's tags.
     pub hint_auto_accept: bool,
-    /// One focus hint per client window: `[hints] window_hint`.
-    pub window_hint: bool,
-    /// Omit controls explicitly reported as fully transparent: `[hints] hide_hidden`.
-    pub hide_hidden: bool,
     /// The name of the layout the keys were decoded with ("English (US)"),
     /// for `wayhint config`.
     pub layout: String,
@@ -769,8 +763,6 @@ pub struct Config {
     pub text_scripts: Vec<Script>,
     /// Boundaries where a query may begin: `[words] match_start`.
     pub text_match_start: MatchStart,
-    /// Search icon buttons by accessibility name: `[words] icon_names`.
-    pub icon_names: bool,
     /// Return to the pre-command position after an action: `[pointer] restore_on_action`.
     pub restore_on_action: bool,
     /// Return to the launch position when the session ends: `[pointer] restore_on_exit`.
@@ -784,13 +776,9 @@ pub struct Config {
     /// How long the app gets to react to a click before the rescan:
     /// `[pointer] settle_ms`.
     pub settle: Duration,
-    /// How windows with no accessibility tree are read, `None` for not at
-    /// all: `[pixels] detector`.
-    pub pixels: Option<Detector>,
-    /// A terminal cursor/fallback tag, independent of window hints and pixels.
-    pub terminal_hint: bool,
-    /// Executable basenames or window classes read as terminal input areas.
-    pub terminal_processes: Vec<String>,
+    /// What a scan tags: `[pixels]`, `[hints] window_hint` and
+    /// `hide_hidden`, `[words] icon_names`.
+    pub scan: ScanOptions,
     /// How long the tags stay up before the windows are scanned again,
     /// `None` for only after a click: `[scan] refresh_ms`.
     pub refresh: Option<Duration>,
@@ -1330,8 +1318,7 @@ impl Config {
         let verbs = Verbs::resolve(&file.keys, layout, &tag_keys)?;
         let alphabet = Alphabet::resolve(letters, &file.keys.aliases, layout, &verbs.taken())?;
         let hint_auto_accept = file.hints.auto_accept.unwrap_or(true);
-        let window_hint = file.hints.window_hint.unwrap_or(true);
-        let hide_hidden = file.hints.hide_hidden.unwrap_or(true);
+        let scan = file.scan_options()?;
         let text_scripts = file.words.scripts()?;
         let style = file.hints.resolve();
         style.validate()?;
@@ -1346,7 +1333,6 @@ impl Config {
             (None, None) => FileInput::default().resolve(&style, "input")?,
         };
         let info = file.messages.resolve()?;
-        file.pixels.validate()?;
         let nudge = file.pointer.nudge.unwrap_or(NUDGE);
         if nudge == 0 {
             bail!("[pointer] nudge_px = 0: an arrow press must move at least 1 px");
@@ -1369,8 +1355,6 @@ impl Config {
             alphabet,
             verbs,
             hint_auto_accept,
-            window_hint,
-            hide_hidden,
             layout: layout.name().to_string(),
             style,
             marks,
@@ -1381,7 +1365,6 @@ impl Config {
             text_hints: file.words.hints.unwrap_or(true),
             text_scripts,
             text_match_start: file.words.match_start,
-            icon_names: file.words.icon_names.unwrap_or(false),
             restore_on_action: file
                 .pointer
                 .restore_on_action
@@ -1392,13 +1375,7 @@ impl Config {
             nudge: nudge.into(),
             scroll,
             settle: Duration::from_millis(settle.into()),
-            pixels: match file.pixels.detector {
-                Pixels::Full => Some(Detector::Full),
-                Pixels::Fast => Some(Detector::Fast),
-                Pixels::Off => None,
-            },
-            terminal_processes: file.pixels.terminal_processes,
-            terminal_hint: file.pixels.terminal_hint,
+            scan,
             refresh: match file.scan.refresh.unwrap_or(REFRESH) {
                 0 => None,
                 ms => Some(Duration::from_millis(ms.into())),
@@ -1425,7 +1402,7 @@ impl Config {
             self.text_auto_accept,
             crate::search::UNIQUE,
             self.text_hints,
-            self.icon_names,
+            self.scan.icon_names,
         )
     }
 
@@ -1439,7 +1416,7 @@ impl Config {
         let _ = writeln!(
             out,
             "\n{header}\nauto_accept = {}\nwindow_hint = {}\nhide_hidden = {}\n{fields}",
-            self.hint_auto_accept, self.window_hint, self.hide_hidden
+            self.hint_auto_accept, self.scan.window_hint, self.scan.hide_hidden
         );
         out.push_str(&self.input.render());
         out.push_str(&self.info.render());
@@ -1470,7 +1447,7 @@ impl Config {
             "settle_ms = {}   # ms the app gets to react to a click before the windows are read again",
             self.settle.as_millis()
         );
-        let detector = match self.pixels {
+        let detector = match self.scan.pixels {
             Some(Detector::Full) => "full",
             Some(Detector::Fast) => "fast",
             None => "off",
@@ -1482,12 +1459,13 @@ impl Config {
         let _ = writeln!(
             out,
             "terminal_hint = {}   # terminal cursor/fallback tag, independent of window hints and detector",
-            self.terminal_hint
+            self.scan.terminal_hint
         );
         let _ = writeln!(
             out,
             "terminal_processes = [{}]   # replaces the default list; [] disables terminal detection",
-            self.terminal_processes
+            self.scan
+                .terminals
                 .iter()
                 .map(|name| quote(name))
                 .collect::<Vec<_>>()
@@ -1930,7 +1908,7 @@ mod tests {
 
     #[test]
     fn pixel_tags_are_full_unless_set() {
-        let read = |text: &str| Config::parse(text, &us()).unwrap().pixels;
+        let read = |text: &str| Config::parse(text, &us()).unwrap().scan.pixels;
         assert_eq!(read(""), Some(Detector::Full));
         assert_eq!(read("[pixels]\ndetector = \"fast\""), Some(Detector::Fast));
         assert_eq!(read("[pixels]\ndetector = \"off\""), None);
@@ -1946,7 +1924,10 @@ mod tests {
         ] {
             let config = Config::parse(text, &us()).unwrap();
             let again = Config::parse(&config.render(), &us()).unwrap();
-            assert_eq!(again.pixels, config.pixels, "{text:?} reads back the same");
+            assert_eq!(
+                again.scan.pixels, config.scan.pixels,
+                "{text:?} reads back the same"
+            );
         }
     }
 
@@ -1997,12 +1978,12 @@ mod tests {
 
     #[test]
     fn icon_names_default_off_and_round_trip() {
-        assert!(!Config::parse("", &us()).unwrap().icon_names);
+        assert!(!Config::parse("", &us()).unwrap().scan.icon_names);
         for enabled in [true, false] {
             let config = Config::parse(&format!("[words]\nicon_names = {enabled}"), &us()).unwrap();
-            assert_eq!(config.icon_names, enabled);
+            assert_eq!(config.scan.icon_names, enabled);
             let again = Config::parse(&config.render(), &us()).unwrap();
-            assert_eq!(again.icon_names, enabled);
+            assert_eq!(again.scan.icon_names, enabled);
         }
         assert!(Config::parse("[words]\nicon_names = 1", &us()).is_err());
     }
@@ -2034,12 +2015,12 @@ mod tests {
     #[test]
     fn terminal_process_lists_replace_defaults_and_round_trip() {
         let default = Config::parse("", &us()).unwrap();
-        assert!(default.terminal_processes.iter().any(|s| s == "kitty"));
+        assert!(default.scan.terminals.iter().any(|s| s == "kitty"));
         for list in ["[]", "[\"custom-term\", \"kitty\"]", "[\"foot\"]"] {
             let config =
                 Config::parse(&format!("[pixels]\nterminal_processes = {list}"), &us()).unwrap();
             let again = Config::parse(&config.render(), &us()).unwrap();
-            assert_eq!(config.terminal_processes, again.terminal_processes);
+            assert_eq!(config.scan.terminals, again.scan.terminals);
         }
         for list in ["[\"\"]", "[\"  \"]", "[\"/usr/bin/kitty\"]"] {
             assert!(
@@ -2051,15 +2032,18 @@ mod tests {
     #[test]
     fn window_and_terminal_hints_have_independent_switches_and_round_trip() {
         let defaults = Config::parse("", &us()).unwrap();
-        assert!(defaults.window_hint);
-        assert!(!defaults.terminal_hint);
+        assert!(defaults.scan.window_hint);
+        assert!(!defaults.scan.terminal_hint);
         for window in [true, false] {
             for terminal in [true, false] {
                 let config = Config::parse(&format!(
                     "[hints]\nwindow_hint = {window}\n[pixels]\nterminal_hint = {terminal}\ndetector = \"off\""
                 ), &us()).unwrap();
                 let again = Config::parse(&config.render(), &us()).unwrap();
-                assert_eq!((again.window_hint, again.terminal_hint), (window, terminal));
+                assert_eq!(
+                    (again.scan.window_hint, again.scan.terminal_hint),
+                    (window, terminal)
+                );
             }
         }
         assert!(Config::parse("[hints]\nwindow_hint = \"on\"", &us()).is_err());
@@ -2067,15 +2051,15 @@ mod tests {
 
     #[test]
     fn terminal_hint_is_independent_of_the_pixel_detector() {
-        assert!(!Config::parse("", &us()).unwrap().terminal_hint);
+        assert!(!Config::parse("", &us()).unwrap().scan.terminal_hint);
         for detector in ["full", "fast", "off"] {
             for enabled in [true, false] {
                 let text = format!("[pixels]\ndetector = {detector:?}\nterminal_hint = {enabled}");
                 let config = Config::parse(&text, &us()).unwrap();
-                assert_eq!(config.terminal_hint, enabled);
+                assert_eq!(config.scan.terminal_hint, enabled);
                 let again = Config::parse(&config.render(), &us()).unwrap();
-                assert_eq!(again.terminal_hint, enabled);
-                assert_eq!(again.pixels, config.pixels);
+                assert_eq!(again.scan.terminal_hint, enabled);
+                assert_eq!(again.scan.pixels, config.scan.pixels);
             }
         }
         assert!(Config::parse("[pixels]\nterminal_hint = \"off\"", &us()).is_err());
@@ -2394,10 +2378,15 @@ direction = "{direction}"
 
     #[test]
     fn hidden_hint_filter_defaults_on_and_round_trips() {
-        assert!(Config::parse("", &us()).unwrap().hide_hidden);
+        assert!(Config::parse("", &us()).unwrap().scan.hide_hidden);
         let config = Config::parse("[hints]\nhide_hidden = false", &us()).unwrap();
-        assert!(!config.hide_hidden);
-        assert!(!Config::parse(&config.render(), &us()).unwrap().hide_hidden);
+        assert!(!config.scan.hide_hidden);
+        assert!(
+            !Config::parse(&config.render(), &us())
+                .unwrap()
+                .scan
+                .hide_hidden
+        );
     }
 
     #[test]
