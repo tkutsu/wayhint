@@ -7,7 +7,7 @@
 //!      ^                         |                                     |
 //!      +---- another workspace --+                                     |
 //!      +---------------------------------------------------------------+
-//! Close key, Ctrl+C, --once or a click that may take typing -> clean up -> exit
+//! Close key, Ctrl+C, --once, a click into a text field or by hand -> clean up -> exit
 //! ```
 //!
 //! Every window the focused monitor shows gets tags, not just the focused
@@ -123,8 +123,7 @@ struct Held {
 
 /// How a pick ended for the loop.
 enum Done {
-    /// Acted. `ends` when the run is over: a text field may have taken
-    /// focus.
+    /// Acted. `ends` when the run is over: a text field took the click.
     Acted { ends: bool },
     /// Didn't act: the target changed, or was gone. Scan again.
     Refused,
@@ -170,6 +169,11 @@ pub fn run(
     if let Err(e) = overlay.follow_workspaces() {
         desktop::warn(&format!(
             "wayhint: the tags won't follow workspace changes: {e:#}"
+        ));
+    }
+    if let Err(e) = overlay.watch_buttons() {
+        desktop::log(&format!(
+            "wayhint: a click by hand won't end the run: {e:#}"
         ));
     }
     let mut desktop = Desktop::connect()?;
@@ -280,21 +284,24 @@ impl Session {
             let done = match picked {
                 Pick::Scroll { act } => self.scroll(config, act)?,
                 Pick::Leave => return self.go_home(config),
+                // The hand that clicked put the pointer where it wants it.
+                Pick::Clicked => {
+                    self.return_to = None;
+                    return Ok(());
+                }
                 // Frozen hints belong only to the workspace first scanned.
                 Pick::Rescan if static_mode => return Ok(()),
                 // Nothing was done, so `--once` goes on too, and the letters
                 // typed so far go with the old tags.
                 Pick::Rescan => continue,
                 // Enter with nothing typed: the cursor is already there,
-                // with no target to re-check, or to repeat on. Nor any telling
-                // what's under it, so a click there ends the run in case it
-                // was a text field (see `command`).
+                // with no target to re-check, or to repeat on, nor anything
+                // saying what's under it: the run goes on, and the close
+                // key hands typing back if that was a field.
                 Pick::Here { act } => {
                     self.last = None;
                     self.act(act.action, act.mods, desktop::cursor()?, false)?;
-                    Done::Acted {
-                        ends: act.action.clicks(),
-                    }
+                    Done::Acted { ends: false }
                 }
                 Pick::Release => {
                     self.release()?;
@@ -417,15 +424,16 @@ impl Session {
                 let Act { action, mods } = command.act;
                 let at = at.unwrap_or(target.hit);
                 self.act(action, mods, at, restore)?;
-                // A click on a text field ends the mode, so typing goes to
-                // it. So does one aimed out of the target's box: wayhint
-                // doesn't know what's there, and a field next door would
-                // take the focus while the tags took the typing. And one on
-                // a target found in pixels, which could be a field for all
-                // wayhint knows. Staying on is for clicks it can vouch for.
-                // A hover only looks.
-                let vouched = target.object.is_some() && target.rect.contains(at);
-                let ends = action.clicks() && (editable || !vouched);
+                // A click on a text field ends the run, so typing goes to
+                // it: one its app says is editable, or a text body or a
+                // terminal's cursor found in pixels, which the recheck
+                // has no object to ask. Any other click keeps the tags up,
+                // and a hover only looks.
+                let field = match target.object {
+                    Some(_) => editable,
+                    None => target.editable,
+                };
+                let ends = action.clicks() && field;
                 self.last = Some(command);
                 Ok(Done::Acted { ends })
             }

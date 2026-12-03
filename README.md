@@ -52,6 +52,10 @@ Reopen an app after changing its setup.
 Type a capital first to change the click: `R` right, `M` middle, `D` double,
 `O` hover, `H` drag. `wayhint --hints` shows a hint on every control.
 
+wayhint stays open after a click. It closes on `Esc`, on its shortcut again,
+after a click into a text field, or when you click with the mouse yourself
+(that needs your user in the `input` group).
+
 ## Settings
 
 `wayhint config --default` prints every option with an explanation. Put the

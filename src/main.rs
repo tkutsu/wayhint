@@ -208,7 +208,7 @@ fn overlay_from(config: &Config, path: &Path) -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&chosen.target)?);
         }
         // Only a run follows workspaces: tags from a file stay put.
-        Pick::Leave | Pick::Rescan => {}
+        Pick::Leave | Pick::Clicked | Pick::Rescan => {}
     }
     Ok(())
 }
