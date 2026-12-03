@@ -2272,7 +2272,7 @@ padding = [0, 0]
 radius = 0
 [words.matches.current]
 background = "#ff00ff"
-[words.input]
+[input]
 font = "serif"
 size = 28
 text = "#00ff00"

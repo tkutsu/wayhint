@@ -244,9 +244,7 @@ pub struct Style {
     /// A second colour enables a gradient on hint letters.
     pub text_end: Option<Color>,
     pub text_direction: Direction,
-    /// Letters already typed, a placeholder. Once called `matched`, which
-    /// a file may still say.
-    #[serde(alias = "matched")]
+    /// Letters already typed, a placeholder.
     pub dimmed: Color,
     /// An armed verb: its key in front of a tag's letters, its name or
     /// `drop` in the input box.

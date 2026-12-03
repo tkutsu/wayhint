@@ -97,6 +97,9 @@ pub struct Scanner {
     /// The process behind each bus name asked so far. Kept for the run: a
     /// bus never gives a unique name to another connection.
     pids: RefCell<HashMap<String, u32>>,
+    /// Each bus name's toolkit, asked once per run: the text reads ask it
+    /// for every span, to keep the toolkits' quirks apart.
+    toolkits: RefCell<HashMap<String, String>>,
 }
 
 /// What an object is, which apps rarely change while it exists: its role,
@@ -131,6 +134,7 @@ impl Scanner {
             a11y,
             known: RefCell::default(),
             pids: RefCell::default(),
+            toolkits: RefCell::default(),
         })
     }
 
@@ -144,7 +148,13 @@ impl Scanner {
 
     /// A walk that ends at `deadline`.
     fn walk(&self, deadline: Instant) -> Walk<'_> {
-        Walk::new(self.a11y.connection(), &self.known, &self.pids, deadline)
+        Walk::new(
+            self.a11y.connection(),
+            &self.known,
+            &self.pids,
+            &self.toolkits,
+            deadline,
+        )
     }
 
     /// Reads one client's tree within `bounds`, from the frame with its
@@ -343,6 +353,7 @@ struct Walk<'c> {
     conn: &'c zbus::Connection,
     known: &'c RefCell<HashMap<ObjectId, Known>>,
     pids: &'c RefCell<HashMap<String, u32>>,
+    toolkits: &'c RefCell<HashMap<String, String>>,
     deadline: Instant,
     requests: Cell<usize>,
     incomplete: RefCell<Option<String>>,
@@ -368,12 +379,14 @@ impl<'c> Walk<'c> {
         conn: &'c zbus::Connection,
         known: &'c RefCell<HashMap<ObjectId, Known>>,
         pids: &'c RefCell<HashMap<String, u32>>,
+        toolkits: &'c RefCell<HashMap<String, String>>,
         deadline: Instant,
     ) -> Self {
         Self {
             conn,
             known,
             pids,
+            toolkits,
             deadline,
             requests: Cell::new(0),
             incomplete: RefCell::new(None),
@@ -784,13 +797,21 @@ impl<'c> Walk<'c> {
     }
 
     /// The app's toolkit, to keep its coordinate and range quirks local.
+    /// Asked once per bus name; a failed answer is asked again.
     async fn toolkit_name(&self, object: &ObjectId) -> Option<String> {
+        if let Some(known) = self.toolkits.borrow().get(&object.bus) {
+            return Some(known.clone());
+        }
         let root = ObjectId {
             bus: object.bus.clone(),
             path: "/org/a11y/atspi/accessible/root".into(),
         };
         let app = self.proxy::<ApplicationProxy>(&root).await.ok()?;
-        self.call(app.toolkit_name()).await.ok()
+        let name = self.call(app.toolkit_name()).await.ok()?;
+        self.toolkits
+            .borrow_mut()
+            .insert(object.bus.clone(), name.clone());
+        Some(name)
     }
 
     /// Name, box and action names of one candidate.
@@ -1251,10 +1272,12 @@ mod tests {
                     let client = zbus::Connection::session().await.unwrap();
                     let known = RefCell::default();
                     let pids = RefCell::default();
+                    let toolkits = RefCell::default();
                     let walk = Walk::new(
                         &client,
                         &known,
                         &pids,
+                        &toolkits,
                         Instant::now() + Duration::from_secs(5),
                     );
                     let object = ObjectId {

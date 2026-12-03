@@ -183,5 +183,5 @@
 # Setting terminal_processes replaces the list; [] disables terminal detection.
 
 [scan]
-# refresh_ms = 500  # Rescan interval in milliseconds; doubles up to 2 s when idle; 0 scans only after actions. Default: 500.
+# refresh_ms = 500  # Rescan interval in milliseconds, at least 100; doubles up to 2 s when idle; 0 scans only after actions. Default: 500.
 # merge_distance_px = 0  # Merge nearby hint centers within this many logical pixels; 0 keeps every hint. Default: 0.

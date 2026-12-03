@@ -50,7 +50,7 @@ struct File {
     pixels: FilePixels,
     scan: FileScan,
     words: FileWords,
-    input: Option<FileInput>,
+    input: FileInput,
     messages: FileInfo,
 }
 
@@ -86,7 +86,6 @@ struct FileHints {
     text: Option<Color>,
     text_end: Option<Color>,
     text_direction: Option<Direction>,
-    #[serde(alias = "matched")]
     dimmed: Option<Color>,
     verb: Option<Color>,
     background: Option<Color>,
@@ -153,20 +152,16 @@ struct FileWords {
     match_start: MatchStart,
     cursor: TextCursor,
     /// Act on the only match left, without Enter.
-    #[serde(alias = "pick_unique")]
     auto_accept: bool,
     /// Search buttons by name even when they show only an icon.
     icon_names: Option<bool>,
     /// Tags on the targets typing can't find: on unless `false`.
     #[serde(rename = "fallback_hints")]
     hints: Option<bool>,
-    /// Match appearance; `style` remains a legacy alias for `matches`.
-    #[serde(alias = "style")]
+    /// Match appearance.
     matches: FileMarks,
     #[serde(rename = "first_character")]
     starts: FileStarts,
-    /// `[input]`'s old name, from when it showed only the query.
-    input: Option<FileInput>,
 }
 
 impl FileWords {
@@ -209,7 +204,6 @@ struct FileInput {
     font: Option<String>,
     size: Option<f32>,
     text: Option<Color>,
-    #[serde(alias = "matched")]
     dimmed: Option<Color>,
     verb: Option<Color>,
     background: Option<Color>,
@@ -487,6 +481,9 @@ struct FileScan {
 
 /// How often the tags are brought up to date, in ms, unless the file says.
 const REFRESH: u32 = 500;
+/// The shortest wait between rescans: less only keeps the CPU and the
+/// apps busy, a scan taking about this long.
+const REFRESH_MIN: u32 = 100;
 const MERGE_DISTANCE: u16 = 0;
 
 #[derive(Debug, Deserialize)]
@@ -653,8 +650,6 @@ impl FileKeys {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default, deny_unknown_fields)]
 struct FilePointer {
-    /// Legacy spelling; resolved output uses `restore_on_action`.
-    after: Option<After>,
     restore_on_action: Option<bool>,
     restore_on_exit: Option<bool>,
     move_on_select: bool,
@@ -680,17 +675,6 @@ pub const SCROLL: u16 = 2;
 const SETTLE: u16 = 150;
 /// The longest settle, in ms: past this a run feels stuck between clicks.
 const SETTLE_MAX: u16 = 2000;
-
-/// Legacy `[pointer] after` values, accepted when reading existing configs.
-#[derive(Debug, Clone, Copy, PartialEq, Eq, Deserialize)]
-#[serde(rename_all = "lowercase")]
-enum After {
-    /// Back where it was before wayhint moved it, so the mouse is where
-    /// you left it.
-    Restore,
-    /// Where wayhint put it: on the target, or where the arrows took it.
-    Leave,
-}
 
 /// Where an action lands on the selected text match: `[words] cursor`.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
@@ -754,7 +738,7 @@ pub struct Config {
     /// Where an action lands within a text match: `[words] cursor`.
     pub text_cursor: TextCursor,
     /// Act on the only match left once the query is long enough, without
-    /// Enter: `[words] auto_accept` (formerly `pick_unique`).
+    /// Enter: `[words] auto_accept`.
     pub text_auto_accept: bool,
     /// Tags, in text mode, on the targets with no text to type:
     /// `[words] fallback_hints`.
@@ -1324,14 +1308,7 @@ impl Config {
         style.validate()?;
         let starts = file.words.starts.resolve()?;
         let marks = file.words.matches.resolve(&style, starts)?;
-        let input = match (file.input, file.words.input) {
-            (Some(_), Some(_)) => {
-                bail!("[input] and [words.input] are the same table; keep [input]")
-            }
-            (Some(input), None) => input.resolve(&style, "input")?,
-            (None, Some(old)) => old.resolve(&style, "words.input")?,
-            (None, None) => FileInput::default().resolve(&style, "input")?,
-        };
+        let input = file.input.resolve(&style, "input")?;
         let info = file.messages.resolve()?;
         let nudge = file.pointer.nudge.unwrap_or(NUDGE);
         if nudge == 0 {
@@ -1344,12 +1321,6 @@ impl Config {
         let settle = file.pointer.settle.unwrap_or(SETTLE);
         if settle > SETTLE_MAX {
             bail!("[pointer] settle_ms = {settle}: give 0-{SETTLE_MAX} ms");
-        }
-        let legacy_restore = file.pointer.after.map(|after| after == After::Restore);
-        if let (Some(restore), Some(legacy)) = (file.pointer.restore_on_action, legacy_restore)
-            && restore != legacy
-        {
-            bail!("[pointer] after and restore_on_action disagree; keep only restore_on_action");
         }
         Ok(Self {
             alphabet,
@@ -1365,11 +1336,7 @@ impl Config {
             text_hints: file.words.hints.unwrap_or(true),
             text_scripts,
             text_match_start: file.words.match_start,
-            restore_on_action: file
-                .pointer
-                .restore_on_action
-                .or(legacy_restore)
-                .unwrap_or(false),
+            restore_on_action: file.pointer.restore_on_action.unwrap_or(false),
             restore_on_exit: file.pointer.restore_on_exit.unwrap_or(false),
             move_on_select: file.pointer.move_on_select,
             nudge: nudge.into(),
@@ -1378,6 +1345,9 @@ impl Config {
             scan,
             refresh: match file.scan.refresh.unwrap_or(REFRESH) {
                 0 => None,
+                ms if ms < REFRESH_MIN => {
+                    bail!("[scan] refresh_ms = {ms}: give 0 or at least {REFRESH_MIN} ms")
+                }
                 ms => Some(Duration::from_millis(ms.into())),
             },
             merge_distance: file.scan.merge_distance.unwrap_or(MERGE_DISTANCE),
@@ -1751,26 +1721,6 @@ mod tests {
     }
 
     #[test]
-    fn legacy_pointer_after_renders_as_restore_on_action() {
-        for (after, restore) in [("leave", false), ("restore", true)] {
-            let legacy = format!("[pointer]\nafter = '{after}'");
-            let config = Config::parse(&legacy, &us()).unwrap();
-            assert_eq!(config.restore_on_action, restore);
-            assert!(!config.render().contains("\nafter ="));
-            assert_eq!(Config::parse(&config.render(), &us()).unwrap(), config);
-            assert!(
-                Config::parse(&format!("{legacy}\nrestore_on_action = {restore}"), &us(),).is_ok()
-            );
-            let error = Config::parse(
-                &format!("{legacy}\nrestore_on_action = {}", !restore),
-                &us(),
-            )
-            .unwrap_err();
-            assert!(error.to_string().contains("disagree"));
-        }
-    }
-
-    #[test]
     fn symbol_and_named_verb_bindings_load() {
         let config = Config::parse(
             "[keys]\nalphabet = \"ehatincsulodypmgf\"\ndefault_action = \"right\"\nleft = \".\"\n\
@@ -1870,7 +1820,6 @@ mod tests {
         assert!(err("[keys]\nright = \",\"\nrepeat = \",\"").contains("right and repeat"));
         assert!(err("[keys]\nrepeat = \"Enter\"").contains("built in"));
         assert!(err("[keys]\nback = \"Left\"").contains("and the arrows are built in"));
-        assert!(err("[pointer]\nafter = \"stay\"").contains("unknown variant"));
     }
 
     #[test]
@@ -2094,6 +2043,7 @@ mod tests {
         assert_eq!(read("[scan]\nrefresh_ms = 0"), None);
         let err = |text: &str| format!("{:#}", Config::parse(text, &us()).unwrap_err());
         assert!(err("[scan]\nrefresh_ms = -1").contains("invalid value"));
+        assert!(err("[scan]\nrefresh_ms = 5").contains("at least 100"));
         assert!(err("[scan]\nrefrash = 9").contains("unknown field"));
         for text in ["", "[scan]\nrefresh_ms = 250", "[scan]\nrefresh_ms = 0"] {
             let config = Config::parse(text, &us()).unwrap();
@@ -2196,8 +2146,8 @@ mod tests {
             "the match has its own border width"
         );
         let set = Config::parse(
-            "[words.style]\nbackground = \"#e8dcc440\"\npadding = [1, 2]\n\
-             [words.style.current]\nborder_width = 3",
+            "[words.matches]\nbackground = \"#e8dcc440\"\npadding = [1, 2]\n\
+             [words.matches.current]\nborder_width = 3",
             &us(),
         )
         .unwrap();
@@ -2500,13 +2450,13 @@ border = "#50607080"
 border_width = 2
 radius = 6
 padding = [3, 4]
-[words.input]
+[input]
 prefix = "find \""
 suffix = '" \literal'
 font = "serif"
 size = 28
 text = "#abcdef"
-matched = "#778899"
+dimmed = "#778899"
 background = "#01020304"
 border = "#05060708"
 border_width = 3
@@ -2541,20 +2491,20 @@ offset = [-13, 17]
     #[test]
     fn invalid_text_input_settings_fail_before_the_keyboard_grab() {
         for (field, expected) in [
-            ("size = nan", "[words.input] size"),
-            ("size = 0", "[words.input] size"),
-            ("font = ''", "[words.input] font"),
-            ("padding = [-1, 2]", "[words.input] padding"),
-            ("radius = inf", "[words.input] radius"),
-            ("border_width = -1", "[words.input] border_width"),
-            ("offset = [501, 0]", "[words.input] offset"),
+            ("size = nan", "[input] size"),
+            ("size = 0", "[input] size"),
+            ("font = ''", "[input] font"),
+            ("padding = [-1, 2]", "[input] padding"),
+            ("radius = inf", "[input] radius"),
+            ("border_width = -1", "[input] border_width"),
+            ("offset = [501, 0]", "[input] offset"),
             ("background = 'red'", "isn't a colour"),
             ("position = 'nowhere'", "unknown variant"),
             ("colour = '#ffffff'", "unknown field"),
             (r#"prefix = "line\nline""#, "single-line"),
             (r#"suffix = "\t""#, "single-line"),
         ] {
-            let error = Config::parse(&format!("[words.input]\n{field}"), &us()).unwrap_err();
+            let error = Config::parse(&format!("[input]\n{field}"), &us()).unwrap_err();
             assert!(
                 format!("{error:#}").contains(expected),
                 "{field}: {error:#}"
@@ -2565,7 +2515,7 @@ offset = [-13, 17]
     #[test]
     fn rendered_config_reads_back_the_same() {
         let text = "[keys]\nalphabet = \"ciaehtns\"\ndefault_action = \"right\"\nleft = \".\"\nhover = '\"'\nrepeat = \"Q\"\n\
-                    [keys.aliases]\n\";\" = \"c\"\n[hints]\nsize = 15\nposition = \"top\"\noffset = [3, -2]\n[pointer]\nafter = \"leave\"\nnudge_px = 9";
+                    [keys.aliases]\n\";\" = \"c\"\n[hints]\nsize = 15\nposition = \"top\"\noffset = [3, -2]\n[pointer]\nrestore_on_action = false\nnudge_px = 9";
         let config = Config::parse(text, &us()).unwrap();
         let again = Config::parse(&config.render(), &us()).unwrap();
         assert_eq!(again.alphabet, config.alphabet);
@@ -2705,25 +2655,16 @@ offset = [-13, 17]
     }
 
     #[test]
-    fn old_names_still_load() {
-        let config = Config::parse(
-            "[hints]\nmatched = \"#11223344\"\n[words.style]\nbackground = \"#55667788\"\n\
-             [words.input]\nmatched = \"#99aabbcc\"",
-            &us(),
-        )
-        .unwrap();
-        assert_eq!(config.style.dimmed, Color::rgba(0x11, 0x22, 0x33, 0x44));
-        assert_eq!(
-            config.marks.all.background,
-            Color::rgba(0x55, 0x66, 0x77, 0x88)
-        );
-        assert_eq!(
-            config.input.style.dimmed,
-            Color::rgba(0x99, 0xaa, 0xbb, 0xcc)
-        );
-        let rendered = config.render();
-        assert!(rendered.contains("dimmed = \"#11223344\""));
-        assert!(rendered.contains("[words.matches]") && !rendered.contains("[words.style]"));
+    fn old_names_are_refused() {
+        for old in [
+            "[hints]\nmatched = \"#11223344\"",
+            "[words.style]\nbackground = \"#55667788\"",
+            "[words.input]\nsize = 9",
+            "[words]\npick_unique = true",
+            "[pointer]\nafter = \"leave\"",
+        ] {
+            assert!(Config::parse(old, &us()).is_err(), "{old}");
+        }
     }
 
     #[test]
@@ -2766,12 +2707,6 @@ offset = [-13, 17]
             &us(),
         )
         .unwrap();
-        let old = Config::parse(
-            "[words.input]\nposition = \"top\"\nshow_typed_hints = false",
-            &us(),
-        )
-        .unwrap();
-        assert_eq!(new.input, old.input);
         assert_eq!(new.input.style.position, Position::Top);
         assert!(!new.input.hints);
         assert!(
@@ -2779,7 +2714,6 @@ offset = [-13, 17]
             "on by default"
         );
         let err = |text: &str| format!("{:#}", Config::parse(text, &us()).unwrap_err());
-        assert!(err("[input]\n[words.input]").contains("same table"));
         assert!(err("[input]\nsize = 0").contains("[input] size"));
         assert!(err("[input]\nfade = 100").contains("unknown field"));
     }
@@ -2812,12 +2746,12 @@ offset = [-13, 17]
     }
 
     #[test]
-    fn case_pixel_looks_and_pick_unique_read_back_the_same() {
+    fn case_pixel_looks_and_auto_accept_read_back_the_same() {
         let plain = Config::parse("", &us()).unwrap();
         assert_eq!(plain.style.case, crate::style::Case::Upper);
         assert!(!plain.text_auto_accept, "Enter is needed unless told");
         let mine = Config::parse(
-            "[hints]\ncase = \"lower\"\n[hints.pixels]\nborder = \"#f00\"\nsize = 11\n[words]\npick_unique = true",
+            "[hints]\ncase = \"lower\"\n[hints.pixels]\nborder = \"#f00\"\nsize = 11\n[words]\nauto_accept = true",
             &us(),
         )
         .unwrap();
@@ -2949,7 +2883,6 @@ offset = [-13, 17]
         for invalid in [
             "[hints]\nauto_accept = \"enter\"",
             "[words]\nauto_accept = 1",
-            "[words]\nauto_accept = true\npick_unique = false",
             "[hints]\nauto_acceppt = false",
         ] {
             assert!(Config::parse(invalid, &us()).is_err(), "{invalid}");
@@ -3028,13 +2961,13 @@ offset = [-13, 17]
     #[test]
     fn the_placeholder_is_empty_unless_set() {
         assert_eq!(Config::parse("", &us()).unwrap().input.placeholder, "");
-        let config = Config::parse("[words.input]\nplaceholder = \"find…\"", &us()).unwrap();
+        let config = Config::parse("[input]\nplaceholder = \"find…\"", &us()).unwrap();
         assert_eq!(config.input.placeholder, "find…");
         let again = Config::parse(&config.render(), &us()).unwrap();
         assert_eq!(again.input, config.input);
         let err = format!(
             "{:#}",
-            Config::parse("[words.input]\nplaceholder = \"a\\nb\"", &us()).unwrap_err()
+            Config::parse("[input]\nplaceholder = \"a\\nb\"", &us()).unwrap_err()
         );
         assert!(err.contains("single-line"), "{err}");
     }

@@ -394,16 +394,7 @@ impl Desktop {
             &unpictured,
             options.icon_names,
         );
-        let unscanned = stack.windows.iter().filter(|w| {
-            !snapshot
-                .windows
-                .iter()
-                .any(|s| s.window.address == w.address)
-        });
-        for window in unscanned {
-            let covers: Vec<Rect> = above(stack, &window.address).map(|w| w.rect).collect();
-            snapshot.obstacles.extend(in_view([window.rect], &covers));
-        }
+        cover_unscanned(&mut snapshot, stack);
         if options.window_hint {
             Self::window_hints(&mut snapshot, stack, monitor);
         }
@@ -1071,6 +1062,21 @@ fn is_terminal(window: &Window, terminals: &[String]) -> bool {
                 .and_then(|n| n.to_str())
                 .is_some_and(|exe| name.eq_ignore_ascii_case(exe))
     })
+}
+
+/// Every surface in `stack` the scan didn't read, where it shows: tags
+/// stay off it.
+fn cover_unscanned(snapshot: &mut Snapshot, stack: &Stack) {
+    let unscanned = stack.windows.iter().filter(|w| {
+        !snapshot
+            .windows
+            .iter()
+            .any(|s| s.window.address == w.address)
+    });
+    for window in unscanned {
+        let covers: Vec<Rect> = above(stack, &window.address).map(|w| w.rect).collect();
+        snapshot.obstacles.extend(in_view([window.rect], &covers));
+    }
 }
 
 /// What a scan tags, shared by runs and dumps: `[pixels]`, `[hints]
