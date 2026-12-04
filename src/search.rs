@@ -403,6 +403,11 @@ fn keys(
             overlay.update(&now.draw(config))?;
             continue;
         }
+        // Backspace with nothing to take back shakes the box: no.
+        if key.code == KeyCode::BACKSPACE && now.idle() {
+            overlay.shake()?;
+            continue;
+        }
         now.help = false;
         // Named keys and capitals arm a verb. A leading symbol also stays
         // searchable: the chosen match decides which reading applies.

@@ -294,6 +294,15 @@ pub fn pick(
                 verb: selector.armed(),
             });
         }
+        // Backspace with nothing to take back shakes the box: no.
+        if key.code == KeyCode::BACKSPACE
+            && !config.verbs.is_close(key)
+            && selector.typed().is_empty()
+            && selector.armed().is_none()
+        {
+            overlay.shake()?;
+            continue;
+        }
         // A key that means nothing (a modifier on its own) leaves the
         // message up; any other key takes it down.
         let Some(input) = input_of(key, mods, config) else {

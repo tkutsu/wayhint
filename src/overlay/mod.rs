@@ -90,6 +90,9 @@ use crate::{
 /// see wayhint is still there, little enough to read what's under it.
 const PEEK: u8 = 0x20;
 
+/// The time between a shake's frames: about one a refresh.
+const SHAKE_FRAME: Duration = Duration::from_millis(16);
+
 /// Something the run loop has to react to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
@@ -154,6 +157,8 @@ pub struct Overlay {
     /// Whether the frame on screen was drawn faded, for a held peek key:
     /// when the key changes, the frame is drawn again.
     faded: bool,
+    /// When the input box began shaking, until the shake is over.
+    shaking: Option<Instant>,
 }
 
 impl Overlay {
@@ -284,6 +289,7 @@ impl Overlay {
             frame: Frame::default(),
             cursor_visibility: None,
             faded: false,
+            shaking: None,
         };
         overlay.clear()?;
         overlay.grab_keyboard()?;
@@ -592,6 +598,12 @@ impl Overlay {
             .autohide
             .hidden
             .then(|| std::mem::take(&mut self.frame.status.segments));
+        let now = Instant::now();
+        let shake = self.shaking.and_then(|start| draw::shake_at(now - start));
+        if shake.is_none() {
+            self.shaking = None;
+        }
+        self.painter.shake = shake.unwrap_or(0.0);
         self.painter.paint(&mut self.pixmap, &self.frame);
         if let Some(segments) = segments {
             self.frame.status.segments = segments;
@@ -605,22 +617,49 @@ impl Overlay {
         Ok(())
     }
 
+    /// Shakes the input box: the key had nothing to take back.
+    pub fn shake(&mut self) -> Result<()> {
+        self.shaking = Some(Instant::now());
+        self.present_frame()
+    }
+
+    /// The input box with nothing typed, in the run's mode.
+    pub fn idle(&self) -> Status {
+        Status::idle(self.state.text_run)
+    }
+
+    /// Takes the tags down between rounds, while the windows are read
+    /// again or a command is done, and leaves the input box up with
+    /// nothing typed: a workspace switch or a click doesn't make it blink.
+    /// Keys are refused until the next `show`, as with [`Self::clear`].
+    pub fn clear_tags(&mut self) -> Result<()> {
+        let idle = self.idle();
+        self.blank(&idle)
+    }
+
     /// Shows nothing. Keys are refused until the next `show`, and a
     /// workspace change heard by now is old news: the next scan sees it.
     /// Without that, a click on a bar's workspace button would scan twice.
     pub fn clear(&mut self) -> Result<()> {
+        self.blank(&Status::default())
+    }
+
+    /// No tags, and `status` in the input box: [`Self::clear`]'s work.
+    fn blank(&mut self, status: &Status) -> Result<()> {
         // Reads what came in, without waiting, so the change is heard here
         // and not after the scan.
         self.event_loop
             .dispatch(Some(Duration::ZERO), &mut self.state)?;
         self.state.events.retain(|e| *e != Event::Workspace);
         if let Some(feed) = &mut self.feed {
-            feed.send(&Status::default());
+            feed.send(status);
         }
-        self.frame = Frame::default();
-        self.autohide.observe(&Status::default(), Instant::now());
-        self.painter.paint(&mut self.pixmap, &self.frame);
-        self.state.present(&self.pixmap)?;
+        self.autohide.observe(status, Instant::now());
+        self.frame = Frame {
+            status: status.visible(self.visible.0, self.visible.1),
+            ..Frame::default()
+        };
+        self.present_frame()?;
         self.new_tags();
         self.conn.flush()?;
         Ok(())
@@ -649,7 +688,7 @@ impl Overlay {
         loop {
             let now = Instant::now();
             let peeked = self.state.peek.held != self.faded;
-            if self.autohide.expire(now) || peeked {
+            if self.autohide.expire(now) || peeked || self.shaking.is_some() {
                 self.present_frame()?;
             }
             if let Some(event) = self.state.events.pop_front() {
@@ -673,6 +712,7 @@ impl Overlay {
                 .chain(tick)
                 .chain(self.state.repeat.next())
                 .chain(self.autohide.until)
+                .chain(self.shaking.map(|_| now + SHAKE_FRAME))
                 .min();
             let wait = wake.map(|at| at.saturating_duration_since(now));
             self.event_loop.dispatch(wait, &mut self.state)?;

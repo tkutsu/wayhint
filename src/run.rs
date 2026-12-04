@@ -248,8 +248,9 @@ impl Session {
         mut start: Start,
     ) -> Result<()> {
         loop {
-            // No tags while scanning: nothing stale can be typed.
-            self.overlay.clear()?;
+            // No tags while scanning: nothing stale can be typed. The box
+            // stays, so a workspace switch doesn't make it blink.
+            self.overlay.clear_tags()?;
             // A copy: the overlay is lent to the pick while blocks open.
             let monitor = &self.overlay.monitor().clone();
             let overlay = &mut self.overlay;
@@ -424,7 +425,7 @@ impl Session {
             .recheck(snapshot, target, config.scan.hide_hidden)?
         {
             Verdict::Click { .. } if target.role == "window" => {
-                self.overlay.clear()?;
+                self.overlay.clear_tags()?;
                 if !self.overlay.grabs_without_focus() {
                     self.overlay.release_keyboard()?;
                 }
@@ -479,7 +480,7 @@ impl Session {
     fn act(&mut self, action: Action, mods: Mods, at: Point, restore: bool) -> Result<()> {
         let home = self.home.take();
         if let Some(held) = self.held.take() {
-            self.overlay.clear()?;
+            self.overlay.clear_tags()?;
             let from = desktop::cursor().unwrap_or(held.at);
             self.pointer.drag(from, at)?;
             return match held.back {
@@ -492,7 +493,7 @@ impl Session {
         } else {
             Mods::NONE
         };
-        self.overlay.clear()?;
+        self.overlay.clear_tags()?;
         if !mods.is_empty() || !self.overlay.grabs_without_focus() {
             self.overlay.release_keyboard()?;
         }
@@ -756,7 +757,7 @@ fn say_scanning(overlay: &mut Overlay, config: &Config) {
         let busy = Frame {
             status: Status {
                 info: Some(pick::scanning()),
-                ..Status::default()
+                ..overlay.idle()
             },
             ..Frame::default()
         };

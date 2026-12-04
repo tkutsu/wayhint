@@ -22,8 +22,8 @@ pub const HINTS: &str = "Hints · Tab to find";
 /// match count, the message.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
 pub struct Status {
-    /// `None` between rounds: while the windows are read, or a command is
-    /// done.
+    /// `None` before a run's first round and after its last. Between
+    /// rounds the box stays in the run's mode, with nothing typed.
     pub mode: Option<Mode>,
     /// The tag letters typed, in upper case, or the text query.
     pub input: String,
@@ -104,6 +104,16 @@ impl Segment {
 }
 
 impl Status {
+    /// Nothing typed or armed, in find mode if `text`, else in hint mode:
+    /// the box between rounds.
+    pub fn idle(text: bool) -> Self {
+        if text {
+            Self::text(None, false, Some(""), None)
+        } else {
+            Self::tags(String::new(), None, false, true)
+        }
+    }
+
     /// With the tags up: `typed`, the letters typed so far, show after
     /// `drop` while `holding`, else after the armed `verb`, both dimmed.
     /// Without `hints` the letters stay on the tags, and the line has only
@@ -284,6 +294,17 @@ mod tests {
             .iter()
             .skip_while(|s| s.dimmed)
             .all(|s| !s.dimmed)
+    }
+
+    #[test]
+    fn between_rounds_the_box_keeps_the_runs_mode_and_its_prompt() {
+        let find = Status::idle(true);
+        assert_eq!(find.mode, Some(Mode::Text));
+        assert_eq!(roles(&find), [(Role::Placeholder, FIND, true)]);
+        assert_eq!((find.matches, find.info), (None, None));
+        let hints = Status::idle(false);
+        assert_eq!(hints.mode, Some(Mode::Tags));
+        assert_eq!(roles(&hints), [(Role::Placeholder, HINTS, true)]);
     }
 
     #[test]

@@ -15,7 +15,10 @@
 //! The input box holds what's typed, and under it a message in its
 //! colour.
 
-use std::collections::{HashMap, HashSet};
+use std::{
+    collections::{HashMap, HashSet},
+    time::Duration,
+};
 
 use anyhow::Result;
 use tiny_skia::{
@@ -168,6 +171,8 @@ pub struct Painter {
     sides: HashMap<PlacementKey, Side>,
     /// Shared placements stay anchored, including after filtering.
     shared: HashSet<PlacementKey>,
+    /// How far the input box is moved sideways, in px, while it shakes.
+    pub shake: f32,
 }
 
 /// Where a `Position::Auto` tag goes by its control, tried in this order:
@@ -344,6 +349,7 @@ impl Painter {
             placed: HashMap::new(),
             sides: HashMap::new(),
             shared: HashSet::new(),
+            shake: 0.0,
         })
     }
 
@@ -853,6 +859,7 @@ impl Painter {
         if typed == 0 {
             let size = self.messages.size_of(&rows);
             if let Some(rect) = input_spot(frame, &self.messages.style, size, area) {
+                let rect = self.shaken(rect);
                 self.messages.draw(pixmap, rect, &rows, false, None);
             }
             return;
@@ -867,7 +874,7 @@ impl Painter {
                 + DOT_GAP,
             height + message_height - 2.0 * self.messages.style.padding[0],
         );
-        let Some(rect) = input_spot(frame, style, size, area) else {
+        let Some(rect) = input_spot(frame, style, size, area).map(|r| self.shaken(r)) else {
             return;
         };
         let [pad_y, pad_x] = style.padding;
@@ -887,6 +894,12 @@ impl Painter {
             &rows[typed..],
             None,
         );
+    }
+
+    /// `rect` moved by the shake.
+    fn shaken(&self, rect: Rect) -> Rect {
+        Rect::from_xywh(rect.x() + self.shake, rect.y(), rect.width(), rect.height())
+            .unwrap_or(rect)
     }
 
     /// The mode's dot, its left edge at `x` and its centre at `y`.
@@ -1442,6 +1455,20 @@ const fn dodges(position: Position) -> &'static [Position] {
         Position::Auto | Position::Center => &[Position::Bottom, Position::Top],
         Position::Right => &[Position::BottomRight, Position::TopRight],
     }
+}
+
+/// How long the input box shakes, how far its first swing goes in px, and
+/// how many times it swings each way.
+const SHAKE: Duration = Duration::from_millis(400);
+const SHAKE_PX: f32 = 10.0;
+const SHAKE_SWINGS: f32 = 3.0;
+
+/// The input box's sideways offset `elapsed` into a shake, which says
+/// "nothing to take back": swings that die down to rest. `None` once over.
+pub fn shake_at(elapsed: Duration) -> Option<f32> {
+    let t = elapsed.as_secs_f32() / SHAKE.as_secs_f32();
+    (t < 1.0)
+        .then(|| SHAKE_PX * (1.0 - t).powi(2) * (t * SHAKE_SWINGS * std::f32::consts::TAU).sin())
 }
 
 /// Every pixel at `alpha` of its opacity: what a held peek key shows. The
@@ -2675,6 +2702,47 @@ mod tests {
         );
         let moved = box_at(&mut painter, vec![under(true)]);
         assert!(moved[1] < 100, "the box went to the top: {moved:?}");
+    }
+
+    #[test]
+    fn a_shake_swings_both_ways_dies_down_and_ends() {
+        let at = |ms| shake_at(Duration::from_millis(ms));
+        assert_eq!(at(0), Some(0.0), "starts at rest");
+        assert_eq!(at(400), None, "over");
+        let swings: Vec<f32> = (0..400).filter_map(at).collect();
+        let (low, high) = swings
+            .iter()
+            .fold((0.0_f32, 0.0_f32), |(l, h), &x| (l.min(x), h.max(x)));
+        assert!(high > 5.0 && low < -5.0, "{low} to {high}");
+        assert!(high <= SHAKE_PX && -low <= SHAKE_PX);
+        let first: f32 = swings[..100].iter().map(|x| x.abs()).fold(0.0, f32::max);
+        let last: f32 = swings[300..].iter().map(|x| x.abs()).fold(0.0, f32::max);
+        assert!(last < first / 4.0, "dies down: {first} then {last}");
+    }
+
+    #[test]
+    fn the_shake_moves_only_the_input_box_sideways() {
+        let tags = Style::default();
+        let input = crate::style::Input::new(&tags).style;
+        let mut painter =
+            Painter::new(&tags, &Marks::new(&tags), &input, &Info::default(), 1.0).unwrap();
+        let box_at = |painter: &mut Painter| {
+            let mut pixmap = Pixmap::new(800, 600).unwrap();
+            let frame = Frame {
+                status: Status::idle(true),
+                ..Frame::default()
+            };
+            painter.paint(&mut pixmap, &frame);
+            bounds(&pixmap, |p| p.alpha() > 0x80 && p.green() < 0x40)
+        };
+        let still = box_at(&mut painter);
+        painter.shake = -7.0;
+        let shaken = box_at(&mut painter);
+        assert_eq!(
+            shaken,
+            [still[0] - 7, still[1], still[2] - 7, still[3]],
+            "{still:?} -> {shaken:?}"
+        );
     }
 
     #[test]
