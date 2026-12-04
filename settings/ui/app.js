@@ -32,7 +32,8 @@ const ICONS = {
 
 // The panes. Each row's `d` is a fallback: the defaults file wins.
 const SECTIONS = [
-{id: 'keys', name: 'Keys', tile: '#8e8e93', desc: 'Tag letters and the shortcuts that act on a target.', groups: [
+{id: 'a11y', name: 'Accessibility', tile: '#007aff', desc: 'Apps that share their controls get exact tags and find mode.', groups: []},
+{id: 'keys', name: 'Keys', tile: '#8e8e93', gap: 1, desc: 'Tag letters and the shortcuts that act on a target.', groups: [
   {title: 'Tag letters', rows: [
     {k: 'keys.alphabet', label: 'Alphabet', sub: 'Easiest to press first', t: 'text', mono: 1, wide: 1, d: 'ehatincsulodypmgfxwbvqkzj'},
     {k: 'keys.default_action', label: 'Bare tag or Enter', t: 'sel', d: 'left', o: [['left', 'Left click'], ['right', 'Right click'], ['middle', 'Middle click'], ['double', 'Double click'], ['hover', 'Hover']]}]},
@@ -85,7 +86,6 @@ const SECTIONS = [
   {title: 'Refresh', rows: [
     {k: 'scan.refresh_ms', label: 'Rescan every', sub: '0 scans only after actions', t: 'range', d: 500, min: 0, max: 2000, step: 50, unit: 'ms'},
     {k: 'scan.merge_distance_px', label: 'Merge nearby tags', sub: '0 keeps every tag', t: 'range', d: 0, min: 0, max: 40, unit: 'px'}]}]},
-{id: 'a11y', name: 'Accessibility', tile: '#007aff', gap: 1, desc: 'Apps that share their controls get exact tags and find mode.', groups: []},
 ];
 SECTIONS.forEach(s => s.icon = ICONS[s.id]);
 const ROWS = SECTIONS.flatMap(s => s.groups.flatMap(g => g.rows.map(r => (r.sec = s, r))));
@@ -95,7 +95,9 @@ const ROW = Object.fromEntries(ROWS.map(r => [r.k, r]));
 const st = Object.fromEntries(ROWS.map(r => [r.k, clone(r.d)]));
 const errors = {};        // key -> why wayhint refused it
 let path = '', loadError = null, doctor = null, checking = false;
-let cur = SECTIONS.some(s => s.id === location.hash.slice(1)) ? location.hash.slice(1) : 'hints';
+// The pane in the address, else the one open last time, else the first.
+const known = id => SECTIONS.some(s => s.id === id) && id;
+let cur = known(location.hash.slice(1)) || known(localStorage.getItem('pane')) || SECTIONS[0].id;
 let search = '', recording = null, query = 'doc';
 const changed = k => JSON.stringify(st[k]) !== JSON.stringify(ROW[k].d);
 
@@ -294,7 +296,29 @@ const appName = cls => {
   const n = parts.pop() || cls;
   return n[0].toUpperCase() + n.slice(1);
 };
-const issues = () => doctor && !doctor.error ? doctor.apps.filter(a => a.state === 'fix' || a.state === 'reopen').length + doctor.settings.filter(s => !s.done).length : 0;
+const ok = () => doctor && !doctor.error;
+const unread = () => ok() ? doctor.apps.filter(a => a.state === 'fix' || a.state === 'reopen') : [];
+const missing = () => ok() ? doctor.settings.filter(s => !s.done) : [];
+const issues = () => unread().length + missing().length;
+const plural = (n, one, many = one + 's') => `${n} ${n === 1 ? one : many}`;
+const names = apps => [...new Set(apps.map(a => appName(a.class)))].join(', ');
+const WARN = '<svg class="warn" viewBox="0 0 20 18"><path d="M8.3 1.5a2 2 0 0 1 3.4 0l7.6 13.2a2 2 0 0 1-1.7 3H2.4a2 2 0 0 1-1.7-3z" fill="#ff9f0a"/><path d="M10 6v5" stroke="#fff" stroke-width="2" stroke-linecap="round"/><circle cx="10" cy="14.2" r="1.15" fill="#fff"/></svg>';
+
+// What goes at the top of a pane that needs you: what's wrong, what
+// it costs, and the one button that sorts it.
+function callout() {
+  const fix = doctor.apps.filter(a => a.state === 'fix'), reopen = doctor.apps.filter(a => a.state === 'reopen');
+  const settings = missing();
+  if (!settings.length && !reopen.length) return '';
+  const title = fix.length ? `${plural(fix.length, 'open app')} can’t share controls with Wayhint`
+    : settings.length ? 'Accessibility isn’t on for every app' : `Reopen ${names(reopen)}`;
+  const verb = settings.length === 1 ? 'Fix' : 'Fix All';
+  const text = settings.length
+    ? `Wayhint guesses their buttons from pixels and can’t find their text. ${verb} adds the missing lines to your config files; then reopen the apps.`
+    : `${reopen.length === 1 ? 'It' : 'They'} opened before ${reopen.length === 1 ? 'its' : 'their'} setup changed, so ${reopen.length === 1 ? 'it' : 'they'} can’t share controls until reopened.`;
+  const button = settings.length ? `<button class="btn pri" data-fixall>${verb}</button>` : '';
+  return `<div class="callout">${WARN}<div><strong>${title}</strong><p>${text}</p></div>${button}</div>`;
+}
 const home = p => String(p).replace(/\/home\/[^/\s]+/g, '~');
 
 async function check() {
@@ -302,7 +326,7 @@ async function check() {
   if (cur === 'a11y') render();
   try { doctor = await api('doctor'); } catch (e) { doctor = {error: String(e)}; }
   checking = false;
-  if (cur === 'a11y') render(); else nav();
+  if (cur === 'a11y' || cur === 'words') render(); else nav();
 }
 function a11yPane(s) {
   const again = `<div class="foot"><button class="btn" data-check ${checking ? 'disabled' : ''}>${checking ? '<span class="busy"></span> Checking' : 'Check Again'}</button></div>`;
@@ -320,7 +344,7 @@ function a11yPane(s) {
   const appRows = apps.map(a => `<div class="row"><div class="lab">${esc(appName(a.class))}${a.count > 1 ? ` <span style="color:var(--ink2)">×${a.count}</span>` : ''}<small>${esc(a.toolkit)} · ${esc(a.detail)}</small></div><div class="ctl">${verdict(a.state, a.fix)}</div></div>`);
   const settingRows = doctor.settings.map(t => `<div class="row"><div class="lab">${esc(t.title)}<small>${esc(t.need)}${t.done && t.file && !t.need.includes(t.file.split('/').pop()) ? ' · ' + esc(home(t.file)) : ''}</small></div><div class="ctl">${t.done ? '<span class="st reads">On</span>' : `<button class="btn pri" data-fix="${esc(t.id)}">Fix</button>`}</div></div>`);
   const problems = doctor.checks.filter(c => c.mark !== 'ok').map(c => `<div class="row"><div class="lab">${esc(c.what)}<small>${esc(c.detail)}</small></div><div class="ctl"><span class="st ${c.mark === 'fail' ? 'reopen' : 'pixels'}">${c.mark === 'fail' ? 'Fails' : 'Warning'}</span></div></div>`);
-  return head(s) + summary
+  return head(s) + callout() + summary
     + group('Open apps', appRows.length ? appRows : ['<div class="empty">No windows open</div>'])
     + group('Settings', settingRows, 'A fix adds lines to your config files. Apps already open keep their old setup until you reopen them.')
     + (problems.length ? group('Setup', problems) : '')
@@ -332,25 +356,81 @@ async function runFix(id, button) {
   try { sheet('Fixed', await api('fix', {id})); } catch (e) { sheet('Couldn’t fix it', String(e)); }
   check();
 }
+async function fixAll(button) {
+  button.disabled = true;
+  button.innerHTML = '<span class="busy"></span> Fixing';
+  const said = [];
+  let failed = 0;
+  for (const t of missing()) {
+    try { said.push(await api('fix', {id: t.id})); } catch (e) { failed++; said.push(`${t.title}: ${e}`); }
+  }
+  sheet(failed ? `${plural(failed, 'fix', 'fixes')} didn’t apply` : 'Fixed', said.join('\n\n'));
+  check();
+}
 function sheet(title, text) {
+  beforeSheet = focusMark() || beforeSheet;
   $('#sheetTitle').textContent = title;
   $('#sheetText').textContent = home(text);
   $('#sheet').classList.add('open');
   $('#sheetDone').focus();
 }
 
+/* ---------- keyboard focus ---------- */
+// The pane is a column of stops (rows, previews, buttons); arrows move
+// between stops, and within one along its controls.
+const STOP = '.row, .prev, .callout, .foot, .banner';
+const controls = el => [...el.querySelectorAll('button:not(:disabled), input, select')].filter(c => c.offsetParent);
+const stops = () => [...$('#pane').querySelectorAll(STOP)].filter(s => controls(s).length);
+function enter(stop) {
+  if (!stop) return false;
+  const c = controls(stop.querySelector('.ctl') || stop)[0] || controls(stop)[0];
+  c.focus();
+  c.scrollIntoView({block: 'nearest'});
+  return true;
+}
+// What has focus in the pane, said so it can be found again after the pane
+// is drawn anew: its id, else its data attributes, else its stop.
+function focusMark() {
+  const el = document.activeElement;
+  if (!el || !$('#pane').contains(el)) return null;
+  const data = [...el.attributes].filter(a => a.name.startsWith('data-')).map(a => `[${a.name}="${CSS.escape(a.value)}"]`).join('');
+  return {sel: el.id ? '#' + CSS.escape(el.id) : data && el.localName + data, at: stops().indexOf(el.closest(STOP))};
+}
+function refocus(mark) {
+  if (!mark) return;
+  const el = mark.sel && $('#pane').querySelector(mark.sel);
+  if (el && !el.disabled) el.focus({preventScroll: true}); else enter(stops()[mark.at]);
+}
+function go(id) {
+  cur = id;
+  try { history.replaceState(null, '', '#' + cur); localStorage.setItem('pane', cur); } catch {}
+  search = '';
+  $('#search').value = '';
+  recording = null;
+  render();
+  $('.pane').scrollTop = 0;
+}
+function closeWindow() {
+  flush().finally(() => tauri ? tauri.window.getCurrentWindow().close() : window.close());
+}
+
 /* ---------- panes ---------- */
+// The sidebar is one Tab stop: the selected pane, or the first
+// hit while searching. Arrows move inside it.
 function nav() {
-  const q = search.toLowerCase();
+  const q = search.toLowerCase(), was = $('#nav').contains(document.activeElement) && document.activeElement.dataset.nav;
   $('#nav').innerHTML = SECTIONS.map(s => {
     const n = s.id === 'a11y' ? issues() : ROWS.filter(r => r.sec === s && changed(r.k)).length;
     const hit = !q || ROWS.some(r => r.sec === s && (r.label + ' ' + r.k).toLowerCase().includes(q));
     const badge = n ? `<span class="n${s.id === 'a11y' ? ' alert' : ''}">${n}</span>` : '';
-    return `${s.gap ? '<div class="nav-gap"></div>' : ''}<button class="nav${s.id === cur && !q ? ' on' : ''}${hit ? '' : ' dim'}" data-nav="${s.id}"><span class="tile" style="background:${s.tile}"><svg viewBox="0 0 16 16">${s.icon}</svg></span>${s.name}${badge}</button>`;
+    return `${s.gap ? '<div class="nav-gap"></div>' : ''}<button class="nav${s.id === cur && !q ? ' on' : ''}${hit ? '' : ' dim'}" data-nav="${s.id}" tabindex="-1"><span class="tile" style="background:${s.tile}"><svg viewBox="0 0 16 16">${s.icon}</svg></span>${s.name}${badge}</button>`;
   }).join('');
+  const stop = $('#nav .on') || $('#nav .nav:not(.dim)');
+  if (stop) stop.tabIndex = 0;
+  if (was) $(`#nav [data-nav="${was}"]`).focus({preventScroll: true});
 }
 function render() {
-  const focused = document.activeElement?.id;
+  const back = focusMark();
   const s = SECTIONS.find(x => x.id === cur);
   let html;
   if (search) {
@@ -360,7 +440,10 @@ function render() {
   } else if (s.id === 'a11y') {
     html = a11yPane(s);
   } else {
-    html = head(s) + (PREVIEW[s.id] ? `<div class="prev" id="preview">${PREVIEW[s.id]()}</div>` : '')
+    // Find mode reads text through accessibility: say where it's missing.
+    const blind = s.id === 'words' ? unread() : [];
+    const notice = blind.length ? `<div class="callout">${WARN}<div><p>Find mode can’t read ${names(blind)} yet.</p></div><button class="btn" data-go="a11y">Accessibility…</button></div>` : '';
+    html = head(s) + notice + (PREVIEW[s.id] ? `<div class="prev" id="preview">${PREVIEW[s.id]()}</div>` : '')
       + s.groups.map(g => group(g.title, g.rows.map(row), g.note)).join('')
       + `<div class="foot"><button class="btn" data-restore="${s.id}">Restore Defaults</button></div>`;
   }
@@ -369,7 +452,7 @@ function render() {
   $('#pane').classList.toggle('locked', !!loadError);
   nav();
   afterDraw();
-  if (focused) document.getElementById(focused)?.focus({preventScroll: true});
+  refocus(back);
 }
 function redrawPreview() {
   const box = $('#preview'), s = SECTIONS.find(x => x.id === cur);
@@ -395,6 +478,8 @@ pane.addEventListener('click', e => {
   else if (d.untoken) { st['pixels.terminal_processes'].splice(Number(d.untoken), 1); set('pixels.terminal_processes', st['pixels.terminal_processes']); }
   else if (d.restore) { ROWS.filter(r => r.sec.id === d.restore).forEach(r => { st[r.k] = clone(r.d); queue(r.k, true); }); render(); }
   else if (d.fix) runFix(d.fix, b);
+  else if ('fixall' in d) fixAll(b);
+  else if (d.go) { go(d.go); enter(stops()[0]); }
   else if ('check' in d) check();
   else if ('edit' in d) api('edit_file');
 });
@@ -442,7 +527,9 @@ pane.addEventListener('keydown', e => {
 addEventListener('keydown', e => {
   if (recording) {
     if (['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(e.key)) return;
+    // The key is the new shortcut: it neither navigates nor closes.
     e.preventDefault();
+    e.stopPropagation();
     const k = recording;
     recording = null;
     if (e.key === 'Escape' && k !== 'keys.close') { render(); return; }
@@ -450,25 +537,62 @@ addEventListener('keydown', e => {
     set(k, {' ': 'Space', Escape: 'Esc', ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right'}[e.key] || e.key);
     return;
   }
-  if (e.ctrlKey && (e.key === 'w' || e.key === 'q')) { e.preventDefault(); flush().finally(() => tauri?.window.getCurrentWindow().close()); }
+  if (e.ctrlKey && (e.key === 'w' || e.key === 'q')) { e.preventDefault(); closeWindow(); }
   else if (e.ctrlKey && e.key === 'f') { e.preventDefault(); $('#search').focus(); }
-  else if (e.key === 'Escape' && $('#sheet').classList.contains('open')) $('#sheetDone').click();
+  else if (e.key === 'Escape' && $('#sheet').classList.contains('open')) { e.preventDefault(); e.stopPropagation(); $('#sheetDone').click(); }
 }, true);
+// Arrows: up and down through the sidebar or the pane's rows, left and
+// right between them and along a row. Esc clears a search, else closes.
+const TYPED = /^(text|search|number|range|)$/;
+addEventListener('keydown', e => {
+  if (recording || e.ctrlKey || e.altKey || e.metaKey || $('#sheet').classList.contains('open')) return;
+  const el = document.activeElement, key = e.key;
+  if (key === 'Escape') {
+    e.preventDefault();
+    if (search) { search = $('#search').value = ''; render(); } else closeWindow();
+    return;
+  }
+  if (!/^(Arrow(Up|Down|Left|Right)|Home|End)$/.test(key)) return;
+  const typed = el.localName === 'input' && TYPED.test(el.type);
+  const sidebar = $('#nav').contains(el) || el === document.body;
+  if (el.id === 'search') {
+    if (key !== 'ArrowDown') return;
+    e.preventDefault();
+    search ? enter(stops()[0]) : $('#nav .on')?.focus();
+  } else if (sidebar) {
+    const items = [...$('#nav').querySelectorAll('.nav:not(.dim)')], i = items.indexOf(el);
+    const to = {ArrowUp: i - 1, ArrowDown: i < 0 ? 0 : i + 1, Home: 0, End: items.length - 1}[key];
+    e.preventDefault();
+    if (key === 'ArrowRight') enter(stops()[0]);
+    else if (key === 'ArrowUp' && i === 0) $('#search').focus();
+    else if (items[to]) {
+      if (!search) go(items[to].dataset.nav);
+      $(`#nav [data-nav="${items[to].dataset.nav}"]`).focus();
+    }
+  } else if ($('#pane').contains(el)) {
+    const stop = el.closest(STOP);
+    if (key === 'ArrowUp' || key === 'ArrowDown') {
+      const all = stops(), i = all.indexOf(stop);
+      e.preventDefault();
+      enter(all[i + (key === 'ArrowDown' ? 1 : -1)]);
+    } else if ((key === 'ArrowLeft' || key === 'ArrowRight') && !typed) {
+      const row = controls(stop), i = row.indexOf(el), next = row[i + (key === 'ArrowRight' ? 1 : -1)];
+      e.preventDefault();
+      if (next) next.focus();
+      else if (key === 'ArrowLeft') ($('#nav .on') || $('#nav [tabindex="0"]') || $('#search')).focus();
+    }
+  }
+});
 addEventListener('click', e => { if (recording && !e.target.closest('[data-rec]')) { recording = null; render(); } });
 $('#nav').addEventListener('click', e => {
   const b = e.target.closest('[data-nav]');
-  if (!b) return;
-  cur = b.dataset.nav;
-  try { history.replaceState(null, '', '#' + cur); } catch {}
-  search = '';
-  $('#search').value = '';
-  recording = null;
-  render();
-  $('.pane').scrollTop = 0;
+  if (b) { go(b.dataset.nav); $('#nav .on').focus(); }
 });
 $('#search').addEventListener('input', e => { search = e.target.value.trim(); render(); });
 $('#editFile').onclick = () => api('edit_file');
-$('#sheetDone').onclick = () => $('#sheet').classList.remove('open');
+// Focus goes back where it was before the sheet, or as near as is left.
+let beforeSheet = null;
+$('#sheetDone').onclick = () => { $('#sheet').classList.remove('open'); refocus(beforeSheet); };
 $('#sheet').addEventListener('click', e => { if (e.target.id === 'sheet') $('#sheetDone').click(); });
 new ResizeObserver(afterDraw).observe(document.body);
 document.fonts?.ready.then(afterDraw);
@@ -489,6 +613,7 @@ async function start() {
   $('#path').textContent = home(path);
   status(tauri ? 'Changes save as you make them' : 'Sample data: nothing is saved');
   render();
+  $('#nav .on')?.focus();
   check();
 }
 

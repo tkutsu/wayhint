@@ -24,15 +24,19 @@ aside{background:color-mix(in srgb,var(--side) 92%,transparent);backdrop-filter:
 nav{display:grid;gap:2px}
 .nav{display:flex;align-items:center;gap:10px;height:36px;padding:0 8px;border:0;border-radius:8px;background:none;text-align:left;font-weight:500}
 .nav:hover{background:var(--fill)}
-.nav.on{background:var(--acc);color:#fff}
+/* The sidebar's selection is blue while the sidebar has focus,
+   grey while you work in the pane. */
+.nav.on{background:color-mix(in srgb,var(--ink) 11%,transparent)}
+#nav:focus-within .nav.on{background:var(--acc);color:#fff}
+.nav.on:focus-visible{outline:0}
 .nav.dim{opacity:.35}
 .nav .n{margin-left:auto;font-size:12px;color:var(--ink2);font-variant-numeric:tabular-nums}
-.nav.on .n{color:rgba(255,255,255,.8)}
+#nav:focus-within .nav.on .n{color:rgba(255,255,255,.8)}
 .tile{width:24px;height:24px;border-radius:6px;display:grid;place-items:center;flex:none;box-shadow:inset 0 0 0 .5px rgba(0,0,0,.12)}
 .tile svg{width:15px;height:15px;stroke:#fff;fill:none;stroke-width:1.6;stroke-linecap:round;stroke-linejoin:round}
 main{display:grid;grid-template-rows:minmax(0,1fr) auto;min-height:0}
-.pane{overflow:auto;padding:28px max(4vw,16px) 40px}
-.wrap{max-width:680px;margin:0 auto}
+.pane{overflow:auto;padding:24px 28px 40px}
+.wrap{max-width:680px}
 .head{display:flex;gap:14px;align-items:center;margin-bottom:20px}
 .head .tile{width:44px;height:44px;border-radius:11px}
 .head .tile svg{width:26px;height:26px;stroke-width:1.4}
@@ -107,7 +111,7 @@ input[type=range]::-moz-range-thumb{width:20px;height:20px;border:0;border-radiu
 .btn.pri{background:var(--acc);color:#fff;box-shadow:none}
 .prev{position:relative;background:var(--grp);border-radius:11px;box-shadow:0 0 0 .5px var(--sep);padding:14px;overflow:hidden}
 .cap2{color:var(--ink2);font-size:12.5px;margin:10px 2px 0}
-footer{display:flex;align-items:center;gap:12px;padding:9px max(4vw,16px);border-top:1px solid var(--sep);background:color-mix(in srgb,var(--pane) 85%,transparent);backdrop-filter:blur(20px);font-size:12.5px;color:var(--ink2)}
+footer{display:flex;align-items:center;gap:12px;padding:9px 28px;border-top:1px solid var(--sep);background:color-mix(in srgb,var(--pane) 85%,transparent);backdrop-filter:blur(20px);font-size:12.5px;color:var(--ink2)}
 footer code{font-family:var(--mono);overflow:hidden;text-overflow:ellipsis;white-space:nowrap}
 footer .sp{flex:1}
 /* previews */
@@ -186,7 +190,7 @@ footer{position:sticky;bottom:0}footer code{display:none}
 [data-tauri-drag-region]{height:10px;margin:-14px -10px 4px}
 .nav-gap{height:14px}
 .nav .n.alert{background:var(--red);color:#fff;border-radius:9px;padding:0 6px;min-width:18px;text-align:center;font-weight:600}
-.nav.on .n.alert{background:#fff;color:var(--red)}
+#nav:focus-within .nav.on .n.alert{background:#fff;color:var(--red)}
 .sum{display:flex;align-items:center;gap:18px}
 .sum b{font-size:40px;line-height:1;letter-spacing:-.03em;font-variant-numeric:tabular-nums}
 .sum p{margin:0;color:var(--ink2);font-size:13px}
@@ -209,3 +213,10 @@ footer{position:sticky;bottom:0}footer code{display:none}
 .off input::-webkit-inner-spin-button,.off input::-webkit-outer-spin-button{appearance:none;margin:0}
 .off input{appearance:textfield}
 .sheet pre{white-space:pre-wrap;overflow-wrap:anywhere}
+.callout{display:flex;align-items:center;gap:12px;background:var(--grp);border-radius:11px;box-shadow:0 0 0 .5px var(--sep),0 1px 2px rgba(0,0,0,.04);padding:12px 14px;margin-bottom:16px}
+.callout>div{flex:1}
+.callout strong{display:block;font-weight:600}
+.callout p{margin:0;color:var(--ink2);font-size:13px}
+.callout strong+p{margin-top:2px}
+.callout .btn{flex:none}
+.warn{width:22px;height:20px;flex:none;align-self:start;margin-top:1px}
