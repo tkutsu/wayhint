@@ -15,7 +15,6 @@ use crate::{
     desktop::{self, Desktop, Monitor},
     overlay,
     pointer::Quiet,
-    style::Info,
 };
 
 /// How a check went.
@@ -174,48 +173,13 @@ fn wayland(checks: &mut Vec<Check>, monitors: &[Monitor]) {
     }
 }
 
-/// The fonts the tags and input box are drawn in, and whether the icon font has the messages' icons.
+/// The font the tags and input box are drawn in.
 fn fonts(checks: &mut Vec<Check>, config: &Config) {
-    let looks = [("[hints] font", &config.style.font)];
-    for (what, pattern) in looks {
-        checks.push(match overlay::load_font(pattern, config.style.size) {
-            Ok(_) => Check::new(Mark::Ok, what, format!("{pattern:?} found")),
-            Err(e) => Check::new(Mark::Fail, what, format!("{e:#}")),
-        });
-    }
-    checks.push(icons(&config.info));
-}
-
-/// Whether the icon font, Symbols Nerd Font, has every message's icon: fontconfig falls
-/// back to another font for a name it doesn't know, which has none.
-fn icons(info: &Info) -> Check {
-    let what = "message icons";
-    let font = match overlay::load_font(&info.icon_font, 13.0) {
-        Ok(font) => font,
-        Err(e) => return Check::new(Mark::Warn, what, format!("{e:#}; icons are left out")),
-    };
-    let b = &info.badges;
-    let missing = [&b.info, &b.scanning, &b.no_targets, &b.no_match, &b.help]
-        .iter()
-        .flat_map(|badge| badge.icon.chars())
-        .filter(|&c| font.lookup_glyph_index(c) == 0)
-        .count();
-    if missing == 0 {
-        Check::new(
-            Mark::Ok,
-            what,
-            format!("{:?} has every icon", info.icon_font),
-        )
-    } else {
-        Check::new(
-            Mark::Warn,
-            what,
-            format!(
-                "{:?} lacks {missing} icon(s), which are left out; install a Nerd Font's symbols (ttf-nerd-fonts-symbols)",
-                info.icon_font
-            ),
-        )
-    }
+    let (what, pattern) = ("[hints] font", &config.style.font);
+    checks.push(match overlay::load_font(pattern, config.style.size) {
+        Ok(_) => Check::new(Mark::Ok, what, format!("{pattern:?} found")),
+        Err(e) => Check::new(Mark::Fail, what, format!("{e:#}")),
+    });
 }
 
 /// Each running kitty's remote control socket, which text mode reads

@@ -12,9 +12,8 @@
 //! letters rasterized at their size times the scale. So a tag is the same
 //! size on every monitor, and sharp on a scaled one.
 //!
-//! The input box holds what's typed, and under it a message: an icon, a
-//! glyph from a Nerd Font's symbols, then the words, both in the
-//! message's colour.
+//! The input box holds what's typed, and under it a message in its
+//! colour.
 
 use std::collections::{HashMap, HashSet};
 
@@ -133,15 +132,12 @@ struct Glyph {
 
 /// One line of a box: `text` in `color`, its first `verb` characters in
 /// the box's verb colour and the rest of its first `dimmed` in its dimmed
-/// colour, starting `indent` px in. A message's lines start past its icon,
-/// which its first line has.
+/// colour.
 struct Row {
     text: String,
     verb: usize,
     dimmed: usize,
     color: Color,
-    indent: f32,
-    icon: Option<String>,
 }
 
 /// Draws tags, matches and the input box, caching each font's rasterized
@@ -150,11 +146,7 @@ pub struct Painter {
     tags: TextPainter,
     input: TextPainter,
     messages: TextPainter,
-    /// The messages' icons: `Info::icon_font`, at the message size.
-    icons: TextPainter,
     marks: Marks,
-    /// The messages' icons and colours.
-    info: Info,
     /// Buffer px per logical px: the monitor's scale.
     scale: f32,
     space: Option<Space>,
@@ -321,7 +313,7 @@ pub(super) fn label_region(
 
 impl Painter {
     /// The tags in `style`, text mode's marks in `marks`, the input box in
-    /// `input` with `info`'s icons and colours for its messages, drawn at
+    /// `input` with its messages at `info`'s size, drawn at
     /// `scale` buffer px per logical px.
     pub fn new(
         style: &Style,
@@ -335,17 +327,11 @@ impl Painter {
             padding: [5.0, 8.0],
             ..input.clone()
         };
-        let icons = Style {
-            font: info.icon_font.clone(),
-            ..messages.clone()
-        };
         Ok(Self {
             tags: TextPainter::new(style, scale)?,
             input: TextPainter::new(input, scale)?,
             messages: TextPainter::new(&messages, scale)?,
-            icons: TextPainter::new(&icons, scale)?,
             marks: *marks,
-            info: info.clone(),
             scale,
             space: None,
             regions: Vec::new(),
@@ -864,20 +850,18 @@ impl Painter {
             return;
         };
         if typed == 0 {
-            self.messages
-                .draw(pixmap, rect, &rows, Some(&mut self.icons), false, None);
+            self.messages.draw(pixmap, rect, &rows, false, None);
         } else {
             let [pad_y, pad_x] = style.padding;
             // The border is the mode's colour, for the frame alone.
             let border = self.accent(frame.status.mode);
             let border = std::mem::replace(&mut self.input.style.border, border);
-            self.input.draw(pixmap, rect, &[], None, false, None);
+            self.input.draw(pixmap, rect, &[], false, None);
             self.input.style.border = border;
             self.input.draw_rows(
                 pixmap,
                 (rect.left() + pad_x, rect.top() + pad_y),
                 &rows[..typed],
-                None,
                 None,
             );
             self.messages.draw_rows(
@@ -887,7 +871,6 @@ impl Painter {
                     rect.top() + pad_y + self.input.line_height,
                 ),
                 &rows[typed..],
-                Some(&mut self.icons),
                 None,
             );
         }
@@ -919,29 +902,24 @@ impl Painter {
             text: message,
         }) = &frame.status.info
         {
-            let badge = self.info.badge(*kind);
-            // An icon the font doesn't have would be a box: none instead.
-            let icon = Some(&badge.icon).filter(|i| !i.is_empty() && self.icons.has(i));
-            let indent = icon.map_or(0.0, |i| self.icons.width(i) + text.style.size * 0.4);
+            let color = Info::color(*kind);
             let padding = if frame.status.line().is_some() {
                 self.input.style.padding[1]
             } else {
                 text.style.padding[1]
             };
             let screen = width - 2.0 * (EDGE + padding);
-            let room = screen.min(typed.max(MESSAGE_WIDTH * text.style.size)) - indent;
+            let room = screen.min(typed.max(MESSAGE_WIDTH * text.style.size));
             let lines = if message.contains('\t') {
                 message.split('\n').map(str::to_owned).collect()
             } else {
                 wrap(message, room, MESSAGE_LINES, |c| text.advance(c))
             };
-            rows.extend(lines.into_iter().enumerate().map(|(i, line)| Row {
+            rows.extend(lines.into_iter().map(|line| Row {
                 text: line,
                 verb: 0,
                 dimmed: 0,
-                color: badge.color,
-                indent,
-                icon: icon.filter(|_| i == 0).cloned(),
+                color,
             }));
         }
         rows
@@ -1097,11 +1075,6 @@ impl TextPainter {
         text.chars().map(|c| self.advance(c)).sum()
     }
 
-    /// Whether the font has every letter of `text`.
-    fn has(&self, text: &str) -> bool {
-        text.chars().all(|c| self.font.lookup_glyph_index(c) != 0)
-    }
-
     /// The gap between two columns: the box's side padding, twice.
     fn gap(&self) -> f32 {
         2.0 * self.style.padding[1]
@@ -1138,12 +1111,11 @@ impl TextPainter {
             .iter()
             .map(|row| {
                 let cells = row.text.split('\t').count();
-                let text = if cells > 1 {
+                if cells > 1 {
                     columns.iter().take(cells).sum::<f32>() + (cells - 1) as f32 * self.gap()
                 } else {
                     self.width(&row.text)
-                };
-                row.indent + text
+                }
             })
             .fold(0.0, f32::max);
         (
@@ -1161,8 +1133,6 @@ impl TextPainter {
             verb,
             dimmed: typed,
             color: self.style.text,
-            indent: 0.0,
-            icon: None,
         }
     }
 
@@ -1177,20 +1147,18 @@ impl TextPainter {
         let size = self.size_of(std::slice::from_ref(&row));
         if let Some(rect) = place(tag.at, tag.position, size, area) {
             let (rect, toward) = shift_tag(rect, self.style.radius, toward);
-            self.draw(pixmap, rect, &[row], None, true, toward);
+            self.draw(pixmap, rect, &[row], true, toward);
         }
     }
 
-    /// The box at `rect` (logical px) and its rows: a message's icon in
-    /// `icons`' font, then the letters, on a baseline `ascent` below the
-    /// row's top. Each column starts past the widest cell of the one
+    /// The box at `rect` (logical px) and its rows, each on a baseline
+    /// `ascent` below the row's top. Each column starts past the widest cell of the one
     /// before.
     fn draw(
         &mut self,
         pixmap: &mut Pixmap,
         rect: Rect,
         rows: &[Row],
-        icons: Option<&mut Self>,
         gradients: bool,
         toward: Option<(f32, f32)>,
     ) {
@@ -1237,7 +1205,6 @@ impl TextPainter {
             pixmap,
             (rect.left() + pad_x, rect.top() + pad_y),
             rows,
-            icons,
             text.as_ref(),
         );
     }
@@ -1248,20 +1215,13 @@ impl TextPainter {
         pixmap: &mut Pixmap,
         (left, mut top): (f32, f32),
         rows: &[Row],
-        mut icons: Option<&mut Self>,
         text: Option<&Paint<'_>>,
     ) {
         let (verb, dimmed) = (self.style.verb, self.style.dimmed);
         let (columns, gap) = (self.columns(rows), self.gap());
         for row in rows {
             let baseline = top + self.ascent;
-            if let (Some(icon), Some(icons)) = (&row.icon, icons.as_deref_mut()) {
-                let mut pen = left;
-                for letter in icon.chars() {
-                    pen += icons.letter(pixmap, (pen, baseline), letter, row.color, None);
-                }
-            }
-            let mut start = left + row.indent;
+            let mut start = left;
             let mut index = 0;
             for (i, cell) in row.text.split('\t').enumerate() {
                 let mut pen = start;
@@ -2099,7 +2059,7 @@ mod tests {
             rows.iter().map(|row| row.text.as_str()).collect::<Vec<_>>(),
             ["save", "match 1 of 3"]
         );
-        assert_eq!(rows[1].color, painter.info.badges.info.color);
+        assert_eq!(rows[1].color, Info::color(Notice::Info));
         frame.status = status.visible(false, true);
         assert_eq!(painter.rows(&frame, 800.0)[0].text, "match 1 of 3");
         frame.status = status.visible(true, false);
@@ -2400,7 +2360,7 @@ mod tests {
             let mut pixmap = Pixmap::new(320, 240).unwrap();
             let rect = Rect::from_xywh(30.0, 30.0, 80.0, 40.0).unwrap();
             let mut text = TextPainter::new(style, scale).unwrap();
-            text.draw(&mut pixmap, rect, &[], None, false, None);
+            text.draw(&mut pixmap, rect, &[], false, None);
             let x = (70.0 * scale).round() as u32;
             for y in [31.5, 33.0, 50.0, 67.0] {
                 let y = (y * scale).round() as u32;
@@ -2512,7 +2472,7 @@ mod tests {
             })
         };
         let typed = ink(input.text);
-        let message = ink(info.badges.no_match.color);
+        let message = ink(Info::color(Notice::NoMatch));
         assert!(message[1] > typed[3], "message follows the large query");
         assert!(
             message[3] - message[1] < typed[3] - typed[1],
@@ -2535,7 +2495,7 @@ mod tests {
     #[test]
     fn the_input_box_has_what_is_typed_then_the_message() {
         let mut painter = boxed([10, 10]);
-        let red = Info::default().badges.no_match.color;
+        let red = Info::color(Notice::NoMatch);
         let is = |c: Color| {
             move |p: PremultipliedColorU8| {
                 (p.red(), p.green(), p.blue(), p.alpha()) == (c.r, c.g, c.b, 255)
@@ -2558,7 +2518,7 @@ mod tests {
         assert!(message[1] >= typed[3], "the message is under what's typed");
         assert!(
             (message[0] - typed[0]).abs() <= 2,
-            "the icon starts where the typed text does"
+            "the message starts where the typed text does"
         );
         let shown = bounds(&pixmap, |p| p.alpha() > 0);
         assert!(shown[0] >= 10 && shown[1] >= 10, "where [input] puts it");
@@ -2580,79 +2540,6 @@ mod tests {
         #[allow(clippy::cast_possible_truncation)]
         let height = two as i32;
         assert_eq!(shown[3] - shown[1], height);
-    }
-
-    #[test]
-    fn each_message_has_its_own_icon_and_colour() {
-        let mut painter = boxed([10, 10]);
-        let badges = Info::default().badges;
-        let mut icons = Vec::new();
-        for (notice, badge) in [
-            (Notice::Info, &badges.info),
-            (Notice::Scanning, &badges.scanning),
-            (Notice::NoTargets, &badges.no_targets),
-            (Notice::NoMatch, &badges.no_match),
-            (Notice::Help, &badges.help),
-        ] {
-            assert!(
-                painter.icons.has(&badge.icon),
-                "the default icons need the Symbols Nerd Font installed"
-            );
-            let frame = Frame {
-                status: Status::saying(notice, "words"),
-                ..Frame::default()
-            };
-            let mut pixmap = Pixmap::new(400, 100).unwrap();
-            painter.paint(&mut pixmap, &frame);
-            // The icon is left of where the words start; its edges blend
-            // into the box, so near the colour will do.
-            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-            let words = (10.0
-                + painter.input.style.padding[1]
-                + painter.rows(&frame, 400.0)[0].indent) as usize;
-            let color = badge.color;
-            let near = |a: u8, b: u8| a.abs_diff(b) <= 24;
-            let ink: Vec<usize> = pixmap
-                .pixels()
-                .iter()
-                .enumerate()
-                .filter(|&(i, p)| {
-                    i % 400 < words
-                        && near(p.red(), color.r)
-                        && near(p.green(), color.g)
-                        && near(p.blue(), color.b)
-                })
-                .map(|(i, _)| i % 400)
-                .collect();
-            assert!(ink.len() > 4, "{notice:?} draws its icon in its colour");
-            icons.push(ink);
-        }
-        for (i, a) in icons.iter().enumerate() {
-            for b in &icons[i + 1..] {
-                assert_ne!(a, b, "two messages share an icon");
-            }
-        }
-
-        // No icon, or one the font lacks: the words start at the edge.
-        let frame = Frame {
-            status: Status::saying(Notice::NoMatch, "words"),
-            ..Frame::default()
-        };
-        for (font, icon) in [("Symbols Nerd Font", ""), ("sans-serif", "\u{f057}")] {
-            let mut info = Info {
-                icon_font: font.into(),
-                ..Info::default()
-            };
-            info.badges.no_match.icon = icon.into();
-            let tags = Style::default();
-            let bare = Painter::new(&tags, &Marks::new(&tags), &tags, &info, 1.0).unwrap();
-            let rows = bare.rows(&frame, 400.0);
-            assert_eq!(
-                (rows[0].indent, &rows[0].icon),
-                (0.0, &None),
-                "{font} {icon:?}"
-            );
-        }
     }
 
     #[test]
@@ -3390,7 +3277,7 @@ mod collision_tests {
                     Pixmap::new((area.0 * scale) as u32, (area.1 * scale) as u32).unwrap();
                 let mut shifted = original.clone();
                 let row = painter.row(&tag.text, tag.verb, tag.typed);
-                painter.draw(&mut original, rect, &[row], None, true, Some(to));
+                painter.draw(&mut original, rect, &[row], true, Some(to));
                 painter.paint_tag(&mut shifted, &tag, area, Some(to));
                 let (dx, dy) = (
                     (f32::from(dx) * scale) as i32,

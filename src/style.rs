@@ -414,8 +414,7 @@ impl Input {
     }
 }
 
-/// What wayhint has to say, under what's typed in the input box: each
-/// kind has its own icon and colour.
+/// What wayhint has to say, under what's typed in the input box.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Notice {
@@ -438,7 +437,7 @@ pub struct Info {
     /// Whether the overlay draws the messages. Hidden, they're still
     /// sent to a listener (`feed.rs`).
     pub visible: bool,
-    /// Message text and icon size, independent of the typed input.
+    /// Message text size, independent of the typed input.
     pub size: f32,
     /// `scanning`, once a scan takes long enough to notice.
     pub scanning: bool,
@@ -447,53 +446,17 @@ pub struct Info {
     /// A key that matches no tag, or a character no text: the key is
     /// dropped, and the box says so.
     pub no_match: bool,
-    /// A fontconfig pattern for the icons: a Nerd Font's symbols.
-    pub icon_font: String,
-    pub badges: Badges,
-}
-
-/// A message's icon, a glyph from `Info::icon_font` (`""` for none), and
-/// the colour of the icon and the words.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Badge {
-    pub icon: String,
-    pub color: Color,
-}
-
-/// Each message's badge.
-#[derive(Debug, Clone, PartialEq)]
-pub struct Badges {
-    pub info: Badge,
-    pub scanning: Badge,
-    pub no_targets: Badge,
-    pub no_match: Badge,
-    pub help: Badge,
 }
 
 impl Default for Info {
-    /// Every message on, with Font Awesome's info, search, ban,
-    /// times-circle and keyboard glyphs: what went wrong in red, the rest
-    /// in the input box's own text colour.
+    /// Every message on.
     fn default() -> Self {
-        let badge = |icon: char, color: Color| Badge {
-            icon: icon.into(),
-            color,
-        };
-        let (says, wrong) = (Self::SAYS, Self::WRONG);
         Self {
             visible: true,
             size: 13.0,
             scanning: true,
             no_targets: true,
             no_match: true,
-            icon_font: "Symbols Nerd Font".into(),
-            badges: Badges {
-                info: badge('\u{f05a}', says),
-                scanning: badge('\u{f002}', says),
-                no_targets: badge('\u{f05e}', wrong),
-                no_match: badge('\u{f057}', wrong),
-                help: badge('\u{f11c}', says),
-            },
         }
     }
 }
@@ -504,13 +467,12 @@ impl Info {
     /// What went wrong.
     const WRONG: Color = Color::rgba(0xf3, 0x8b, 0xa8, 0xff);
 
-    pub const fn badge(&self, notice: Notice) -> &Badge {
+    /// A message's colour: what went wrong in red, the rest in the input
+    /// box's own text colour.
+    pub const fn color(notice: Notice) -> Color {
         match notice {
-            Notice::Info => &self.badges.info,
-            Notice::Scanning => &self.badges.scanning,
-            Notice::NoTargets => &self.badges.no_targets,
-            Notice::NoMatch => &self.badges.no_match,
-            Notice::Help => &self.badges.help,
+            Notice::NoTargets | Notice::NoMatch => Self::WRONG,
+            Notice::Info | Notice::Scanning | Notice::Help => Self::SAYS,
         }
     }
 }
