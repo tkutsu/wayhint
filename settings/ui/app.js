@@ -217,8 +217,8 @@ input() {
   const [h, v] = halves(st['input.position']), [ox, oy] = st['input.offset'], inset = 40 / 19.2, cq = px => px / 19.2;
   const x = [`${inset + cq(ox)}cqw`, `calc(50% + ${cq(ox)}cqw)`, `calc(100% - ${inset - cq(ox)}cqw)`][h];
   const y = [`${inset + cq(oy)}cqw`, `calc(50% + ${cq(oy)}cqw)`, `calc(100% - ${inset - cq(oy)}cqw)`][v];
-  const box = st['input.visible'] ? `<div class="ib2"><span class="dot" style="background:${st['hints.color']}"></span>Hints</div>` : '';
-  const line = st['messages.visible'] ? '<div class="msg">Tab for find · / for help</div>' : '';
+  const box = st['input.visible'] ? `<div class="ib2"><span class="dot" style="background:${st['hints.color']}"></span>Hints · Tab to find · / for actions</div>` : '';
+  const line = st['messages.visible'] ? '<div class="msg">23 targets</div>' : '';
   return `<div class="scr"><div class="win" style="left:6%;top:8%;width:52%;height:58%"></div><div class="win" style="left:48%;top:30%;width:46%;height:56%;opacity:.85"></div><div class="ibw" style="left:${x};top:${y};transform:translate(${-h * 50}%,${-v * 50}%)">${box || line ? box + line : '<div class="hid">Hidden · updates still reach a bar</div>'}</div></div>`;
 },
 scan() {
