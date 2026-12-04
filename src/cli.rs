@@ -66,6 +66,8 @@ pub enum Command {
         #[arg(long, value_name = "SETTING", conflicts_with = "json")]
         fix: Option<String>,
     },
+    /// Open the settings window, or bring it forward if it's open
+    Settings,
     /// Show a saved snapshot's tags and print the one you pick; clicks nothing
     #[command(hide = true)]
     Overlay {

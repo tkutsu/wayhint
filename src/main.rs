@@ -22,6 +22,7 @@
 //! | `dump`      | `wayhint dump`, printing each seam as JSON               |
 //! | `doctor`    | `wayhint doctor`, checking the setup a run needs         |
 //! | `setup`     | what each toolkit needs to share its controls, and fixes |
+//! | `settings`  | `wayhint settings`: the settings window, focused or opened |
 
 mod action;
 mod cli;
@@ -41,6 +42,7 @@ mod pointer;
 mod run;
 mod search;
 mod selection;
+mod settings;
 mod setup;
 mod snapshot;
 mod space;
@@ -125,6 +127,7 @@ fn dispatch(cli: &Cli) -> Result<()> {
         Some(Command::Doctor { json, fix: None }) => {
             doctor::run(config(), cli.config.as_deref(), *json)
         }
+        Some(Command::Settings) => settings::open(),
         Some(Command::Overlay { from }) => overlay_from(&config()?, from),
         Some(Command::Click { at, verb }) => run::click_at(*at, *verb),
     }

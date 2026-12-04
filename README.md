@@ -69,7 +69,13 @@ and fixes app setup with a click. It needs WebKitGTK (`webkit2gtk-4.1`):
 
 ```sh
 cargo install --locked --git https://github.com/tkutsu/wayhint wayhint-settings
-wayhint-settings
+```
+
+`wayhint settings` opens it, or brings it forward if it's already open, so it
+can have a shortcut:
+
+```lua
+hl.bind("SUPER + COMMA", hl.dsp.exec_cmd("wayhint settings"))
 ```
 
 ## License
