@@ -16,7 +16,7 @@ button,input,select{font:inherit;color:inherit}
 button{cursor:pointer}
 :focus-visible{outline:3px solid color-mix(in srgb,var(--acc) 55%,transparent);outline-offset:1px;border-radius:6px}
 .app{display:grid;grid-template-columns:232px minmax(0,1fr);height:100%}
-aside{background:color-mix(in srgb,var(--side) 92%,transparent);backdrop-filter:blur(30px);border-right:1px solid var(--sep);padding:14px 10px;overflow:auto}
+aside{background:color-mix(in srgb,var(--side) 92%,transparent);backdrop-filter:blur(30px);border-right:1px solid var(--sep);padding:14px 10px;overflow:auto;display:flex;flex-direction:column}
 .search{display:flex;align-items:center;gap:6px;background:var(--fill);border-radius:8px;padding:0 9px;height:32px;margin:0 2px 14px}
 .search svg{width:14px;height:14px;stroke:var(--ink2);fill:none;stroke-width:1.8;flex:none}
 .search input{border:0;background:none;outline:0;width:100%;font-size:14px}
@@ -51,9 +51,7 @@ h3{font-size:13px;font-weight:600;margin:22px 4px 7px}
 .lab small{display:block;color:var(--ink2);font-size:12.5px;margin-top:1px}
 .lab small.bad{color:var(--red)}
 .ctl{display:flex;align-items:center;gap:8px;flex-wrap:wrap;justify-content:flex-end}
-.rst{border:0;background:none;color:var(--acc);font-size:12.5px;padding:0 0 0 6px;opacity:0}
-.row:hover .rst,.rst:focus-visible{opacity:1}
-@media(hover:none){.rst{opacity:1}}
+.rst{border:0;background:none;color:var(--acc);font-size:12.5px;padding:0 0 0 6px}
 .note{color:var(--ink2);font-size:12.5px;margin:7px 4px 0}
 .sw{width:42px;height:25px;border-radius:13px;border:0;background:var(--fill);position:relative;padding:0;flex:none;transition:background .2s}
 .sw::after{content:"";position:absolute;top:2px;left:2px;width:21px;height:21px;border-radius:50%;background:#fff;box-shadow:0 1px 3px rgba(0,0,0,.25),0 0 0 .5px rgba(0,0,0,.05);transition:transform .2s cubic-bezier(.3,.7,.4,1.2)}
@@ -84,7 +82,10 @@ input[type=range]::-moz-range-thumb{width:20px;height:20px;border:0;border-radiu
 .sws button,.cust{width:22px;height:22px;border-radius:50%;border:0;padding:0;background:var(--c);box-shadow:inset 0 0 0 .5px rgba(0,0,0,.2)}
 .sws button[aria-pressed=true]{box-shadow:0 0 0 2px var(--grp),0 0 0 4px var(--c)}
 .cust{position:relative;background:conic-gradient(#ff453a,#ffd60a,#30d158,#66d4cf,#0a84ff,#bf5af2,#ff453a);cursor:pointer}
-.cust input{position:absolute;inset:0;opacity:0;cursor:pointer}
+.cust input{position:absolute;inset:0;width:100%;height:100%;appearance:none;border:0;padding:0;border-radius:50%;background:none;cursor:pointer}
+.cust input::-webkit-color-swatch-wrapper{padding:0}
+.cust input::-webkit-color-swatch{border:0;opacity:0}
+.cust input::-moz-color-swatch{border:0;opacity:0}
 .hex{font-family:var(--mono);font-size:12.5px;color:var(--ink2);width:76px;text-align:right}
 .anc{display:flex;gap:10px;align-items:center}
 .pill{border:0;border-radius:7px;background:var(--fill);height:30px;padding:0 12px;font-size:13px;font-weight:500}
@@ -220,3 +221,6 @@ footer{position:sticky;bottom:0}footer code{display:none}
 .callout strong+p{margin-top:2px}
 .callout .btn{flex:none}
 .warn{width:22px;height:20px;flex:none;align-self:start;margin-top:1px}
+.look{display:flex;margin:18px 2px 0;margin-top:auto}
+.look button{flex:1;padding:4px 0}
+aside nav{margin-bottom:18px}

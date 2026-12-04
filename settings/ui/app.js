@@ -555,7 +555,13 @@ addEventListener('keydown', e => {
   if (!/^(Arrow(Up|Down|Left|Right)|Home|End)$/.test(key)) return;
   const typed = el.localName === 'input' && TYPED.test(el.type);
   const sidebar = $('#nav').contains(el) || el === document.body;
-  if (el.id === 'search') {
+  if ($('#look').contains(el)) {
+    const opts = [...$('#look').children], i = opts.indexOf(el);
+    const next = {ArrowLeft: opts[i - 1], ArrowRight: opts[i + 1]}[key];
+    e.preventDefault();
+    if (next) next.click();
+    else if (key === 'ArrowUp') [...$('#nav').querySelectorAll('.nav:not(.dim)')].pop().focus();
+  } else if (el.id === 'search') {
     if (key !== 'ArrowDown') return;
     e.preventDefault();
     search ? enter(stops()[0]) : $('#nav .on')?.focus();
@@ -568,7 +574,7 @@ addEventListener('keydown', e => {
     else if (items[to]) {
       if (!search) go(items[to].dataset.nav);
       $(`#nav [data-nav="${items[to].dataset.nav}"]`).focus();
-    }
+    } else if (key === 'ArrowDown') $('#look [aria-checked=true]').focus();
   } else if ($('#pane').contains(el)) {
     const stop = el.closest(STOP);
     if (key === 'ArrowUp' || key === 'ArrowDown') {
@@ -590,6 +596,22 @@ $('#nav').addEventListener('click', e => {
 });
 $('#search').addEventListener('input', e => { search = e.target.value.trim(); render(); });
 $('#editFile').onclick = () => api('edit_file');
+
+// Appearance: System follows the desktop; Light and Dark pin this window.
+// theme.js applies the saved choice before the page draws.
+function look(theme) {
+  for (const b of $('#look').children) {
+    const on = b.dataset.theme === theme;
+    b.setAttribute('aria-checked', on);
+    b.tabIndex = on ? 0 : -1;
+  }
+  if (theme === 'system') delete document.documentElement.dataset.theme;
+  else document.documentElement.dataset.theme = theme;
+  try { localStorage.setItem('theme', theme); } catch {}
+  afterDraw();
+}
+look(document.documentElement.dataset.theme || 'system');
+$('#look').addEventListener('click', e => { const b = e.target.closest('[data-theme]'); if (b) { look(b.dataset.theme); b.focus(); } });
 // Focus goes back where it was before the sheet, or as near as is left.
 let beforeSheet = null;
 $('#sheetDone').onclick = () => { $('#sheet').classList.remove('open'); refocus(beforeSheet); };

@@ -5,6 +5,7 @@
 <meta name="viewport" content="width=device-width,initial-scale=1">
 <title>Wayhint Settings</title>
 <link rel="stylesheet" href="style.css">
+<script src="theme.js"></script>
 </head>
 <body>
 <div class="app">
@@ -12,6 +13,7 @@
 <div data-tauri-drag-region></div>
 <label class="search"><svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.6"/><path d="M10.4 10.4L14 14"/></svg><input id="search" type="search" placeholder="Search" aria-label="Search settings" autocomplete="off"></label>
 <nav id="nav"></nav>
+<div class="seg look" id="look" role="radiogroup" aria-label="Appearance"><button role="radio" data-theme="system">System</button><button role="radio" data-theme="light">Light</button><button role="radio" data-theme="dark">Dark</button></div>
 </aside>
 <main>
 <div class="pane"><div class="wrap" id="pane"></div></div>
