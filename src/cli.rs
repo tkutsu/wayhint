@@ -50,10 +50,22 @@ pub enum Command {
         /// commented out: a file to start yours from
         #[arg(long)]
         default: bool,
+        /// Only check the file: print nothing if it's fine, else why on
+        /// stdout, with no notification (the settings window's check)
+        #[arg(long, conflicts_with = "default")]
+        check: bool,
     },
     /// Check the setup: config, Hyprland, Wayland protocols, accessibility,
-    /// fonts and kitty's remote control
-    Doctor,
+    /// fonts, and whether each open app shares its controls
+    Doctor {
+        /// Print the report as JSON
+        #[arg(long)]
+        json: bool,
+        /// Apply one accessibility setting the report names (qt,
+        /// chromium-env, chromium-flag, electron-flag, kitty)
+        #[arg(long, value_name = "SETTING", conflicts_with = "json")]
+        fix: Option<String>,
+    },
     /// Show a saved snapshot's tags and print the one you pick; clicks nothing
     #[command(hide = true)]
     Overlay {

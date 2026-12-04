@@ -141,6 +141,31 @@ impl Scanner {
         })
     }
 
+    /// Every process with an app on the bus, for `wayhint doctor`.
+    pub async fn bus_apps(&self, timeout: Duration) -> Result<BusApps> {
+        let walk = self.walk(Instant::now() + timeout);
+        let registry = self.a11y.root_accessible_on_registry().await?;
+        let apps = walk.call(registry.get_children()).await?;
+        let dbus = zbus::fdo::DBusProxy::new(walk.conn).await?;
+        let mut pids = BTreeSet::new();
+        for app in &apps {
+            let Some(bus) = app.name() else {
+                continue;
+            };
+            // An app registered with a dead socket (Steam) has no process.
+            if let Ok(pid) = walk
+                .call(dbus.get_connection_unix_process_id(bus.clone().into()))
+                .await
+            {
+                pids.insert(pid);
+            }
+        }
+        Ok(BusApps {
+            pids,
+            started: walk.bus_started().await,
+        })
+    }
+
     /// Lets go of what the objects read so far are, so the next scan asks
     /// again: a round's first scan does, its refreshes don't. An object
     /// that changed its role meanwhile (a page's ARIA role) is read right
@@ -352,6 +377,23 @@ pub struct TextRead {
 /// A character offset as AT-SPI takes it.
 fn offset(at: u32) -> i32 {
     i32::try_from(at).unwrap_or(i32::MAX)
+}
+
+/// The processes with an app on the bus, and when the bus started.
+pub struct BusApps {
+    pub pids: BTreeSet<u32>,
+    /// Its registry's start, in clock ticks since boot.
+    started: Option<u64>,
+}
+
+impl BusApps {
+    /// Whether `pid` started before the bus did. Qt apps (6.12) never
+    /// join a bus that restarted after them.
+    pub fn predates_bus(&self, pid: u32) -> bool {
+        started(pid)
+            .zip(self.started)
+            .is_some_and(|(app, bus)| app < bus)
+    }
 }
 
 /// One scan's working state. `Cell` and `RefCell` let the many concurrent

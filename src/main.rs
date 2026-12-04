@@ -21,6 +21,7 @@
 //! | `run`       | the loop: scan, pick, re-check, click, again             |
 //! | `dump`      | `wayhint dump`, printing each seam as JSON               |
 //! | `doctor`    | `wayhint doctor`, checking the setup a run needs         |
+//! | `setup`     | what each toolkit needs to share its controls, and fixes |
 
 mod action;
 mod cli;
@@ -40,6 +41,7 @@ mod pointer;
 mod run;
 mod search;
 mod selection;
+mod setup;
 mod snapshot;
 mod space;
 mod status;
@@ -67,6 +69,16 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     match dispatch(&cli) {
         Ok(()) => ExitCode::SUCCESS,
+        // The settings window shows why itself: no notification.
+        Err(error)
+            if matches!(
+                cli.command,
+                Some(Command::Config { check: true, .. } | Command::Doctor { fix: Some(_), .. })
+            ) =>
+        {
+            println!("{error:#}");
+            ExitCode::FAILURE
+        }
         Err(error) => {
             // `{:#}` prints the whole context chain on one line:
             // "config ~/.config/wayhint/config.toml: [keys] alphabet: ..."
@@ -96,16 +108,23 @@ fn dispatch(cli: &Cli) -> Result<()> {
             }
             None => Ok(()),
         },
-        Some(Command::Config { default: true }) => {
+        Some(Command::Config { check: true, .. }) => config().map(drop),
+        Some(Command::Config { default: true, .. }) => {
             print!("{}", config::DEFAULT);
             Ok(())
         }
-        Some(Command::Config { default: false }) => {
+        Some(Command::Config { .. }) => {
             print!("{}", config()?.render());
             Ok(())
         }
         Some(Command::Dump(args)) => dump::run(args, cli.config.as_deref()),
-        Some(Command::Doctor) => doctor::run(config(), cli.config.as_deref()),
+        Some(Command::Doctor { fix: Some(id), .. }) => {
+            println!("{}", setup::fix(id)?);
+            Ok(())
+        }
+        Some(Command::Doctor { json, fix: None }) => {
+            doctor::run(config(), cli.config.as_deref(), *json)
+        }
         Some(Command::Overlay { from }) => overlay_from(&config()?, from),
         Some(Command::Click { at, verb }) => run::click_at(*at, *verb),
     }

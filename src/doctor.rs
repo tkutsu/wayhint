@@ -3,11 +3,13 @@
 //! Each check prints one line: `ok`, `warn` (a part of wayhint won't
 //! work) or `fail` (no run will). Nothing here takes the keyboard or draws:
 //! it asks Hyprland, the Wayland registry, the accessibility bus,
-//! fontconfig, the mice and kitty, and stops there.
+//! fontconfig and the mice, and stops there. It also judges each open
+//! app's accessibility setup (see `setup`); `--fix` applies a setting.
 
-use std::{fs, path::Path};
+use std::path::Path;
 
 use anyhow::{Result, bail};
+use serde::Serialize;
 use smithay_client_toolkit::reexports::client::globals::registry_queue_init;
 
 use crate::{
@@ -15,10 +17,12 @@ use crate::{
     desktop::{self, Desktop, Monitor},
     overlay,
     pointer::Quiet,
+    setup::{self, State},
 };
 
 /// How a check went.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
+#[serde(rename_all = "lowercase")]
 enum Mark {
     Ok,
     Warn,
@@ -26,6 +30,7 @@ enum Mark {
 }
 
 /// One line of the report.
+#[derive(Serialize)]
 struct Check {
     mark: Mark,
     what: String,
@@ -78,8 +83,9 @@ const PROTOCOLS: [(&str, Mark, &str); 7] = [
 ];
 
 /// Runs every check on `config` (the file loaded, or why it didn't),
-/// prints the report, and fails if a run can't work.
-pub fn run(config: Result<Config>, explicit: Option<&Path>) -> Result<()> {
+/// prints the report, as JSON for the settings window if `json`, and
+/// fails if a run can't work.
+pub fn run(config: Result<Config>, explicit: Option<&Path>, json: bool) -> Result<()> {
     let mut checks = Vec::new();
     let config = match config {
         Ok(config) => {
@@ -100,15 +106,66 @@ pub fn run(config: Result<Config>, explicit: Option<&Path>) -> Result<()> {
     };
     let monitors = hyprland(&mut checks);
     wayland(&mut checks, &monitors);
-    checks.push(match Desktop::connect() {
-        Ok(_) => Check::new(Mark::Ok, "accessibility bus", "connected"),
-        Err(e) => Check::new(Mark::Fail, "accessibility bus", format!("{e:#}")),
-    });
+    let bus = match Desktop::connect().and_then(|desktop| desktop.bus_apps()) {
+        Ok(bus) => {
+            let detail = format!("{} apps on it", bus.pids.len());
+            checks.push(Check::new(Mark::Ok, "accessibility bus", detail));
+            Some(bus)
+        }
+        Err(e) => {
+            checks.push(Check::new(
+                Mark::Fail,
+                "accessibility bus",
+                format!("{e:#}"),
+            ));
+            None
+        }
+    };
     if let Some(config) = &config {
         fonts(&mut checks, config);
     }
     checks.push(mice());
-    checks.extend(kitty());
+    let settings = setup::settings();
+    let windows = desktop::clients().unwrap_or_default();
+    let apps = setup::apps(&windows, bus.as_ref(), &settings);
+
+    let failed = checks.iter().filter(|c| c.mark == Mark::Fail).count();
+    if json {
+        let report = Report {
+            checks: &checks,
+            settings: &settings,
+            apps: &apps,
+        };
+        println!("{}", serde_json::to_string_pretty(&report)?);
+        return Ok(());
+    }
+    for s in &settings {
+        let file = s.file.as_ref().map(|f| format!(" ({})", f.display()));
+        let (mark, detail) = if s.done {
+            (Mark::Ok, format!("{}{}", s.need, file.unwrap_or_default()))
+        } else {
+            (
+                Mark::Warn,
+                format!("needs {}; fix: wayhint doctor --fix {}", s.need, s.id),
+            )
+        };
+        checks.push(Check::new(mark, s.title, detail));
+    }
+    for app in &apps {
+        let mark = match app.state {
+            State::Reads | State::Pixels => Mark::Ok,
+            State::Reopen | State::Fix => Mark::Warn,
+        };
+        let fix = app
+            .fix
+            .map(|id| format!("; fix: wayhint doctor --fix {id}"));
+        let what = format!("{} ({})", app.class, app.toolkit);
+        checks.push(Check::new(
+            mark,
+            what,
+            format!("{}{}", app.detail, fix.unwrap_or_default()),
+        ));
+    }
 
     for check in &checks {
         let mark = match check.mark {
@@ -118,7 +175,6 @@ pub fn run(config: Result<Config>, explicit: Option<&Path>) -> Result<()> {
         };
         println!("{mark}  {}: {}", check.what, check.detail);
     }
-    let failed = checks.iter().filter(|c| c.mark == Mark::Fail).count();
     if failed > 0 {
         bail!("{failed} of {} checks failed", checks.len());
     }
@@ -202,31 +258,10 @@ fn mice() -> Check {
     }
 }
 
-/// Each running kitty's remote control socket, which text mode reads
-/// kitty through.
-fn kitty() -> Vec<Check> {
-    let Ok(processes) = fs::read_dir("/proc") else {
-        return Vec::new();
-    };
-    let mut pids: Vec<u32> = processes
-        .filter_map(|entry| {
-            let pid: u32 = entry.ok()?.file_name().to_str()?.parse().ok()?;
-            let name = fs::read_to_string(format!("/proc/{pid}/comm")).ok()?;
-            (name.trim() == "kitty").then_some(pid)
-        })
-        .collect();
-    pids.sort_unstable();
-    pids.into_iter()
-        .map(|pid| {
-            let what = format!("kitty {pid}");
-            match desktop::listen_on(pid) {
-                Ok(address) => Check::new(
-                    Mark::Ok,
-                    what,
-                    format!("remote control on {address}: text mode reads it"),
-                ),
-                Err(e) => Check::new(Mark::Warn, what, format!("{e:#}; text mode can't read it")),
-            }
-        })
-        .collect()
+/// The report `--json` prints.
+#[derive(Serialize)]
+struct Report<'a> {
+    checks: &'a [Check],
+    settings: &'a [setup::Setting],
+    apps: &'a [setup::App],
 }

@@ -1,0 +1,513 @@
+// Wayhint Settings: the page. It holds every setting as "table.key" in
+// `st`, saves each change through the window's `save` command (which has
+// wayhint check the file first), and draws wayhint with the values being
+// edited. Opened in a plain browser it runs on sample data instead.
+{
+const $ = s => document.querySelector(s);
+const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'}[c]));
+const clone = v => JSON.parse(JSON.stringify(v));
+const P9 = ['top-left', 'top', 'top-right', 'left', 'center', 'right', 'bottom-left', 'bottom', 'bottom-right'];
+const halves = p => { const i = P9.indexOf(p); return [i % 3, Math.floor(i / 3)]; };
+const SWATCHES = ['#ffd60a', '#ff9f0a', '#ff453a', '#ff375f', '#bf5af2', '#0a84ff', '#66d4cf', '#30d158'];
+
+// [config key, label, word under its key in the keyboard preview, default]
+const VERBS = [
+  ['left', 'Left click', '', false], ['right', 'Right click', 'right', 'R'], ['middle', 'Middle click', 'middle', 'M'],
+  ['double', 'Double click', 'double', 'D'], ['hover', 'Hover', 'hover', 'O'], ['back', 'Mouse 4', 'back', 'Home'],
+  ['forward', 'Mouse 5', 'fwd', 'End'], ['scroll_up', 'Scroll up', 'scroll', 'PageUp'], ['scroll_down', 'Scroll down', 'scroll', 'PageDown'],
+  ['hold', 'Hold button', 'hold', 'H'], ['repeat', 'Repeat last', 'repeat', 'Space'], ['help', 'Actions', 'actions', '/'],
+  ['peek', 'Peek', 'peek', 'P'], ['close', 'Close', 'close', 'Esc'],
+];
+const TERMINALS = ['kitty', 'foot', 'footclient', 'alacritty', 'ghostty', 'com.mitchellh.ghostty', 'wezterm', 'wezterm-gui', 'org.wezfurlong.wezterm', 'xterm'];
+const ICONS = {
+  keys: '<rect x="1.5" y="4" width="13" height="8.5" rx="1.8"/><path d="M4.2 6.8h.01M6.8 6.8h.01M9.2 6.8h.01M11.8 6.8h.01M5 9.8h6"/>',
+  hints: '<rect x="2" y="4" width="12" height="8" rx="2"/><path d="M6 10.2l2-4.6 2 4.6M6.8 8.7h2.4"/>',
+  words: '<circle cx="7" cy="7" r="4.3"/><path d="M10.2 10.2L14 14"/>',
+  input: '<rect x="1.5" y="4.5" width="13" height="7" rx="3.5"/><path d="M6 6.4v3.2"/><circle cx="4" cy="8" r=".4"/>',
+  pointer: '<path d="M4.5 2.5v10l2.7-2.5 1.8 3.9 1.5-.7-1.8-3.9H12z"/>',
+  pixels: '<rect x="2" y="2" width="5" height="5" rx="1.2"/><rect x="9" y="2" width="5" height="5" rx="1.2"/><rect x="2" y="9" width="5" height="5" rx="1.2"/><rect x="9" y="9" width="5" height="5" rx="1.2"/>',
+  scan: '<path d="M13 8a5 5 0 1 1-1.6-3.7M13 2.6v3h-3"/>',
+  a11y: '<circle cx="8" cy="3.3" r="1.3"/><path d="M3 6.2h10M8 6.2v3.6M8 9.8l-2.4 4.2M8 9.8l2.4 4.2"/>',
+};
+
+// The panes. Each row's `d` is a fallback: the defaults file wins.
+const SECTIONS = [
+{id: 'keys', name: 'Keys', tile: '#8e8e93', desc: 'Tag letters and the shortcuts that act on a target.', groups: [
+  {title: 'Tag letters', rows: [
+    {k: 'keys.alphabet', label: 'Alphabet', sub: 'Easiest to press first', t: 'text', mono: 1, wide: 1, d: 'ehatincsulodypmgfxwbvqkzj'},
+    {k: 'keys.default_action', label: 'Bare tag or Enter', t: 'sel', d: 'left', o: [['left', 'Left click'], ['right', 'Right click'], ['middle', 'Middle click'], ['double', 'Double click'], ['hover', 'Hover']]}]},
+  {title: 'Shortcuts', note: 'Click a key, then press the new one. Backspace turns a shortcut off. Shift belongs to the key, so R is Shift+R.',
+   rows: VERBS.map(([n, label, , d]) => ({k: 'keys.' + n, label, t: 'cap', d, nullable: n !== 'close'}))}]},
+{id: 'hints', name: 'Hint Mode', tile: '#f5b400', desc: 'A tag on every control. Type its letters to act.', groups: [
+  {title: 'Behaviour', rows: [
+    {k: 'hints.auto_accept', label: 'Act when a tag is complete', sub: 'Off waits for Enter', t: 'sw', d: true},
+    {k: 'hints.window_hint', label: 'Window tag', sub: 'Focus a window by its own tag', t: 'sw', d: true},
+    {k: 'hints.hide_hidden', label: 'Skip invisible controls', sub: 'When the app reports opacity', t: 'sw', d: true}]},
+  {title: 'Appearance', rows: [
+    {k: 'hints.color', label: 'Colour', t: 'color', d: '#ffd60aff'},
+    {k: 'hints.font', label: 'Font', sub: 'Fontconfig pattern', t: 'text', d: 'sans-serif:bold', list: ['sans-serif:bold', 'sans-serif', 'monospace:bold', 'Inter:bold', 'JetBrains Mono:bold']},
+    {k: 'hints.size', label: 'Size', t: 'step', d: 11, min: 7, max: 24},
+    {k: 'hints.position', label: 'Position', sub: 'Auto picks a free side', t: 'anchor', auto: 1, d: 'auto'},
+    {k: 'hints.offset', label: 'Offset', sub: 'Right and down, in pixels', t: 'offset', d: [0, 0]}]}]},
+{id: 'words', name: 'Find Mode', tile: '#30b0c7', desc: 'Type text you see. Tab switches modes with nothing typed.', groups: [
+  {title: 'Matching', rows: [
+    {k: 'words.match_start', label: 'Match from', t: 'seg', d: 'word', o: [['word', 'Word'], ['line', 'Line'], ['sentence', 'Sentence']]},
+    {k: 'words.auto_accept', label: 'Act on a unique match', sub: 'After three typed characters', t: 'sw', d: false},
+    {k: 'words.icon_names', label: 'Match icon buttons by name', t: 'sw', d: false}]},
+  {title: 'Appearance', rows: [
+    {k: 'words.color', label: 'Colour', t: 'color', d: '#66d4cfff'},
+    {k: 'words.first_character', label: 'First-letter marks', sub: 'While nothing is typed', t: 'seg', d: 'off', o: [['off', 'Off'], ['underline', 'Line'], ['box', 'Box'], ['dot', 'Dot']]},
+    {k: 'words.cursor', label: 'Pointer lands at', t: 'seg', d: 'center', o: [['start', 'Start'], ['center', 'Center'], ['end', 'End']]}]}]},
+{id: 'input', name: 'Input Box', tile: '#5e5ce6', desc: 'What you type, the mode dot and a line of messages.', groups: [
+  {title: 'Input box', rows: [
+    {k: 'input.visible', label: 'Show input box', sub: 'Off still feeds a listening bar', t: 'sw', d: true},
+    {k: 'input.position', label: 'Position', sub: 'Moves aside while it covers a match', t: 'anchor', d: 'bottom'},
+    {k: 'input.offset', label: 'Offset', sub: 'Right and down, in pixels', t: 'offset', d: [0, 0]},
+    {k: 'messages.visible', label: 'Show message line', t: 'sw', d: true}]}]},
+{id: 'pointer', name: 'Pointer', tile: '#af52de', desc: 'Where the pointer goes during and after a run.', groups: [
+  {title: 'Return', rows: [
+    {k: 'pointer.restore_on_action', label: 'Return after each action', sub: 'Not after hover; a hold returns on release', t: 'sw', d: false},
+    {k: 'pointer.restore_on_exit', label: 'Return when Wayhint exits', t: 'sw', d: false},
+    {k: 'pointer.move_on_select', label: 'Follow the current match', sub: 'Off moves only when acting', t: 'sw', d: false}]},
+  {title: 'Movement', rows: [
+    {k: 'pointer.nudge_px', label: 'Arrow step', sub: 'Holding an arrow speeds up', t: 'range', d: 10, min: 1, max: 50, unit: 'px'},
+    {k: 'pointer.scroll_steps', label: 'Scroll notches', sub: 'Per PageUp or PageDown', t: 'step', d: 2, min: 1, max: 12},
+    {k: 'pointer.settle_ms', label: 'Settle time', sub: 'Wait before reading windows again', t: 'range', d: 150, min: 0, max: 1000, step: 10, unit: 'ms'}]}]},
+{id: 'pixels', name: 'Pixels', tile: '#ff375f', desc: 'Finds controls in apps that hide them from accessibility.', groups: [
+  {title: 'Detector', rows: [
+    {k: 'pixels.detector', label: 'Pixel detection', sub: 'Fast suits slower CPUs', t: 'seg', d: 'full', o: [['full', 'Full'], ['fast', 'Fast'], ['off', 'Off']]},
+    {k: 'pixels.terminal_hint', label: 'Terminal cursor tag', t: 'sw', d: false}]},
+  {title: 'Terminals', note: 'This list replaces the built-in one. Remove every name to turn terminal detection off.', rows: [
+    {k: 'pixels.terminal_processes', label: 'Process names', t: 'tokens', wide: 1, d: TERMINALS}]}]},
+{id: 'scan', name: 'Scanning', tile: '#34c759', desc: 'How often Wayhint reads the screen again.', groups: [
+  {title: 'Refresh', rows: [
+    {k: 'scan.refresh_ms', label: 'Rescan every', sub: '0 scans only after actions', t: 'range', d: 500, min: 0, max: 2000, step: 50, unit: 'ms'},
+    {k: 'scan.merge_distance_px', label: 'Merge nearby tags', sub: '0 keeps every tag', t: 'range', d: 0, min: 0, max: 40, unit: 'px'}]}]},
+{id: 'a11y', name: 'Accessibility', tile: '#007aff', gap: 1, desc: 'Apps that share their controls get exact tags and find mode.', groups: []},
+];
+SECTIONS.forEach(s => s.icon = ICONS[s.id]);
+const ROWS = SECTIONS.flatMap(s => s.groups.flatMap(g => g.rows.map(r => (r.sec = s, r))));
+const ROW = Object.fromEntries(ROWS.map(r => [r.k, r]));
+
+// State.
+const st = Object.fromEntries(ROWS.map(r => [r.k, clone(r.d)]));
+const errors = {};        // key -> why wayhint refused it
+let path = '', loadError = null, doctor = null, checking = false;
+let cur = SECTIONS.some(s => s.id === location.hash.slice(1)) ? location.hash.slice(1) : 'hints';
+let search = '', recording = null, query = 'doc';
+const changed = k => JSON.stringify(st[k]) !== JSON.stringify(ROW[k].d);
+
+// The window's commands, or sample data in a plain browser.
+const tauri = window.__TAURI__;
+const api = tauri ? (cmd, args) => tauri.core.invoke(cmd, args) : async (cmd, args) => DEMO[cmd](args || {});
+
+/* ---------- saving ---------- */
+const pending = new Map();
+let saveTimer;
+function queue(k, soon) {
+  pending.set(k, clone(st[k]));
+  clearTimeout(saveTimer);
+  saveTimer = setTimeout(flush, soon ? 0 : 350);
+}
+async function flush() {
+  if (!pending.size) return;
+  const batch = [...pending];
+  pending.clear();
+  const hadErrors = batch.some(([k]) => errors[k]);
+  status('Saving…');
+  try {
+    await api('save', {changes: batch});
+    batch.forEach(([k]) => delete errors[k]);
+    status(tauri ? 'Saved · applies on the next run' : 'Sample data: nothing is saved');
+    if (hadErrors) render();
+  } catch (e) {
+    batch.forEach(([k]) => errors[k] = String(e));
+    status('Not saved: ' + e, true);
+    render();
+  }
+  nav();
+}
+function status(text, bad) {
+  const el = $('#status');
+  el.textContent = text;
+  el.classList.toggle('bad', !!bad);
+}
+
+/* ---------- rows ---------- */
+const ink = hex => {
+  const n = parseInt(hex.slice(1, 7), 16);
+  return ((n >> 16 & 255) * .2126 + (n >> 8 & 255) * .7152 + (n & 255) * .0722) / 255 > .55 ? '#1d1d1f' : '#f5f5f7';
+};
+const cssFont = (pattern, size) => {
+  const [family, ...style] = pattern.split(':');
+  const stacks = {'sans-serif': 'Inter,system-ui,sans-serif', monospace: 'var(--mono)'};
+  return `${/bold/.test(style.join()) ? 700 : 500} ${size}px ${stacks[family] || `"${family}",sans-serif`}`;
+};
+const percent = r => (st[r.k] - r.min) / (r.max - r.min) * 100 + '%';
+const shown = r => r.k === 'scan.refresh_ms' && !st[r.k] ? 'Off' : st[r.k] + ' ' + r.unit;
+const domId = k => k.replace('.', '-');
+
+function warning(r) {
+  if (errors[r.k]) return errors[r.k];
+  const v = st[r.k];
+  if (r.k === 'keys.alphabet') {
+    if (v.length < 2) return 'Needs at least two letters';
+    if (new Set(v).size < v.length) return 'A letter appears twice';
+    return null;
+  }
+  if (r.t !== 'cap' || v === false) return null;
+  if (v.length === 1 && v === v.toLowerCase() && st['keys.alphabet'].includes(v)) return 'Types the tag letter ' + v;
+  const other = VERBS.find(([n]) => 'keys.' + n !== r.k && st['keys.' + n] === v);
+  return other ? 'Also used by ' + other[1] : null;
+}
+function sub(r) {
+  const w = warning(r);
+  if (w) return `<small class="bad">${esc(w)}</small>`;
+  if (r.k === 'keys.alphabet') { const n = st[r.k].length; return `<small>${n} letters, ${n * n} two-letter tags</small>`; }
+  return r.sub ? `<small>${r.sub}</small>` : '';
+}
+function control(r) {
+  const v = st[r.k], k = r.k, id = domId(k);
+  const pick = (val, label, attrs) => `<button ${attrs} data-set="${k}" data-val="${esc(JSON.stringify(val))}">${label}</button>`;
+  switch (r.t) {
+  case 'sw': return `<button class="sw" id="${id}" role="switch" aria-checked="${v}" data-set="${k}" data-val="${!v}" aria-label="${r.label}"></button>`;
+  case 'seg': return `<div class="seg" role="radiogroup" aria-label="${r.label}">${r.o.map(([o, l]) => pick(o, l, `id="${id}-${o}" role="radio" aria-checked="${v === o}"`)).join('')}</div>`;
+  case 'sel': return `<select class="pop" id="${id}" data-in="${k}">${r.o.map(([o, l]) => `<option value="${o}"${o === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
+  case 'range': return `<div class="rng"><input type="range" id="${id}" min="${r.min}" max="${r.max}" step="${r.step || 1}" value="${v}" data-in="${k}" style="--p:${percent(r)}"><output id="${id}-o">${shown(r)}</output></div>`;
+  case 'step': return `<div class="stp"><output>${v}</output><span><button data-step="${k}" data-d="-1" aria-label="Less">−</button><button data-step="${k}" data-d="1" aria-label="More">+</button></span></div>`;
+  case 'color': return `<div class="sws">${SWATCHES.map(c => pick(c + 'ff', '', `aria-pressed="${v.slice(0, 7) === c}" style="--c:${c}" aria-label="${c}"`)).join('')}<label class="cust" title="Other colour"><input type="color" id="${id}" value="${v.slice(0, 7)}" data-in="${k}" aria-label="Other colour"></label><span class="hex">${esc(v)}</span></div>`;
+  case 'text': return `<input class="fld${r.mono ? ' mono' : ''}" id="${id}" data-in="${k}" value="${esc(v)}" spellcheck="false" autocomplete="off"${r.list ? ` list="${id}-l"` : ''}>${r.list ? `<datalist id="${id}-l">${r.list.map(o => `<option value="${o}">`).join('')}</datalist>` : ''}`;
+  case 'anchor': return `<div class="anc">${r.auto ? pick('auto', 'Auto', `class="pill" aria-pressed="${v === 'auto'}"`) : ''}<div class="g9${v === 'auto' ? ' dim' : ''}">${P9.map(p => pick(p, '', `aria-pressed="${v === p}" aria-label="${p}" title="${p}"`)).join('')}</div></div>`;
+  case 'offset': return `<div class="off">${['→', '↓'].map((a, i) => `<label>${a}<input type="number" id="${id}-${i}" data-in="${k}" data-i="${i}" value="${v[i]}" min="-500" max="500" aria-label="${i ? 'Down' : 'Right'}"></label>`).join('')}</div>`;
+  case 'cap': return `<button class="cap${recording === k ? ' rec' : v === false ? ' off' : ''}" id="${id}" data-rec="${k}">${recording === k ? 'Press a key' : v === false ? 'Off' : esc(v)}</button>`;
+  case 'tokens': return `<div class="toks">${v.map((t, i) => `<span class="tok">${esc(t)}<button data-untoken="${i}" aria-label="Remove ${esc(t)}">×</button></span>`).join('')}<input id="${id}" data-token placeholder="Add…" aria-label="Add a terminal"></div>`;
+  }
+}
+const row = r => `<div class="row${r.wide ? ' col' : ''}"><div class="lab"><label for="${domId(r.k)}">${r.label}</label>${changed(r.k) ? `<button class="rst" data-reset="${r.k}">Reset</button>` : ''}${sub(r)}</div><div class="ctl">${control(r)}</div></div>`;
+const group = (title, rows, note) => `<h3>${title}</h3><div class="grp">${rows.join('')}</div>${note ? `<p class="note">${note}</p>` : ''}`;
+const head = s => `<div class="head"><span class="tile" style="background:${s.tile}"><svg viewBox="0 0 16 16">${s.icon}</svg></span><div><h1>${s.name}</h1><p>${s.desc}</p></div></div>`;
+
+/* ---------- previews ---------- */
+const PREVIEW = {
+keys() {
+  const letters = st['keys.alphabet'].toLowerCase(), under = {}, named = [];
+  const shifted = {'?': '/', ':': ';', '<': ',', '>': '.'};
+  VERBS.forEach(([n, label, word]) => {
+    const v = st['keys.' + n];
+    if (v === false) return;
+    if (v.length > 1) named.push([v, label]);
+    else (under[shifted[v] || v.toLowerCase()] ??= []).push(word || label);
+  });
+  const keyboard = ['qwertyuiop', 'asdfghjkl;', 'zxcvbnm,./'].map(line => `<div class="kr">${[...line].map(c => {
+    const rank = letters.indexOf(c);
+    return `<div class="kc${rank >= 0 ? ' in' : ''}" style="--o:${rank >= 0 ? Math.round(100 - rank / letters.length * 80) : 0}%">${rank >= 0 ? `<i>${rank + 1}</i>` : ''}${esc(c.toUpperCase())}${under[c] ? `<em>${esc(under[c][0])}</em>` : ''}</div>`;
+  }).join('')}</div>`).join('');
+  return `<div class="kb" style="--tc:${st['hints.color'].slice(0, 7)}">${keyboard}</div><div class="nks">${named.map(([k, l]) => `<span><kbd>${esc(k)}</kbd>${l}</span>`).join('')}</div><p class="cap2">Brighter keys come first in tag labels. Shortcuts sit under the key they share with Shift.</p>`;
+},
+hints() {
+  const c = st['hints.color'];
+  const folder = '<svg viewBox="0 0 38 30"><path d="M2 6a3 3 0 0 1 3-3h9l3 3h16a3 3 0 0 1 3 3v16a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3z" fill="#5ac8fa"/><path d="M2 11h34v14a3 3 0 0 1-3 3H5a3 3 0 0 1-3-3z" fill="#32ade6"/></svg>';
+  return `<div class="mock" id="mock" style="--tc:${c};--tk:${ink(c)};--tf:${cssFont(st['hints.font'], st['hints.size'])}"><div class="mbar">Files</div><div class="mbody"><div class="mside">${['Home', 'Documents', 'Downloads', 'Music'].map(n => `<span class="t">${n}</span>`).join('')}</div><div class="mmain"><div class="mtool"><span class="t ib">‹</span><span class="t ib">›</span><span class="t ghost ib">⋯</span><span class="t f2">Search</span></div><div class="mgrid">${['Projects', 'Photos', 'Notes', 'Music', 'Archive', 'Shared'].map(n => `<span class="t fold">${folder}${n}</span>`).join('')}</div></div></div><div class="tags" id="tags"></div></div>`;
+},
+words() {
+  return `<div class="doc" id="doc" style="--fc:${st['words.color']}"></div><div class="glass"><span class="dot" style="background:${st['words.color']}"></span><input id="tryFind" value="${esc(query)}" placeholder="Type text you see" spellcheck="false" aria-label="Try find mode"><span class="k" id="findCount"></span></div><svg class="ptr" id="ptr" viewBox="0 0 16 22"><path d="M1 1v17l4.5-4.2 3 6.6 2.6-1.2-3-6.4H14z" fill="#fff" stroke="#000" stroke-width="1.2" stroke-linejoin="round"/></svg>`;
+},
+input() {
+  // A 1920 px wide screen is 100cqw; the box sits 40 px in from its anchor.
+  const [h, v] = halves(st['input.position']), [ox, oy] = st['input.offset'], inset = 40 / 19.2, cq = px => px / 19.2;
+  const x = [`${inset + cq(ox)}cqw`, `calc(50% + ${cq(ox)}cqw)`, `calc(100% - ${inset - cq(ox)}cqw)`][h];
+  const y = [`${inset + cq(oy)}cqw`, `calc(50% + ${cq(oy)}cqw)`, `calc(100% - ${inset - cq(oy)}cqw)`][v];
+  const box = st['input.visible'] ? `<div class="ib2"><span class="dot" style="background:${st['hints.color']}"></span>Hints</div>` : '';
+  const line = st['messages.visible'] ? '<div class="msg">Tab for find · / for help</div>' : '';
+  return `<div class="scr"><div class="win" style="left:6%;top:8%;width:52%;height:58%"></div><div class="win" style="left:48%;top:30%;width:46%;height:56%;opacity:.85"></div><div class="ibw" style="left:${x};top:${y};transform:translate(${-h * 50}%,${-v * 50}%)">${box || line ? box + line : '<div class="hid">Hidden · updates still reach a bar</div>'}</div></div>`;
+},
+scan() {
+  const every = st['scan.refresh_ms'];
+  if (!every) return '<p class="cap2" style="margin:0">Wayhint scans when it starts and again after each action, never on a timer.</p>';
+  const span = 10000, busyUntil = 3000, ticks = [];
+  for (let t = 0, step = every; t <= span; t += step) { ticks.push(t); if (t >= busyUntil) step = Math.min(step * 2, 2000); }
+  return `<div class="tl"><div class="busy" style="width:${busyUntil / span * 100}%"></div><span class="lb" style="left:0">Changing</span><span class="lb" style="left:${busyUntil / span * 100}%">Idle</span><div class="ax"></div>${ticks.map(t => `<span class="tk" style="left:${t / span * 100}%"></span>`).join('')}${[0, 5, 10].map(s => `<b style="left:${s * 10}%">${s} s</b>`).join('')}</div><p class="cap2">${ticks.length} scans in 10 s. Every ${every} ms while the screen changes, doubling to 2 s once it settles.</p>`;
+},
+};
+
+const SAMPLE = ['Documentation is easier to follow when the keyboard stays close. Read a paragraph, find the next link, and keep moving.', 'Open the documentation beside your editor. Search for a word, then choose the match you need.', 'Docs are useful even when you know the commands. They explain options and show examples.'];
+function drawFind() {
+  const doc = $('#doc');
+  if (!doc) return;
+  const q = query.toLowerCase(), from = st['words.match_start'], mark = st['words.first_character'];
+  let n = 0;
+  doc.innerHTML = SAMPLE.map(line => {
+    if (!q) {
+      if (mark === 'off') return `<p>${esc(line)}</p>`;
+      const cls = {underline: 'fu', box: 'fb', dot: 'fd'}[mark];
+      return `<p>${line.replace(/[\p{L}\p{N}]+/gu, w => `<span class="${cls}">${esc(w[0])}</span>${esc(w.slice(1))}`)}</p>`;
+    }
+    let out = '', at = 0;
+    for (let i = line.toLowerCase().indexOf(q); i >= 0; i = line.toLowerCase().indexOf(q, i + 1)) {
+      const before = line.slice(0, i);
+      const starts = from === 'line' ? !before.trim() : from === 'sentence' ? !before.trim() || /[.!?]\s+$/.test(before) : !/[\p{L}\p{N}]$/u.test(before);
+      if (!starts || i < at) continue;
+      out += esc(line.slice(at, i)) + `<span class="m${n++ ? '' : ' cur'}">${esc(line.slice(i, i + q.length))}</span>`;
+      at = i + q.length;
+    }
+    return `<p>${out + esc(line.slice(at))}</p>`;
+  }).join('');
+  $('#findCount').textContent = q ? (n === 1 ? '1 match' : n + ' matches') : '';
+  const current = doc.querySelector('.m.cur'), pointer = $('#ptr');
+  if (!current) { pointer.style.display = 'none'; return; }
+  const box = $('#preview').getBoundingClientRect(), r = current.getBoundingClientRect();
+  const along = {start: 0, center: .5, end: 1}[st['words.cursor']];
+  pointer.style.display = '';
+  pointer.style.left = r.left - box.left + r.width * along - 1 + 'px';
+  pointer.style.top = r.top - box.top + r.height / 2 + 'px';
+}
+function drawTags() {
+  const mock = $('#mock');
+  if (!mock) return;
+  const box = mock.getBoundingClientRect(), pos = st['hints.position'], [ox, oy] = st['hints.offset'];
+  const targets = [...mock.querySelectorAll('.t')].filter(e => e.offsetParent && !(st['hints.hide_hidden'] && e.classList.contains('ghost')));
+  const letters = st['keys.alphabet'].toUpperCase() || '?', count = targets.length + (st['hints.window_hint'] ? 1 : 0);
+  const label = i => count <= letters.length ? letters[i % letters.length] : letters[Math.floor(i / letters.length) % letters.length] + letters[i % letters.length];
+  const tag = (x, y, tx, ty, i) => `<span class="tag" style="left:${x + ox}px;top:${y + oy}px;transform:translate(${tx}%,${ty}%)">${esc(label(i))}</span>`;
+  let html = targets.map((e, i) => {
+    const r = e.getBoundingClientRect(), x = r.left - box.left, y = r.top - box.top;
+    if (pos === 'auto') return x > 22 ? tag(x - 3, y + r.height / 2, -100, -50, i) : tag(x + 2, y + r.height / 2, 0, -50, i);
+    const [a, b] = halves(pos);
+    return tag(x + r.width * a / 2, y + r.height * b / 2, -50, -50, i);
+  }).join('');
+  if (st['hints.window_hint']) {
+    const bar = mock.querySelector('.mbar').getBoundingClientRect();
+    html += tag(box.width - 24, bar.top - box.top + bar.height / 2, -50, -50, targets.length);
+  }
+  $('#tags').innerHTML = html;
+}
+const afterDraw = () => { drawTags(); drawFind(); };
+
+/* ---------- accessibility ---------- */
+const STATES = {reads: ['Readable', '#34c759'], reopen: ['Reopen', '#ff9f0a'], fix: ['Fix', '#ff453a'], pixels: ['Pixels', '#8e8e93']};
+// "org.telegram.desktop" reads as Telegram: the generic parts go.
+const GENERIC = new Set(['org', 'com', 'io', 'net', 'dev', 'app', 'desktop', 'gtk', 'qt']);
+const appName = cls => {
+  const parts = cls.split('.').filter(p => p && !GENERIC.has(p.toLowerCase()));
+  const n = parts.pop() || cls;
+  return n[0].toUpperCase() + n.slice(1);
+};
+const issues = () => doctor && !doctor.error ? doctor.apps.filter(a => a.state === 'fix' || a.state === 'reopen').length + doctor.settings.filter(s => !s.done).length : 0;
+const home = p => String(p).replace(/\/home\/[^/\s]+/g, '~');
+
+async function check() {
+  checking = true;
+  if (cur === 'a11y') render();
+  try { doctor = await api('doctor'); } catch (e) { doctor = {error: String(e)}; }
+  checking = false;
+  if (cur === 'a11y') render(); else nav();
+}
+function a11yPane(s) {
+  const again = `<div class="foot"><button class="btn" data-check ${checking ? 'disabled' : ''}>${checking ? '<span class="busy"></span> Checking' : 'Check Again'}</button></div>`;
+  if (!doctor) return head(s) + '<div class="prev empty"><span class="busy"></span> Checking your open apps…</div>';
+  if (doctor.error) return head(s) + `<div class="banner"><p>${esc(doctor.error)}</p></div>` + again;
+  // One row per app and verdict: three kitty windows are one row.
+  const apps = [];
+  for (const a of doctor.apps) {
+    const same = apps.find(b => b.class === a.class && b.state === a.state && b.fix === a.fix);
+    if (same) same.count++; else apps.push({...a, count: 1});
+  }
+  const reads = doctor.apps.filter(a => a.state === 'reads').length;
+  const summary = `<div class="prev"><div class="sum"><b>${reads}</b><p><strong>of ${doctor.apps.length} open apps share their controls</strong>Wayhint tags their buttons and finds their text. The others get tags from their pixels.</p></div><div class="chips">${apps.map(a => `<span class="chip" style="--c:${STATES[a.state][1]}"><i></i>${esc(appName(a.class))}${a.count > 1 ? ' ×' + a.count : ''}</span>`).join('')}</div></div>`;
+  const verdict = (state, fix) => fix ? `<button class="btn pri" data-fix="${esc(fix)}">Fix</button>` : `<span class="st ${state}">${STATES[state][0]}</span>`;
+  const appRows = apps.map(a => `<div class="row"><div class="lab">${esc(appName(a.class))}${a.count > 1 ? ` <span style="color:var(--ink2)">×${a.count}</span>` : ''}<small>${esc(a.toolkit)} · ${esc(a.detail)}</small></div><div class="ctl">${verdict(a.state, a.fix)}</div></div>`);
+  const settingRows = doctor.settings.map(t => `<div class="row"><div class="lab">${esc(t.title)}<small>${esc(t.need)}${t.done && t.file && !t.need.includes(t.file.split('/').pop()) ? ' · ' + esc(home(t.file)) : ''}</small></div><div class="ctl">${t.done ? '<span class="st reads">On</span>' : `<button class="btn pri" data-fix="${esc(t.id)}">Fix</button>`}</div></div>`);
+  const problems = doctor.checks.filter(c => c.mark !== 'ok').map(c => `<div class="row"><div class="lab">${esc(c.what)}<small>${esc(c.detail)}</small></div><div class="ctl"><span class="st ${c.mark === 'fail' ? 'reopen' : 'pixels'}">${c.mark === 'fail' ? 'Fails' : 'Warning'}</span></div></div>`);
+  return head(s) + summary
+    + group('Open apps', appRows.length ? appRows : ['<div class="empty">No windows open</div>'])
+    + group('Settings', settingRows, 'A fix adds lines to your config files. Apps already open keep their old setup until you reopen them.')
+    + (problems.length ? group('Setup', problems) : '')
+    + again;
+}
+async function runFix(id, button) {
+  button.disabled = true;
+  button.innerHTML = '<span class="busy"></span>';
+  try { sheet('Fixed', await api('fix', {id})); } catch (e) { sheet('Couldn’t fix it', String(e)); }
+  check();
+}
+function sheet(title, text) {
+  $('#sheetTitle').textContent = title;
+  $('#sheetText').textContent = home(text);
+  $('#sheet').classList.add('open');
+  $('#sheetDone').focus();
+}
+
+/* ---------- panes ---------- */
+function nav() {
+  const q = search.toLowerCase();
+  $('#nav').innerHTML = SECTIONS.map(s => {
+    const n = s.id === 'a11y' ? issues() : ROWS.filter(r => r.sec === s && changed(r.k)).length;
+    const hit = !q || ROWS.some(r => r.sec === s && (r.label + ' ' + r.k).toLowerCase().includes(q));
+    const badge = n ? `<span class="n${s.id === 'a11y' ? ' alert' : ''}">${n}</span>` : '';
+    return `${s.gap ? '<div class="nav-gap"></div>' : ''}<button class="nav${s.id === cur && !q ? ' on' : ''}${hit ? '' : ' dim'}" data-nav="${s.id}"><span class="tile" style="background:${s.tile}"><svg viewBox="0 0 16 16">${s.icon}</svg></span>${s.name}${badge}</button>`;
+  }).join('');
+}
+function render() {
+  const focused = document.activeElement?.id;
+  const s = SECTIONS.find(x => x.id === cur);
+  let html;
+  if (search) {
+    const q = search.toLowerCase();
+    const hits = SECTIONS.map(x => [x, ROWS.filter(r => r.sec === x && (r.label + ' ' + r.k + ' ' + (r.sub || '')).toLowerCase().includes(q))]).filter(([, r]) => r.length);
+    html = `<div class="head"><div><h1>Results</h1><p>${hits.length ? 'Settings matching “' + esc(search) + '”' : 'No settings match “' + esc(search) + '”'}</p></div></div>` + hits.map(([x, r]) => group(x.name, r.map(row))).join('');
+  } else if (s.id === 'a11y') {
+    html = a11yPane(s);
+  } else {
+    html = head(s) + (PREVIEW[s.id] ? `<div class="prev" id="preview">${PREVIEW[s.id]()}</div>` : '')
+      + s.groups.map(g => group(g.title, g.rows.map(row), g.note)).join('')
+      + `<div class="foot"><button class="btn" data-restore="${s.id}">Restore Defaults</button></div>`;
+  }
+  const banner = loadError ? `<div class="banner"><p>Wayhint’s config file doesn’t parse, so nothing here can be saved: ${esc(loadError)}</p><button class="btn" data-edit>Edit File…</button></div>` : '';
+  $('#pane').innerHTML = banner + html;
+  $('#pane').classList.toggle('locked', !!loadError);
+  nav();
+  afterDraw();
+  if (focused) document.getElementById(focused)?.focus({preventScroll: true});
+}
+function redrawPreview() {
+  const box = $('#preview'), s = SECTIONS.find(x => x.id === cur);
+  if (box && !search && PREVIEW[s.id]) { box.innerHTML = PREVIEW[s.id](); afterDraw(); }
+  nav();
+}
+function set(k, v, soon = true) {
+  st[k] = v;
+  queue(k, soon);
+  render();
+}
+
+/* ---------- events ---------- */
+const pane = $('#pane');
+pane.addEventListener('click', e => {
+  const b = e.target.closest('button');
+  if (!b) return;
+  const d = b.dataset;
+  if (d.set) set(d.set, JSON.parse(d.val));
+  else if (d.reset) set(d.reset, clone(ROW[d.reset].d));
+  else if (d.step) { const r = ROW[d.step]; set(d.step, Math.min(r.max, Math.max(r.min, st[d.step] + Number(d.d)))); }
+  else if (d.rec) { recording = recording === d.rec ? null : d.rec; render(); }
+  else if (d.untoken) { st['pixels.terminal_processes'].splice(Number(d.untoken), 1); set('pixels.terminal_processes', st['pixels.terminal_processes']); }
+  else if (d.restore) { ROWS.filter(r => r.sec.id === d.restore).forEach(r => { st[r.k] = clone(r.d); queue(r.k, true); }); render(); }
+  else if (d.fix) runFix(d.fix, b);
+  else if ('check' in d) check();
+  else if ('edit' in d) api('edit_file');
+});
+pane.addEventListener('input', e => {
+  const el = e.target;
+  if (el.id === 'tryFind') { query = el.value; drawFind(); return; }
+  const k = el.dataset.in;
+  if (!k) return;
+  const r = ROW[k];
+  if (r.t === 'range') {
+    let v = Number(el.value);
+    if (k === 'scan.refresh_ms' && v > 0 && v < 100) v = 100;  // wayhint's floor
+    st[k] = v;
+    el.style.setProperty('--p', percent(r));
+    $('#' + el.id + '-o').textContent = shown(r);
+  } else if (r.t === 'offset') {
+    const v = [...st[k]];
+    v[Number(el.dataset.i)] = Math.max(-500, Math.min(500, parseInt(el.value, 10) || 0));
+    st[k] = v;
+  } else if (r.t === 'color') st[k] = el.value + st[k].slice(7);
+  else st[k] = el.value;
+  if (r.t === 'text') {
+    const lab = el.closest('.row').querySelector('.lab');
+    lab.querySelector('small')?.remove();
+    lab.insertAdjacentHTML('beforeend', sub(r));
+  }
+  queue(k, r.t === 'sel');
+  redrawPreview();
+});
+pane.addEventListener('change', e => { if (e.target.dataset.in) render(); });
+pane.addEventListener('keydown', e => {
+  const el = e.target;
+  if (!('token' in el.dataset) || e.key !== 'Enter') return;
+  const v = el.value.trim(), list = st['pixels.terminal_processes'];
+  if (v && !list.includes(v)) set('pixels.terminal_processes', [...list, v]);
+  $('#pixels-terminal_processes')?.focus();
+});
+addEventListener('keydown', e => {
+  if (recording) {
+    if (['Shift', 'Control', 'Alt', 'Meta', 'CapsLock'].includes(e.key)) return;
+    e.preventDefault();
+    const k = recording;
+    recording = null;
+    if (e.key === 'Escape' && k !== 'keys.close') { render(); return; }
+    if ((e.key === 'Backspace' || e.key === 'Delete') && ROW[k].nullable) { set(k, false); return; }
+    set(k, {' ': 'Space', Escape: 'Esc', ArrowUp: 'Up', ArrowDown: 'Down', ArrowLeft: 'Left', ArrowRight: 'Right'}[e.key] || e.key);
+    return;
+  }
+  if (e.ctrlKey && (e.key === 'w' || e.key === 'q')) { e.preventDefault(); flush().finally(() => tauri?.window.getCurrentWindow().close()); }
+  else if (e.ctrlKey && e.key === 'f') { e.preventDefault(); $('#search').focus(); }
+  else if (e.key === 'Escape' && $('#sheet').classList.contains('open')) $('#sheetDone').click();
+}, true);
+addEventListener('click', e => { if (recording && !e.target.closest('[data-rec]')) { recording = null; render(); } });
+$('#nav').addEventListener('click', e => {
+  const b = e.target.closest('[data-nav]');
+  if (!b) return;
+  cur = b.dataset.nav;
+  try { history.replaceState(null, '', '#' + cur); } catch {}
+  search = '';
+  $('#search').value = '';
+  recording = null;
+  render();
+  $('.pane').scrollTop = 0;
+});
+$('#search').addEventListener('input', e => { search = e.target.value.trim(); render(); });
+$('#editFile').onclick = () => api('edit_file');
+$('#sheetDone').onclick = () => $('#sheet').classList.remove('open');
+$('#sheet').addEventListener('click', e => { if (e.target.id === 'sheet') $('#sheetDone').click(); });
+new ResizeObserver(afterDraw).observe(document.body);
+document.fonts?.ready.then(afterDraw);
+
+/* ---------- start ---------- */
+async function start() {
+  try {
+    const loaded = await api('load');
+    path = loaded.path;
+    loadError = loaded.error;
+    for (const r of ROWS) {
+      if (r.k in loaded.defaults) r.d = loaded.defaults[r.k];
+      st[r.k] = clone(r.k in loaded.values ? loaded.values[r.k] : r.d);
+    }
+  } catch (e) {
+    loadError = String(e);
+  }
+  $('#path').textContent = home(path);
+  status(tauri ? 'Changes save as you make them' : 'Sample data: nothing is saved');
+  render();
+  check();
+}
+
+// Sample data for a plain browser, where the window's commands don't exist.
+const DEMO = {
+  load: () => ({path: '/home/you/.config/wayhint/config.toml', values: {'keys.peek': 'W'}, defaults: {}, error: null}),
+  save: () => null,
+  edit_file: () => null,
+  fix: ({id}) => `Added to ~/.config/electron-flags.conf:\n--force-renderer-accessibility\nRestart the app to apply it. (${id}, sample)`,
+  doctor: () => ({
+    checks: [{mark: 'ok', what: 'accessibility bus', detail: '9 apps on it'}],
+    settings: [
+      {id: 'qt', title: 'Qt apps', need: "QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 in Hyprland's environment", file: '/home/you/.config/hypr/configs/env.lua', done: true},
+      {id: 'chromium-env', title: 'Chromium and Electron apps', need: "ACCESSIBILITY_ENABLED=1 in Hyprland's environment", file: '/home/you/.config/hypr/configs/env.lua', done: true},
+      {id: 'electron-flag', title: 'Electron apps', need: '--force-renderer-accessibility in ~/.config/electron-flags.conf', file: null, done: false},
+      {id: 'kitty', title: 'kitty', need: 'remote control in kitty.conf, which text mode reads kitty through', file: '/home/you/.config/kitty/kitty.conf', done: true},
+    ],
+    apps: [
+      {pid: 1, class: 'firefox', toolkit: 'GTK', state: 'reads', detail: 'shares its controls', fix: null},
+      {pid: 2, class: 'org.kde.dolphin', toolkit: 'Qt', state: 'reads', detail: 'shares its controls', fix: null},
+      {pid: 3, class: 'kitty', toolkit: 'kitty', state: 'reads', detail: "text through kitty's remote control", fix: null},
+      {pid: 4, class: 'kitty', toolkit: 'kitty', state: 'reads', detail: "text through kitty's remote control", fix: null},
+      {pid: 5, class: 'code', toolkit: 'Electron', state: 'fix', detail: 'needs --force-renderer-accessibility', fix: 'electron-flag'},
+      {pid: 6, class: 'org.telegram.desktop', toolkit: 'Qt', state: 'reopen', detail: 'opened before the accessibility bus restarted: reopen it', fix: null},
+      {pid: 7, class: 'steam', toolkit: 'Other', state: 'pixels', detail: "doesn't share its controls: wayhint reads its pixels", fix: null},
+    ],
+  }),
+};
+
+start();
+}
