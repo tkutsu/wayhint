@@ -179,6 +179,9 @@ pub struct Painter {
     shared: HashSet<PlacementKey>,
     /// How far the input box is moved sideways, in px, while it shakes.
     pub shake: f32,
+    /// The input box's first line at rest in each mode, as it shows: the
+    /// box is never narrower than the widest.
+    pub resting: Vec<String>,
 }
 
 /// Where a `Position::Auto` tag goes by its control, tried in this order:
@@ -356,6 +359,7 @@ impl Painter {
             sides: HashMap::new(),
             shared: HashSet::new(),
             shake: 0.0,
+            resting: Vec::new(),
         })
     }
 
@@ -854,8 +858,8 @@ impl Painter {
     }
 
     /// The input box where `[input]` puts it on the screen: the mode's
-    /// dot and what's typed, then the message. Nothing when neither is
-    /// there.
+    /// dot and what's typed, the message in a box of its own over or under
+    /// it. Nothing when neither is there.
     fn paint_input(&mut self, pixmap: &mut Pixmap, frame: &Frame, area: (f32, f32)) {
         let rows = self.rows(frame, area.0);
         if rows.is_empty() {
@@ -863,51 +867,40 @@ impl Painter {
         }
         if frame.status.line().is_none() {
             let size = self.messages.size_of(&rows);
-            if let Some(rect) = input_spot(frame, &self.messages.style, size, area) {
+            if let Some(rect) = input_spot(frame, &self.messages.style, size, None, area) {
                 let rect = self.shaken(rect);
                 self.messages.draw(pixmap, rect, &rows, false, None);
             }
             return;
         }
         let (line, messages) = rows.split_at(1);
-        // The legend gets a box of its own beside the input box, which
-        // keeps its size and place.
-        let (messages, legend) = if frame.status.showing_help() {
-            (&[][..], messages)
-        } else {
-            (messages, &[][..])
-        };
-        let Some(input) = self.paint_input_box(pixmap, frame, area, line, messages) else {
+        // The message, a match count or the legend, gets a box of its own,
+        // and the input box keeps its size and place.
+        let message = (!messages.is_empty()).then(|| self.messages.size_of(messages));
+        let Some(input) = self.paint_input_box(pixmap, frame, area, line, message) else {
             return;
         };
-        if !legend.is_empty() {
-            let size = self.messages.size_of(legend);
+        if let Some(size) = message {
             let rect = beside(input, size, area);
-            self.messages.draw(pixmap, rect, legend, false, None);
+            self.messages.draw(pixmap, rect, messages, false, None);
         }
     }
 
-    /// The input box: the dot, what's typed in `line`, then `messages`.
-    /// Says where it went, before the shake.
+    /// The input box: the dot and what's typed in `line`, never narrower
+    /// than at rest, with room for a `message` box beside it. Says where it
+    /// went, before the shake.
     fn paint_input_box(
         &mut self,
         pixmap: &mut Pixmap,
         frame: &Frame,
         area: (f32, f32),
         line: &[Row],
-        messages: &[Row],
+        message: Option<(f32, f32)>,
     ) -> Option<Rect> {
         let style = &self.input.style;
         let (width, height) = self.input.size_of(line);
-        let (message_width, message_height) = self.messages.size_of(messages);
-        let size = (
-            width
-                .max(message_width - 2.0 * self.messages.style.padding[1] + 2.0 * style.padding[1])
-                + DOT
-                + DOT_GAP,
-            height + message_height - 2.0 * self.messages.style.padding[0],
-        );
-        let spot = input_spot(frame, style, size, area)?;
+        let size = (width.max(self.rest_width()) + DOT + DOT_GAP, height);
+        let spot = input_spot(frame, style, size, message, area)?;
         let rect = self.shaken(spot);
         let [pad_y, pad_x] = style.padding;
         let (left, top) = (rect.left() + pad_x, rect.top() + pad_y);
@@ -917,11 +910,19 @@ impl Painter {
             (left, top + self.input.line_height / 2.0),
             self.accent(frame.status.mode),
         );
-        let text = left + DOT + DOT_GAP;
-        self.input.draw_rows(pixmap, (text, top), line, None);
-        self.messages
-            .draw_rows(pixmap, (text, top + self.input.line_height), messages, None);
+        self.input
+            .draw_rows(pixmap, (left + DOT + DOT_GAP, top), line, None);
         Some(spot)
+    }
+
+    /// The widest of the input box's first lines at rest, padding
+    /// included: typing or a mode switch never makes the box narrower than
+    /// it starts.
+    fn rest_width(&self) -> f32 {
+        self.resting
+            .iter()
+            .map(|line| self.input.size_of(&[self.input.row(line, 0, 0)]).0)
+            .fold(0.0, f32::max)
     }
 
     /// `rect` moved by the shake.
@@ -970,12 +971,7 @@ impl Painter {
         }) = &frame.status.info
         {
             let color = Info::color(*kind);
-            let padding = if frame.status.line().is_some() {
-                self.input.style.padding[1]
-            } else {
-                text.style.padding[1]
-            };
-            let screen = width - 2.0 * (EDGE + padding);
+            let screen = width - 2.0 * (EDGE + text.style.padding[1]);
             let room = screen.min(typed.max(MESSAGE_WIDTH * text.style.size));
             let keys = message.contains('\t');
             let lines = if keys {
@@ -1460,10 +1456,17 @@ fn place(
 }
 
 /// Where `[input]` puts a box of `size` on the screen, `MARGIN` px in from
-/// its edges. If that covers the current match, the box goes to the other
-/// half of the screen, where its own vertical offset doesn't apply.
+/// its edges. If that, or a box of `message` size [`beside`] it, covers
+/// the current match, the box goes to the other half of the screen, where
+/// its own vertical offset doesn't apply.
 #[allow(clippy::cast_possible_truncation)] // logical sizes fit an i32
-fn input_spot(frame: &Frame, style: &Style, size: (f32, f32), (w, h): (f32, f32)) -> Option<Rect> {
+fn input_spot(
+    frame: &Frame,
+    style: &Style,
+    size: (f32, f32),
+    message: Option<(f32, f32)>,
+    (w, h): (f32, f32),
+) -> Option<Rect> {
     let inset = BoxRect::new(
         MARGIN,
         MARGIN,
@@ -1475,12 +1478,14 @@ fn input_spot(frame: &Frame, style: &Style, size: (f32, f32), (w, h): (f32, f32)
         let at = position.on(inset).offset(Point::new(x, y));
         place(at, position, size, (w, h))
     };
-    let covers = |rect: Rect| {
+    let hits = |rect: Rect| {
         frame
             .highlights
             .iter()
             .any(|h| h.current && whole_px(rect).intersect(h.rect).is_some())
     };
+    let covers =
+        |rect: Rect| hits(rect) || message.is_some_and(|size| hits(beside(rect, size, (w, h))));
     let first = spot(style.position, y)?;
     if !covers(first) {
         return Some(first);
@@ -2684,8 +2689,8 @@ mod tests {
     }
 
     #[test]
-    fn the_input_box_has_what_is_typed_then_the_message() {
-        let mut painter = boxed([10, 10]);
+    fn the_message_gets_its_own_box_centred_under_the_input_box() {
+        let mut painter = boxed([200, 10]);
         let red = Info::color(Notice::NoMatch);
         let is = |c: Color| {
             move |p: PremultipliedColorU8| {
@@ -2696,6 +2701,14 @@ mod tests {
         painter.paint(&mut pixmap, &Frame::default());
         assert!(pixmap.pixels().iter().all(|p| p.alpha() == 0), "no box");
 
+        painter.paint(
+            &mut pixmap,
+            &Frame {
+                status: Status::plain("abc"),
+                ..Frame::default()
+            },
+        );
+        let alone = bounds(&pixmap, |p| p.alpha() > 0x80);
         let frame = Frame {
             status: Status {
                 info: Some(Message::new(Notice::NoMatch, "no tag starts with q")),
@@ -2704,13 +2717,13 @@ mod tests {
             ..Frame::default()
         };
         painter.paint(&mut pixmap, &frame);
-        let typed = bounds(&pixmap, is(Color::rgba(255, 255, 255, 255)));
         let message = bounds(&pixmap, is(red));
-        assert!(message[1] >= typed[3], "the message is under what's typed");
-        assert!(
-            (message[0] - typed[0]).abs() <= 2,
-            "the message starts where the typed text does"
-        );
+        assert!(message[1] > alone[3], "the message is under the box");
+        let centre = i32::midpoint(alone[0], alone[2]);
+        let middle = i32::midpoint(message[0], message[2]);
+        assert!((centre - middle).abs() <= 3, "centred: {centre} {middle}");
+        let both = bounds(&pixmap, |p| p.alpha() > 0x80);
+        assert_eq!(both[1], alone[1], "the input box stays put");
         let shown = bounds(&pixmap, |p| p.alpha() > 0);
         assert!(shown[0] >= 10 && shown[1] >= 10, "where [input] puts it");
 
@@ -2731,6 +2744,27 @@ mod tests {
         #[allow(clippy::cast_possible_truncation)]
         let height = two as i32;
         assert_eq!(shown[3] - shown[1], height);
+    }
+
+    #[test]
+    fn the_input_box_is_never_narrower_than_at_rest() {
+        let mut painter = boxed([10, 10]);
+        let find = Status::idle(true).offering_help(Some("/"));
+        painter.resting = vec![find.line().unwrap().0];
+        let mut box_of = |status: Status| {
+            let mut pixmap = Pixmap::new(800, 200).unwrap();
+            let frame = Frame {
+                status,
+                ..Frame::default()
+            };
+            painter.paint(&mut pixmap, &frame);
+            bounds(&pixmap, |p| p.alpha() > 0x80)
+        };
+        let rest = box_of(find);
+        let typed = box_of(Status::text(None, false, Some("a"), Some((1, 3))));
+        assert_eq!(&typed[..3], &rest[..3], "same box, the count beside it");
+        let long = box_of(Status::plain(&"w".repeat(60)));
+        assert!(long[2] > rest[2], "a long query still fits");
     }
 
     #[test]
