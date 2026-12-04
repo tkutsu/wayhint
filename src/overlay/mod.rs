@@ -416,19 +416,10 @@ impl Overlay {
     }
 
     /// The keys the overlay reads or names itself: while `[keys] peek` is
-    /// held, it fades to `PEEK`, and the idle box names the help key, its
-    /// size in either mode the least the box takes.
+    /// held, it fades to `PEEK`, and the idle box names the help key.
     pub fn set_keys(&mut self, verbs: &crate::config::Verbs) {
         self.state.peek.key = verbs.peek();
         self.help = verbs.help_label().map(str::to_owned);
-        let (input, info) = self.visible;
-        self.painter.resting = [true, false]
-            .map(|text| {
-                Status::idle(text)
-                    .offering_help(self.help.as_deref())
-                    .visible(input, info)
-            })
-            .into();
     }
 
     /// Whether an arrow is held down, ticking.
