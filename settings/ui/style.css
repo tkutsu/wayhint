@@ -161,7 +161,7 @@ footer .sp{flex:1}
 .nks{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:12px;font-size:12.5px;color:var(--ink2)}
 kbd{font:12px var(--mono);background:var(--mock2);border-radius:5px;padding:2px 6px;box-shadow:0 0 0 .5px var(--sep),0 1px 0 .5px var(--sep);color:var(--ink);margin-right:4px}
 .tl{position:relative;height:68px;margin:2px 4px 0}
-.tl .busy{position:absolute;left:0;top:22px;bottom:18px;background:var(--fill);border-radius:6px}
+.tl .active{position:absolute;left:0;top:22px;bottom:18px;background:var(--fill);border-radius:6px}
 .tl .ax{position:absolute;left:0;right:0;bottom:18px;border-top:1px solid var(--sep)}
 .tk{position:absolute;bottom:18px;width:2px;height:24px;margin-left:-1px;border-radius:1px;background:var(--acc)}
 .tl b{position:absolute;bottom:0;font-size:12px;font-weight:400;color:var(--ink2);transform:translateX(-50%);white-space:nowrap}.tl b:first-of-type{transform:none}.tl b:last-of-type{transform:translateX(-100%)}

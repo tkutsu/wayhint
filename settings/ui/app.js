@@ -230,7 +230,7 @@ scan() {
   if (!every) return '<p class="cap2" style="margin:0">Wayhint scans when it starts and again after each action, never on a timer.</p>';
   const span = 10000, busyUntil = 3000, ticks = [];
   for (let t = 0, step = every; t <= span; t += step) { ticks.push(t); if (t >= busyUntil) step = Math.min(step * 2, 2000); }
-  return `<div class="tl"><div class="busy" style="width:${busyUntil / span * 100}%"></div><span class="lb" style="left:0">Changing</span><span class="lb" style="left:${busyUntil / span * 100}%">Idle</span><div class="ax"></div>${ticks.map(t => `<span class="tk" style="left:${t / span * 100}%"></span>`).join('')}${[0, 5, 10].map(s => `<b style="left:${s * 10}%">${s} s</b>`).join('')}</div><p class="cap2">${ticks.length} scans in 10 s. Every ${every} ms while the screen changes, doubling to 2 s once it settles.</p>`;
+  return `<div class="tl"><div class="active" style="width:${busyUntil / span * 100}%"></div><span class="lb" style="left:0">Changing</span><span class="lb" style="left:${busyUntil / span * 100}%">Idle</span><div class="ax"></div>${ticks.map(t => `<span class="tk" style="left:${t / span * 100}%"></span>`).join('')}${[0, 5, 10].map(s => `<b style="left:${s * 10}%">${s} s</b>`).join('')}</div><p class="cap2">${ticks.length} scans in 10 s. Every ${every} ms while the screen changes, doubling to 2 s once it settles.</p>`;
 },
 };
 
