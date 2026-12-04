@@ -13,10 +13,17 @@ use crate::style::Notice;
 
 /// What the box says in find mode with nothing typed: the box is always
 /// there while a run takes keys, so the mode is never a guess.
-pub const FIND: &str = "Find · Tab for hints";
+pub const FIND: &str = "Find";
 
 /// The same in hint mode.
-pub const HINTS: &str = "Hints · Tab to find";
+pub const HINTS: &str = "Hints";
+
+/// Under [`FIND`], where the match count goes once something is typed:
+/// the key to the other mode.
+pub const TO_HINTS: &str = "Tab for hints";
+
+/// The same under [`HINTS`].
+pub const TO_FIND: &str = "Tab to find";
 
 /// The input box, whole: which mode, what's typed, its first line, the
 /// match count, the message.
@@ -66,8 +73,6 @@ pub enum Role {
     Query,
     /// [`FIND`] or [`HINTS`], while nothing is typed.
     Placeholder,
-    /// ` · / for actions` after the placeholder: the help key.
-    Help,
 }
 
 /// Which match is current, from 1, of how many: both `None` while the
@@ -119,7 +124,7 @@ impl Status {
     /// With the tags up: `typed`, the letters typed so far, show after
     /// `drop` while `holding`, else after the armed `verb`, both dimmed.
     /// Without `hints` the letters stay on the tags, and the line has only
-    /// the verb. With nothing typed or armed, [`HINTS`].
+    /// the verb. With nothing typed or armed, [`HINTS`] over [`TO_FIND`].
     pub fn tags(typed: String, verb: Option<&'static str>, holding: bool, hints: bool) -> Self {
         let lead = if holding {
             Some((Role::Drop, "drop"))
@@ -135,7 +140,8 @@ impl Status {
         if !shown.is_empty() {
             segments.push(Segment::new(Role::TagInput, shown, false));
         }
-        if segments.is_empty() && typed.is_empty() {
+        let idle = segments.is_empty() && typed.is_empty();
+        if idle {
             segments.push(Segment::new(Role::Placeholder, HINTS, true));
         }
         Self {
@@ -144,6 +150,7 @@ impl Status {
             verb,
             holding,
             segments,
+            info: idle.then(|| Message::new(Notice::Info, TO_FIND)),
             ..Self::default()
         }
     }
@@ -151,8 +158,9 @@ impl Status {
     /// Text mode: `drop` while `holding`, else the armed `verb`, dimmed,
     /// then the `query`. Its
     /// `position` goes in the info line; `None` while matches are being
-    /// found. With nothing typed or armed, [`FIND`], dimmed. `query` is
-    /// `None` while the windows' text is being read.
+    /// found. With nothing typed or armed, [`FIND`], dimmed, over
+    /// [`TO_HINTS`]. `query` is `None` while the windows' text is being
+    /// read.
     pub fn text(
         verb: Option<&'static str>,
         holding: bool,
@@ -170,9 +178,10 @@ impl Status {
             total: None,
             pending: true,
         };
+        let idle = segments.is_empty() && query.is_none_or(str::is_empty);
         let matches = match query {
             None | Some("") => {
-                if segments.is_empty() {
+                if idle {
                     segments.push(Segment::new(Role::Placeholder, FIND, true));
                 }
                 query.is_none().then_some(pending)
@@ -193,37 +202,31 @@ impl Status {
             holding,
             segments,
             matches,
-            info: query.filter(|query| !query.is_empty()).map(|_| {
-                let text = match position {
-                    None => "finding matches".into(),
-                    Some((_, 0)) => "0 matches".into(),
-                    Some((1, 1)) => "1 match".into(),
-                    Some((at, of)) => format!("match {at} of {of}"),
-                };
-                Message::new(Notice::Info, text)
-            }),
+            info: if idle {
+                Some(Message::new(Notice::Info, TO_HINTS))
+            } else {
+                query.filter(|query| !query.is_empty()).map(|_| {
+                    let text = match position {
+                        None => "finding matches".into(),
+                        Some((_, 0)) => "0 matches".into(),
+                        Some((1, 1)) => "1 match".into(),
+                        Some((at, of)) => format!("match {at} of {of}"),
+                    };
+                    Message::new(Notice::Info, text)
+                })
+            },
         }
     }
 
-    /// The placeholder, if it shows, is followed by the help `key`: `Hints ·
-    /// Tab to find · / for actions`.
+    /// Under the placeholder, if it shows, the help `key` follows the key
+    /// to the other mode: `Tab to find · / for help`.
     #[must_use]
     pub fn offering_help(mut self, key: Option<&str>) -> Self {
         let placeholder = self.segments.iter().any(|s| s.role == Role::Placeholder);
-        if let (true, Some(key)) = (placeholder, key) {
-            let help = Segment::new(Role::Help, format!(" · {key} for actions"), true);
-            self.segments.push(help);
+        if let (true, Some(key), Some(info)) = (placeholder, key, &mut self.info) {
+            info.text = format!("{} · {key} for help", info.text);
         }
         self
-    }
-
-    /// How many of the first line's last characters name the help key.
-    pub fn help_len(&self) -> usize {
-        self.segments
-            .iter()
-            .filter(|s| s.role == Role::Help)
-            .map(|s| s.text.chars().count())
-            .sum()
     }
 
     /// Whether the help key's legend is up.
@@ -329,29 +332,29 @@ mod tests {
         let find = Status::idle(true);
         assert_eq!(find.mode, Some(Mode::Text));
         assert_eq!(roles(&find), [(Role::Placeholder, FIND, true)]);
-        assert_eq!((find.matches, find.info), (None, None));
+        assert_eq!(find.matches, None);
+        assert_eq!(find.info, Some(Message::new(Notice::Info, TO_HINTS)));
         let hints = Status::idle(false);
         assert_eq!(hints.mode, Some(Mode::Tags));
         assert_eq!(roles(&hints), [(Role::Placeholder, HINTS, true)]);
     }
 
     #[test]
-    fn the_placeholder_names_the_help_key_and_nothing_else_does() {
+    fn under_the_placeholder_go_the_mode_and_help_keys_and_nowhere_else() {
         let hints = Status::idle(false).offering_help(Some("/"));
-        assert_eq!(
-            hints.line().unwrap().0,
-            "Hints · Tab to find · / for actions"
-        );
+        assert_eq!(hints.line().unwrap().0, "Hints");
+        assert_eq!(hints.info.unwrap().text, "Tab to find · / for help");
         let find = Status::idle(true).offering_help(Some("?"));
-        assert_eq!(
-            find.line().unwrap().0,
-            "Find · Tab for hints · ? for actions"
-        );
+        assert_eq!(find.line().unwrap().0, "Find");
+        assert_eq!(find.info.unwrap().text, "Tab for hints · ? for help");
         assert_eq!(Status::idle(false).offering_help(None), Status::idle(false));
         let typed = Status::tags("A".into(), None, false, true);
+        assert_eq!(typed.info, None);
         assert_eq!(typed.clone().offering_help(Some("/")), typed);
-        assert_eq!(hints.help_len(), " · / for actions".chars().count());
-        assert!(dimmed_first(&hints));
+        let armed = Status::text(Some("double"), false, Some(""), None);
+        assert_eq!(armed.info, None, "a verb fills the first line");
+        let found = Status::text(None, false, Some("x"), Some((1, 1)));
+        assert_eq!(found.clone().offering_help(Some("/")), found);
     }
 
     #[test]
@@ -393,6 +396,9 @@ mod tests {
         let reading = Status::text(Some("double"), false, None, None);
         assert_eq!(reading.line(), Some(("double ".into(), 7)));
         assert_eq!(reading.info, None, "nothing typed yet");
+        let loading = Status::text(None, false, None, None);
+        assert_eq!(loading.line(), Some((FIND.into(), FIND.chars().count())));
+        assert_eq!(loading.info, Some(Message::new(Notice::Info, TO_HINTS)));
         assert!(reading.matches.unwrap().pending);
         let holding = Status::text(Some("double"), true, Some(""), None);
         assert_eq!(

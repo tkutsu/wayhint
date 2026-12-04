@@ -1113,7 +1113,11 @@ mod tests {
         );
         assert!(now.backspace());
         typed(&mut now.search, "");
-        assert_eq!(now.draw(&config).status.info, None);
+        assert_eq!(
+            now.draw(&config).status.info,
+            Some(Message::new(Notice::Info, "Tab for hints · / for help")),
+            "nothing typed: the keys again"
+        );
 
         typed(&mut now.search, "x");
         now.stale = true;

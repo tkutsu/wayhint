@@ -142,14 +142,12 @@ struct Glyph {
 
 /// One line of a box: `text` in `color`, its first `verb` characters in
 /// the box's verb colour and the rest of its first `dimmed` in its dimmed
-/// colour, fainter still from `faint` on. A legend line (`keys`) dims its
-/// key, every cell after the first, and right-aligns its first cell
-/// against it.
+/// colour. A legend line (`keys`) dims its key, every cell after the
+/// first, and right-aligns its first cell against it.
 struct Row {
     text: String,
     verb: usize,
     dimmed: usize,
-    faint: Option<usize>,
     color: Color,
     keys: bool,
 }
@@ -179,6 +177,9 @@ pub struct Painter {
     shared: HashSet<PlacementKey>,
     /// How far the input box is moved sideways, in px, while it shakes.
     pub shake: f32,
+    /// The input box at rest in each mode, as it shows: the box never gets
+    /// smaller than the largest.
+    pub resting: Vec<Status>,
 }
 
 /// Where a `Position::Auto` tag goes by its control, tried in this order:
@@ -356,6 +357,7 @@ impl Painter {
             sides: HashMap::new(),
             shared: HashSet::new(),
             shake: 0.0,
+            resting: Vec::new(),
         })
     }
 
@@ -887,8 +889,8 @@ impl Painter {
         }
     }
 
-    /// The input box: the dot, what's typed in `line`, then `messages`.
-    /// Says where it went, before the shake.
+    /// The input box: the dot, what's typed in `line`, then `messages`,
+    /// never smaller than at rest. Says where it went, before the shake.
     fn paint_input_box(
         &mut self,
         pixmap: &mut Pixmap,
@@ -898,15 +900,9 @@ impl Painter {
         messages: &[Row],
     ) -> Option<Rect> {
         let style = &self.input.style;
-        let (width, height) = self.input.size_of(line);
-        let (message_width, message_height) = self.messages.size_of(messages);
-        let size = (
-            width
-                .max(message_width - 2.0 * self.messages.style.padding[1] + 2.0 * style.padding[1])
-                + DOT
-                + DOT_GAP,
-            height + message_height - 2.0 * self.messages.style.padding[0],
-        );
+        let (width, height) = self.box_size(line, messages);
+        let (rest_width, rest_height) = self.rest_size(area.0);
+        let size = (width.max(rest_width), height.max(rest_height));
         let spot = input_spot(frame, style, size, area)?;
         let rect = self.shaken(spot);
         let [pad_y, pad_x] = style.padding;
@@ -922,6 +918,34 @@ impl Painter {
         self.messages
             .draw_rows(pixmap, (text, top + self.input.line_height), messages, None);
         Some(spot)
+    }
+
+    /// The input box's size around `line` and `messages`.
+    fn box_size(&self, line: &[Row], messages: &[Row]) -> (f32, f32) {
+        let (pad, message_pad) = (self.input.style.padding, self.messages.style.padding);
+        let (width, height) = self.input.size_of(line);
+        let (message_width, message_height) = self.messages.size_of(messages);
+        (
+            width.max(message_width - 2.0 * message_pad[1] + 2.0 * pad[1]) + DOT + DOT_GAP,
+            height + message_height - 2.0 * message_pad[0],
+        )
+    }
+
+    /// The largest of the boxes at rest, on a screen `width` wide: typing
+    /// or a mode switch never makes the box smaller than it starts.
+    fn rest_size(&self, width: f32) -> (f32, f32) {
+        self.resting
+            .iter()
+            .map(|status| {
+                let frame = Frame {
+                    status: status.clone(),
+                    ..Frame::default()
+                };
+                let rows = self.rows(&frame, width);
+                let (line, messages) = rows.split_at(rows.len().min(1));
+                self.box_size(line, messages)
+            })
+            .fold((0.0, 0.0), |(w, h), (a, b)| (w.max(a), h.max(b)))
     }
 
     /// `rect` moved by the shake.
@@ -956,13 +980,7 @@ impl Painter {
         let mut typed = 0.0;
         if let Some((line, dimmed)) = frame.status.line() {
             typed = self.input.width(&line);
-            let mut row = self.input.row(&line, frame.status.verb_len(), dimmed);
-            // The help key's hint recedes while its legend is up.
-            let help = frame.status.help_len();
-            if frame.status.showing_help() && help > 0 {
-                row.faint = Some(line.chars().count() - help);
-            }
-            rows.push(row);
+            rows.push(self.input.row(&line, frame.status.verb_len(), dimmed));
         }
         if let Some(Message {
             kind,
@@ -987,7 +1005,6 @@ impl Painter {
                 text: line,
                 verb: 0,
                 dimmed: 0,
-                faint: None,
                 color,
                 keys,
             }));
@@ -1202,7 +1219,6 @@ impl TextPainter {
             text: text.to_owned(),
             verb,
             dimmed: typed,
-            faint: None,
             color: self.style.text,
             keys: false,
         }
@@ -1290,7 +1306,6 @@ impl TextPainter {
         text: Option<&Paint<'_>>,
     ) {
         let (verb, dimmed) = (self.style.verb, self.style.dimmed);
-        let faint = dimmed.alpha(dimmed.a / 2);
         let (columns, gap) = (self.columns(rows), self.gap());
         #[allow(clippy::cast_precision_loss)] // a legend has two columns
         let table = columns.iter().sum::<f32>() + columns.len().saturating_sub(1) as f32 * gap;
@@ -1310,8 +1325,6 @@ impl TextPainter {
                 for letter in cell.chars() {
                     let (color, gradient) = if index < row.verb {
                         (verb, None)
-                    } else if row.faint.is_some_and(|from| index >= from) {
-                        (faint, None)
                     } else if index < row.dimmed || row.keys && (i > 0 || note) {
                         (dimmed, None)
                     } else {
@@ -2843,11 +2856,7 @@ mod tests {
                 },
             );
             let both = bounds(&both, fill);
-            assert_eq!(
-                rows[0].faint,
-                Some(crate::status::HINTS.chars().count()),
-                "the hint recedes"
-            );
+            assert!(rows[1].keys, "the legend takes the keys line's place");
             if above {
                 assert_eq!(both[3], alone[3], "{position:?}: same bottom edge");
                 assert!(
@@ -2862,6 +2871,41 @@ mod tests {
                 );
             }
         }
+    }
+
+    #[test]
+    fn the_box_keeps_its_resting_size_as_you_type() {
+        let style = Style::default();
+        let input = crate::style::Input::new(&style).style;
+        let mut painter =
+            Painter::new(&style, &Marks::new(&style), &input, &Info::default(), 1.0).unwrap();
+        let find = Status::idle(true).offering_help(Some("/"));
+        painter.resting = vec![find.clone(), Status::idle(false).offering_help(Some("/"))];
+        let mut box_of = |status: Status| {
+            let mut pixmap = Pixmap::new(800, 600).unwrap();
+            let frame = Frame {
+                status,
+                ..Frame::default()
+            };
+            painter.paint(&mut pixmap, &frame);
+            bounds(&pixmap, |p| p.alpha() > 0x80 && p.green() < 0x40)
+        };
+        let rest = box_of(find);
+        assert_eq!(box_of(Status::idle(false).offering_help(Some("/"))), rest);
+        assert_eq!(
+            box_of(Status::text(None, false, Some("a"), Some((1, 3)))),
+            rest
+        );
+        let missed = Status {
+            info: Some(Message::new(Notice::NoMatch, "no match")),
+            ..Status::text(None, false, Some("zq"), Some((0, 0)))
+        };
+        assert_eq!(box_of(missed), rest);
+        let long = box_of(Status::text(None, false, Some(&"w".repeat(60)), None));
+        assert!(
+            long[2] - long[0] > rest[2] - rest[0],
+            "a long query still fits"
+        );
     }
 
     #[test]
