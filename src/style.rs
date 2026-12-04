@@ -45,11 +45,20 @@ impl Color {
 }
 
 /// Find mode's colour, `[words] color`: the matches, the words' first
-/// letters and the input box's border.
-pub const FIND: Color = Color::rgba(0x94, 0xe2, 0xd5, 0xff);
+/// letters and the input box's mode dot. The colours come from one
+/// dark-mode palette, so they sit together: mint here, yellow for hints, red
+/// for what went wrong.
+pub const FIND: Color = Color::rgba(0x66, 0xd4, 0xcf, 0xff);
 
-/// Hint mode's colour, `[hints] color`: the tags and the input box's border.
-pub const HINT: Color = Color::rgba(0xf5, 0xe8, 0x73, 0xff);
+/// Hint mode's colour, `[hints] color`: the tags and the input box's mode dot.
+pub const HINT: Color = Color::rgba(0xff, 0xd6, 0x0a, 0xff);
+
+/// Letters on a light tag: near black, softer than pure black.
+const INK: Color = Color::rgba(0x1d, 0x1d, 0x1f, 0xff);
+/// Letters on a dark tag, and what's typed in the input box.
+const PAPER: Color = Color::rgba(0xf5, 0xf5, 0xf7, 0xff);
+/// Secondary text in the input box: a placeholder, a count.
+const SECONDARY: Color = Color::rgba(0xeb, 0xeb, 0xf5, 0x99);
 
 impl TryFrom<String> for Color {
     type Error = String;
@@ -285,18 +294,19 @@ impl Default for Style {
             font: "sans-serif:bold".into(),
             size: 11.0,
             // The colours below come from `HINT`, through `tinted`.
-            text: Color::rgba(0, 0, 0, 0xff),
+            text: INK,
             text_end: None,
             text_direction: Direction::default(),
-            dimmed: Color::rgba(0, 0, 0, 0x66),
+            dimmed: INK.alpha(0x66),
             verb: Color::rgba(0x9a, 0x34, 0x12, 0xff),
             background: HINT,
             background_end: None,
             background_direction: Direction::Bottom,
             border: HINT,
-            shadow: Color::rgba(0, 0, 0, 0x40),
-            shadow_offset: [0, 2],
-            shadow_size: 3.0,
+            // Close and dark: it lifts a tag off a light app and a dark one.
+            shadow: Color::rgba(0, 0, 0, 0x55),
+            shadow_offset: [0, 1],
+            shadow_size: 2.0,
             border_width: 1.0,
             radius: 3.0,
             padding: [1.0, 3.0],
@@ -321,20 +331,21 @@ impl Style {
         self.validate_table("hints")
     }
 
-    /// Tags in `accent`, `[hints] color`: shaded from a paler top down to
-    /// the accent, outlined in a darker shade, with black or white letters,
-    /// whichever reads on it.
+    /// Tags in `accent`, `[hints] color`: filled flat with it, edged by a
+    /// faint hairline, with near-black or white letters, whichever reads
+    /// on it. Typed letters fade.
     pub fn tinted(self, accent: Color) -> Self {
-        let pale = |c: u8| c + (255 - c) / 5 * 3;
-        let dark = |c: u8| c / 2;
-        let ink = if accent.light() { 0 } else { 0xff };
+        let (ink, edge) = if accent.light() {
+            (INK, Color::rgba(0, 0, 0, 0x40))
+        } else {
+            (PAPER, Color::rgba(0xff, 0xff, 0xff, 0x40))
+        };
         Self {
-            background: Color::rgba(pale(accent.r), pale(accent.g), pale(accent.b), accent.a),
-            background_end: Some(accent),
-            background_direction: Direction::Bottom,
-            border: Color::rgba(dark(accent.r), dark(accent.g), dark(accent.b), accent.a),
-            text: Color::rgba(ink, ink, ink, 0xff),
-            dimmed: Color::rgba(ink, ink, ink, 0x66),
+            background: accent,
+            background_end: None,
+            border: edge,
+            text: ink,
+            dimmed: ink.alpha(0x66),
             ..self
         }
     }
@@ -390,7 +401,9 @@ pub struct Input {
 }
 
 impl Input {
-    /// A centered dark input box, with the hints' font and shadow.
+    /// A neutral dark glass box at the bottom of the screen, in the hints'
+    /// font: the colour belongs to the tags and the matches, and the box
+    /// shows the mode only by its dot.
     pub fn new(tags: &Style) -> Self {
         Self {
             visible: true,
@@ -398,15 +411,18 @@ impl Input {
             autohide: Duration::ZERO,
             style: Style {
                 size: 18.0,
-                text: Color::rgba(0xe8, 0xdc, 0xc4, 0xff),
-                dimmed: Color::rgba(0xe8, 0xdc, 0xc4, 0x66),
-                verb: Color::rgba(0xfa, 0xb3, 0x87, 0xff),
-                background: Color::rgba(0x11, 0x11, 0x11, 0x90),
-                border: Color::rgba(0x80, 0x80, 0x80, 0x90),
+                text: PAPER,
+                dimmed: SECONDARY,
+                verb: Color::rgba(0xff, 0x9f, 0x0a, 0xff),
+                background: Color::rgba(0x1c, 0x1c, 0x1e, 0xe0),
+                border: Color::rgba(0xff, 0xff, 0xff, 0x1a),
                 border_width: 1.0,
+                shadow: Color::rgba(0, 0, 0, 0x59),
+                shadow_offset: [0, 4],
+                shadow_size: 9.0,
                 radius: 12.0,
                 padding: [6.0, 9.0],
-                position: Position::Center,
+                position: Position::Bottom,
                 offset: [0, 0],
                 ..tags.clone()
             },
@@ -462,17 +478,17 @@ impl Default for Info {
 }
 
 impl Info {
-    /// What wayhint says: the input box's text colour.
-    const SAYS: Color = Color::rgba(0xe8, 0xdc, 0xc4, 0xff);
-    /// What went wrong.
-    const WRONG: Color = Color::rgba(0xf3, 0x8b, 0xa8, 0xff);
+    /// What went wrong: the palette's red.
+    const WRONG: Color = Color::rgba(0xff, 0x45, 0x3a, 0xff);
 
-    /// A message's colour: what went wrong in red, the rest in the input
-    /// box's own text colour.
+    /// A message's colour: what went wrong in red, the key list in the
+    /// input box's text colour, and the rest, a count or `scanning`, as
+    /// secondary text.
     pub const fn color(notice: Notice) -> Color {
         match notice {
             Notice::NoTargets | Notice::NoMatch => Self::WRONG,
-            Notice::Info | Notice::Scanning | Notice::Help => Self::SAYS,
+            Notice::Help => PAPER,
+            Notice::Info | Notice::Scanning => SECONDARY,
         }
     }
 }
@@ -501,25 +517,28 @@ pub struct Marks {
 }
 
 impl Marks {
-    /// Every mark in shades of `accent`, `[words] color`: a faint fill and
-    /// outline on every match, stronger on the current one, and the accent
-    /// itself on the words' first letters, as `mark` draws them. The
-    /// matches' corners round as much as the tags', `radius`.
+    /// Every mark in shades of `accent`, `[words] color`: a soft fill with
+    /// no outline on every match; on the current one a stronger fill ringed
+    /// in the accent itself, so the eye lands there; and the accent on the
+    /// words' first letters, as `mark` draws them. The matches' corners
+    /// round as much as the tags', `radius`. The fills stay translucent:
+    /// the match's own text shows through.
     pub const fn tinted(accent: Color, radius: f32, mark: StartMark) -> Self {
         let all = Mark {
-            background: accent.alpha(0x22),
+            background: accent.alpha(0x4d),
             background_end: None,
             background_direction: Direction::Right,
-            border: accent.alpha(0x88),
-            border_width: 1.0,
+            border: accent.alpha(0),
+            border_width: 0.0,
             radius,
             padding: [0.0, 2.0],
         };
         Self {
             all,
             current: Mark {
-                background: accent.alpha(0x88),
-                border: accent.alpha(0xcc),
+                background: accent.alpha(0x80),
+                border: accent.alpha(0xff),
+                border_width: 1.5,
                 ..all
             },
             starts: Starts {
@@ -581,17 +600,18 @@ mod tests {
     fn marks_are_shades_of_the_find_colour() {
         let red = Color::rgba(0xff, 0, 0, 0xff);
         let marks = Marks::tinted(red, 5.0, StartMark::Box);
-        assert_eq!(marks.all.background, red.alpha(0x22));
-        assert_eq!(marks.all.border, red.alpha(0x88));
+        assert_eq!(marks.all.background, red.alpha(0x4d));
+        assert_eq!(marks.all.border_width, 0.0, "no outline on every match");
         assert_eq!(marks.all.radius, 5.0, "rounded as the tags are");
         assert_eq!(
             marks.current,
             Mark {
-                background: red.alpha(0x88),
-                border: red.alpha(0xcc),
+                background: red.alpha(0x80),
+                border: red,
+                border_width: 1.5,
                 ..marks.all
             },
-            "the current match is the same, stronger"
+            "the current match is stronger, and ringed"
         );
         assert_eq!(marks.starts.mark, StartMark::Box);
         assert_eq!(
@@ -600,35 +620,51 @@ mod tests {
         );
         assert_eq!(
             Marks::new(&Style::default()).all.background,
-            FIND.alpha(0x22)
+            FIND.alpha(0x4d)
         );
     }
 
     #[test]
-    fn a_hint_colour_shades_the_tags_with_letters_that_read_on_it() {
+    fn a_hint_colour_fills_the_tags_flat_with_letters_that_read_on_it() {
         let accent = Color::rgba(0xff, 0xee, 0x88, 0xff);
         let light = Style::default().tinted(accent);
+        assert_eq!(light.background, accent, "flat");
+        assert_eq!(light.background_end, None, "no gradient");
         assert_eq!(
-            light.background,
-            Color::rgba(0xff, 0xf7, 0xcd, 0xff),
-            "paler on top"
+            light.border,
+            Color::rgba(0, 0, 0, 0x40),
+            "a faint dark hairline"
         );
-        assert_eq!(
-            light.background_end,
-            Some(accent),
-            "the colour itself below"
-        );
-        assert_eq!(light.border, Color::rgba(0x7f, 0x77, 0x44, 0xff));
-        assert_eq!(light.text, Color::rgba(0, 0, 0, 0xff));
+        assert_eq!(light.text, INK);
+        assert_eq!(light.dimmed, INK.alpha(0x66), "typed letters fade");
         assert_eq!(
             Style::default(),
             Style::default().tinted(HINT),
             "the default is HINT's"
         );
         let dark = Style::default().tinted(Color::rgba(0x20, 0x30, 0x60, 0xcc));
-        assert_eq!(dark.text, Color::rgba(0xff, 0xff, 0xff, 0xff));
-        assert_eq!(dark.dimmed, Color::rgba(0xff, 0xff, 0xff, 0x66));
-        assert_eq!(dark.border.a, 0xcc, "as opaque as the fill");
+        assert_eq!(dark.text, PAPER);
+        assert_eq!(dark.dimmed, PAPER.alpha(0x66));
+        assert_eq!(
+            dark.border,
+            Color::rgba(0xff, 0xff, 0xff, 0x40),
+            "a light hairline"
+        );
+    }
+
+    #[test]
+    fn the_input_box_is_neutral_and_sits_at_the_bottom() {
+        let input = Input::new(&Style::default());
+        let style = &input.style;
+        assert_eq!(style.position, Position::Bottom);
+        for color in [style.background, style.border] {
+            assert!(
+                color.r.abs_diff(color.g) <= 2 && color.g.abs_diff(color.b) <= 2,
+                "{color} is grey: the colour is the mode's"
+            );
+        }
+        assert_eq!(Info::color(Notice::NoMatch), Info::WRONG);
+        assert_eq!(Info::color(Notice::Info), SECONDARY);
     }
 
     #[test]

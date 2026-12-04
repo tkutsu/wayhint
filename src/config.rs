@@ -296,6 +296,8 @@ struct FileKeys {
     hold: Option<Binding>,
     repeat: Option<Binding>,
     help: Option<Binding>,
+    /// Held, fades the overlay to see what's under it.
+    peek: Option<Binding>,
     /// Closing must always have a key.
     close: Option<String>,
 }
@@ -393,6 +395,8 @@ const DEFAULT_VERBS: [(Action, Option<KeyCode>, bool); 10] = [
 
 /// The help key is unshifted `/` on US.
 const HELP_KEY: KeyCode = KeyCode::from_evdev(53);
+/// The peek key is `P` on US, for peek: shifted, so `p` stays a tag letter.
+const PEEK_KEY: KeyCode = KeyCode::from_evdev(25);
 
 /// Keys every mode reads itself, so no verb may take them, and how the
 /// message that says so lists them.
@@ -619,6 +623,9 @@ pub struct Verbs {
     /// because a tag or a command has that.
     help: Option<(Key, String)>,
     help_unbound: Option<String>,
+    /// The peek key, the same way. The overlay reads it, not `pick`.
+    peek: Option<(Key, String)>,
+    peek_unbound: Option<String>,
 }
 
 impl Verbs {
@@ -659,6 +666,15 @@ impl Verbs {
         self.help.as_ref().is_some_and(|(k, _)| *k == key)
     }
 
+    /// The key that, held, fades the overlay.
+    pub fn peek(&self) -> Option<Key> {
+        self.peek.as_ref().map(|(key, _)| *key)
+    }
+
+    fn is_peek(&self, key: Key) -> bool {
+        self.peek() == Some(key)
+    }
+
     /// Every bound key and what it does, one `key\twhat` line each, for
     /// the help key's legend: the verbs, the commands, then the keys
     /// built in.
@@ -668,9 +684,7 @@ impl Verbs {
         for (action, _, label) in &self.keys {
             lines.push(format!("{label} tag\t{}", action.short()));
         }
-        if let Some((_, label)) = &self.repeat {
-            lines.push(format!("{label}\tthe last command again"));
-        }
+        self.legend_commands(&mut lines);
         for (key, what) in [
             (
                 "Enter",
@@ -697,9 +711,7 @@ impl Verbs {
         for (action, _, label) in &self.keys {
             lines.push(format!("{label} text Enter\t{}", action.short()));
         }
-        if let Some((_, label)) = &self.repeat {
-            lines.push(format!("{label}\tthe last command again"));
-        }
+        self.legend_commands(&mut lines);
         for (key, what) in [
             ("Tab", "the next match; with nothing typed, hint mode"),
             (
@@ -713,6 +725,16 @@ impl Verbs {
         }
         lines.push(format!("{}\tleave", self.close.1));
         lines.join("\n")
+    }
+
+    /// Both legends' lines for repeat and peek.
+    fn legend_commands(&self, lines: &mut Vec<String>) {
+        if let Some((_, label)) = &self.repeat {
+            lines.push(format!("{label}\tthe last command again"));
+        }
+        if let Some((_, label)) = &self.peek {
+            lines.push(format!("hold {label}\tsee what's under wayhint"));
+        }
     }
 
     /// The key that arms `action`, as `wayhint config` prints it (`k`,
@@ -746,6 +768,8 @@ impl Verbs {
             repeat: None,
             help: None,
             help_unbound: None,
+            peek: None,
+            peek_unbound: None,
         };
         for action in Action::ALL {
             if let Some(binding) = file.verb(action)
@@ -764,6 +788,11 @@ impl Verbs {
             && let Some(text) = binding.key("help")?
         {
             verbs.help = Some(verbs.written("help", text, layout)?);
+        }
+        if let Some(binding) = &file.peek
+            && let Some(text) = binding.key("peek")?
+        {
+            verbs.peek = Some(verbs.written("peek", text, layout)?);
         }
         for (action, default, shift) in DEFAULT_VERBS {
             if file.verb(action).is_some() || action == verbs.default {
@@ -784,19 +813,20 @@ impl Verbs {
             }
         }
         if file.help.is_none() {
-            let (key, label) = default_key(
-                "help",
-                Key {
-                    code: HELP_KEY,
-                    shift: false,
-                },
-                layout,
-            )?;
-            if !is_verb_key(&label) || verbs.taken_by(key, tag_keys) {
-                verbs.help_unbound = Some(label);
-            } else {
-                verbs.help = Some((key, label));
-            }
+            let key = Key {
+                code: HELP_KEY,
+                shift: false,
+            };
+            (verbs.help, verbs.help_unbound) =
+                verbs.default_command("help", key, layout, tag_keys)?;
+        }
+        if file.peek.is_none() {
+            let key = Key {
+                code: PEEK_KEY,
+                shift: true,
+            };
+            (verbs.peek, verbs.peek_unbound) =
+                verbs.default_command("peek", key, layout, tag_keys)?;
         }
         // In `Action::ALL`'s order, however they were bound, so the same
         // keys compare equal and print the same.
@@ -822,6 +852,7 @@ impl Verbs {
             .map(|v| v.0.name())
             .or_else(|| self.is_repeat(key).then_some("repeat"))
             .or_else(|| self.is_help(key).then_some("help"))
+            .or_else(|| self.is_peek(key).then_some("peek"))
             .or_else(|| self.is_close(key).then_some("close"));
         if let Some(other) = clash {
             bail!("[keys] {other} and {command} are both {label:?}");
@@ -840,22 +871,54 @@ impl Verbs {
             || self.keys.iter().any(|(_, bound, _)| *bound == key)
             || self.is_repeat(key)
             || self.is_help(key)
+            || self.is_peek(key)
             || self.close.0 == key
     }
 
-    /// The help key's line in `[keys]`, for `wayhint config`.
-    fn render_help(&self) -> String {
-        match (&self.help, &self.help_unbound) {
-            (Some((_, label)), _) => {
-                format!("help = {}   # every key and what it does\n", quote(label))
+    /// `command`'s default `key`, bound; or, when this layout types no
+    /// symbol there or another command has it, only how it's printed, for
+    /// `wayhint config` to say so.
+    #[allow(clippy::type_complexity)] // the two fields it fills
+    fn default_command(
+        &self,
+        command: &str,
+        key: Key,
+        layout: &Layout,
+        tag_keys: &[KeyCode],
+    ) -> Result<(Option<(Key, String)>, Option<String>)> {
+        let (key, label) = default_key(command, key, layout)?;
+        Ok(if !is_verb_key(&label) || self.taken_by(key, tag_keys) {
+            (None, Some(label))
+        } else {
+            (Some((key, label)), None)
+        })
+    }
+
+    /// The help and peek keys' lines in `[keys]`, for `wayhint config`.
+    fn render_commands(&self) -> String {
+        let line = |name: &str,
+                    about: &str,
+                    bound: &Option<(Key, String)>,
+                    unbound: &Option<String>| {
+            match (bound, unbound) {
+                (Some((_, label)), _) => format!("{name} = {}   # {about}\n", quote(label)),
+                (None, Some(label)) => format!(
+                    "# {name} has no key: its default, {label:?}, is unavailable on this layout or taken by another command\n"
+                ),
+                (None, None) => format!("{name} = false   # {about}\n"),
             }
-            (None, Some(label)) => {
-                format!(
-                    "# help has no key: its default, {label:?}, is unavailable on this layout or taken by another command\n"
-                )
-            }
-            (None, None) => "help = false   # no key legend\n".into(),
-        }
+        };
+        line(
+            "help",
+            "every key and what it does",
+            &self.help,
+            &self.help_unbound,
+        ) + &line(
+            "peek",
+            "held, fades wayhint to see what's under it",
+            &self.peek,
+            &self.peek_unbound,
+        )
     }
 
     /// The bound unshifted keys' positions and their commands' names: these
@@ -867,6 +930,7 @@ impl Verbs {
         verbs
             .chain(self.repeat.iter().map(|(key, _)| (*key, "repeat")))
             .chain(self.help.iter().map(|(key, _)| (*key, "help")))
+            .chain(self.peek.iter().map(|(key, _)| (*key, "peek")))
             .chain([(self.close.0, "close")])
             .filter(|(key, _)| !key.shift)
             .map(|(key, command)| (key.code, command))
@@ -1057,7 +1121,7 @@ impl Config {
              size = {}\n\
              position = \"{}\"   # on the target: auto beside it, or center, top, bottom, left, right, or a corner as top-left\n\
              offset = [{}, {}]   # px from there, right and down\n\
-             color = \"{}\"   # the tags, shaded from it, and the input box's border in hint mode\n",
+             color = \"{}\"   # the tags, and the input box's dot in hint mode\n",
             self.hint_auto_accept,
             self.scan.window_hint,
             self.scan.hide_hidden,
@@ -1095,7 +1159,7 @@ impl Config {
              auto_accept = {}   # act on the only match left, once {} characters are typed; false requires Enter\n\
              icon_names = {}   # search icon buttons by their accessibility names\n\
              first_character = \"{first}\"   # mark each word's first letter while nothing is typed: off, underline, box or dot\n\
-             color = \"{}\"   # the matches, those marks and the input box's border in find mode\n",
+             color = \"{}\"   # the matches, those marks and the input box's dot in find mode\n",
             self.text_auto_accept,
             crate::search::UNIQUE,
             self.scan.icon_names,
@@ -1239,7 +1303,7 @@ impl Config {
             out,
             "repeat = {repeat}   # repeat the last command on its target"
         );
-        out.push_str(&self.verbs.render_help());
+        out.push_str(&self.verbs.render_commands());
         let _ = writeln!(
             out,
             "close = {}   # leave wayhint, from tags or text mode",
@@ -1892,7 +1956,7 @@ mod tests {
         assert_eq!(mine.style, defaults.style.clone().tinted(blue));
         assert_eq!(
             mine.style.text,
-            Color::rgba(0xff, 0xff, 0xff, 0xff),
+            Color::rgba(0xf5, 0xf5, 0xf7, 0xff),
             "white on dark"
         );
         let orange = Color::rgba(0xff, 0x88, 0, 0xff);
@@ -2159,6 +2223,41 @@ mod tests {
         let legend = config.verbs.legend();
         assert!(legend.starts_with("tag\tleft click\n"), "{legend}");
         assert!(legend.contains("R tag\tright click"), "{legend}");
+    }
+
+    #[test]
+    fn peek_is_a_capital_by_default_and_any_free_key_when_written() {
+        let defaults = Config::parse("", &us()).unwrap();
+        assert_eq!(defaults.verbs.peek(), Some(key(25, true)), "P");
+        assert!(labels(&defaults).contains('p'), "p stays a tag letter");
+        assert!(defaults.verbs.legend().contains("hold P\tsee what's under"));
+        assert!(defaults.verbs.text_legend().contains("hold P\t"));
+
+        let mine = Config::parse("[keys]\npeek = \"W\"", &us()).unwrap();
+        assert_eq!(mine.verbs.peek(), Some(key(17, true)));
+        assert_eq!(
+            Config::parse(&mine.render(), &us()).unwrap().verbs,
+            mine.verbs
+        );
+        let off = Config::parse("[keys]\npeek = false", &us()).unwrap();
+        assert_eq!(off.verbs.peek(), None);
+        assert!(off.render().contains("peek = false"));
+        assert_eq!(
+            Config::parse(&off.render(), &us()).unwrap().verbs,
+            off.verbs
+        );
+
+        let clash = Config::parse("[keys]\npeek = \"R\"\nright = \"R\"", &us()).unwrap_err();
+        assert!(format!("{clash:#}").contains("right and peek"), "{clash:#}");
+        let lower = Config::parse("[keys]\npeek = \"w\"", &us()).unwrap_err();
+        assert!(format!("{lower:#}").contains("lower-case"), "{lower:#}");
+        let taken = Config::parse("[keys]\nright = \"P\"", &us()).unwrap();
+        assert_eq!(
+            taken.verbs.peek(),
+            None,
+            "a written key wins over a default"
+        );
+        assert!(taken.render().contains("# peek has no key"));
     }
 
     #[test]

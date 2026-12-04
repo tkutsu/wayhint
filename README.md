@@ -49,6 +49,7 @@ your bar or launcher opens only after you log in again.
 | Arrows | Nearest match, or move the pointer |
 | `Esc` | Close |
 | `/` | Show every key |
+| Hold `P` | Fade wayhint to see what's under it |
 
 Type a capital first to change the click: `R` right, `M` middle, `D` double,
 `O` hover, `H` drag. `wayhint --hints` starts in hint mode.

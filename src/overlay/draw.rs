@@ -39,6 +39,11 @@ const MESSAGE_LINES: usize = 2;
 /// The narrowest a message wraps at, in ems of the box's text: a terse
 /// message keeps to one line, however little is typed above it.
 const MESSAGE_WIDTH: f32 = 16.0;
+/// The input box's distance from the screen's edges, in px: clear of a bar.
+const MARGIN: i32 = 40;
+/// The mode's dot in front of what's typed, and the gap after it, in px.
+const DOT: f32 = 8.0;
+const DOT_GAP: f32 = 8.0;
 
 /// Everything one picture shows.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -836,76 +841,69 @@ impl Painter {
         self.paint_input(pixmap, frame, area);
     }
 
-    /// The input box where `[input]` puts it on the screen: what's typed,
-    /// then the message. Nothing when neither is there.
-    #[allow(clippy::cast_possible_truncation)] // logical sizes fit an i32
-    fn paint_input(&mut self, pixmap: &mut Pixmap, frame: &Frame, (w, h): (f32, f32)) {
-        let rows = self.rows(frame, w);
+    /// The input box where `[input]` puts it on the screen: the mode's
+    /// dot and what's typed, then the message. Nothing when neither is
+    /// there.
+    fn paint_input(&mut self, pixmap: &mut Pixmap, frame: &Frame, area: (f32, f32)) {
+        let rows = self.rows(frame, area.0);
         if rows.is_empty() {
             return;
         }
         let typed = usize::from(frame.status.line().is_some());
-        let painter = if typed == 0 {
-            &self.messages
-        } else {
-            &self.input
-        };
-        let style = &painter.style;
-        let [x, y] = style.offset;
-        let at = style
-            .position
-            .on(BoxRect::new(0, 0, w as i32, h as i32))
-            .offset(Point::new(x, y));
-        let size = if typed == 0 {
-            self.messages.size_of(&rows)
-        } else {
-            let (width, height) = self.input.size_of(&rows[..typed]);
-            let (message_width, message_height) = self.messages.size_of(&rows[typed..]);
-            (
-                width.max(
-                    message_width - 2.0 * self.messages.style.padding[1] + 2.0 * style.padding[1],
-                ),
-                height + message_height - 2.0 * self.messages.style.padding[0],
-            )
-        };
-        let Some(rect) = place(at, style.position, size, (w, h)) else {
+        if typed == 0 {
+            let size = self.messages.size_of(&rows);
+            if let Some(rect) = input_spot(frame, &self.messages.style, size, area) {
+                self.messages.draw(pixmap, rect, &rows, false, None);
+            }
+            return;
+        }
+        let style = &self.input.style;
+        let (width, height) = self.input.size_of(&rows[..typed]);
+        let (message_width, message_height) = self.messages.size_of(&rows[typed..]);
+        let size = (
+            width
+                .max(message_width - 2.0 * self.messages.style.padding[1] + 2.0 * style.padding[1])
+                + DOT
+                + DOT_GAP,
+            height + message_height - 2.0 * self.messages.style.padding[0],
+        );
+        let Some(rect) = input_spot(frame, style, size, area) else {
             return;
         };
-        if typed == 0 {
-            self.messages.draw(pixmap, rect, &rows, false, None);
-        } else {
-            let [pad_y, pad_x] = style.padding;
-            // The border is the mode's colour, for the frame alone.
-            let border = self.accent(frame.status.mode);
-            let border = std::mem::replace(&mut self.input.style.border, border);
-            self.input.draw(pixmap, rect, &[], false, None);
-            self.input.style.border = border;
-            self.input.draw_rows(
-                pixmap,
-                (rect.left() + pad_x, rect.top() + pad_y),
-                &rows[..typed],
-                None,
-            );
-            self.messages.draw_rows(
-                pixmap,
-                (
-                    rect.left() + pad_x,
-                    rect.top() + pad_y + self.input.line_height,
-                ),
-                &rows[typed..],
-                None,
-            );
+        let [pad_y, pad_x] = style.padding;
+        let (left, top) = (rect.left() + pad_x, rect.top() + pad_y);
+        self.input.draw(pixmap, rect, &[], false, None);
+        self.paint_dot(
+            pixmap,
+            (left, top + self.input.line_height / 2.0),
+            self.accent(frame.status.mode),
+        );
+        let text = left + DOT + DOT_GAP;
+        self.input
+            .draw_rows(pixmap, (text, top), &rows[..typed], None);
+        self.messages.draw_rows(
+            pixmap,
+            (text, top + self.input.line_height),
+            &rows[typed..],
+            None,
+        );
+    }
+
+    /// The mode's dot, its left edge at `x` and its centre at `y`.
+    fn paint_dot(&self, pixmap: &mut Pixmap, (x, y): (f32, f32), color: Color) {
+        if let Some(dot) = PathBuilder::from_circle(x + DOT / 2.0, y, DOT / 2.0) {
+            let scaled = Transform::from_scale(self.scale, self.scale);
+            pixmap.fill_path(&dot, &paint(color), FillRule::Winding, scaled, None);
         }
     }
 
-    /// The input box's border in `mode`: the current match's outline in find
-    /// mode, the tags' colour in hint mode, its own grey between rounds.
+    /// The input box's dot in `mode`: the matches' colour in find mode, the
+    /// tags' in hint mode, its own grey between rounds.
     fn accent(&self, mode: Option<Mode>) -> Color {
-        let tags = &self.tags.style;
         match mode {
             Some(Mode::Text) => self.marks.current.border,
-            Some(Mode::Tags) => tags.background_end.unwrap_or(tags.background),
-            None => self.input.style.border,
+            Some(Mode::Tags) => self.tags.style.background,
+            None => self.input.style.dimmed,
         }
     }
 
@@ -1397,6 +1395,64 @@ fn place(
     Rect::from_xywh(x, y, w, h)
 }
 
+/// Where `[input]` puts a box of `size` on the screen, `MARGIN` px in from
+/// its edges. If that covers the current match, the box goes to the other
+/// half of the screen, where its own vertical offset doesn't apply.
+#[allow(clippy::cast_possible_truncation)] // logical sizes fit an i32
+fn input_spot(frame: &Frame, style: &Style, size: (f32, f32), (w, h): (f32, f32)) -> Option<Rect> {
+    let inset = BoxRect::new(
+        MARGIN,
+        MARGIN,
+        (w as i32 - 2 * MARGIN).max(0),
+        (h as i32 - 2 * MARGIN).max(0),
+    );
+    let [x, y] = style.offset;
+    let spot = |position: Position, y: i32| {
+        let at = position.on(inset).offset(Point::new(x, y));
+        place(at, position, size, (w, h))
+    };
+    let covers = |rect: Rect| {
+        frame
+            .highlights
+            .iter()
+            .any(|h| h.current && whole_px(rect).intersect(h.rect).is_some())
+    };
+    let first = spot(style.position, y)?;
+    if !covers(first) {
+        return Some(first);
+    }
+    dodges(style.position)
+        .iter()
+        .filter_map(|&position| spot(position, 0))
+        .find(|&rect| !covers(rect))
+        .or(Some(first))
+}
+
+/// Where the input box tries instead of `position`, in order: the same
+/// side of the screen's other half.
+const fn dodges(position: Position) -> &'static [Position] {
+    match position {
+        Position::TopLeft => &[Position::BottomLeft],
+        Position::Top => &[Position::Bottom],
+        Position::TopRight => &[Position::BottomRight],
+        Position::BottomLeft => &[Position::TopLeft],
+        Position::Bottom => &[Position::Top],
+        Position::BottomRight => &[Position::TopRight],
+        Position::Left => &[Position::BottomLeft, Position::TopLeft],
+        Position::Auto | Position::Center => &[Position::Bottom, Position::Top],
+        Position::Right => &[Position::BottomRight, Position::TopRight],
+    }
+}
+
+/// Every pixel at `alpha` of its opacity: what a held peek key shows. The
+/// buffer is premultiplied, so every channel scales alike.
+pub fn fade(pixmap: &mut Pixmap, alpha: u8) {
+    for byte in pixmap.data_mut() {
+        let faded = (u16::from(*byte) * u16::from(alpha) + 127) / 255;
+        *byte = u8::try_from(faded).unwrap_or(u8::MAX);
+    }
+}
+
 /// A drawn box in whole px, as placement counts.
 #[allow(clippy::cast_possible_truncation)] // logical sizes fit an i32
 fn whole_px(rect: Rect) -> BoxRect {
@@ -1454,8 +1510,18 @@ fn paint_shadow(pixmap: &mut Pixmap, rect: Rect, style: &Style, transform: Trans
         outside.fill_path(&shape, FillRule::Winding, true, transform);
     }
     outside.invert();
-    for (spread, divisor) in [(3.0, 16), (2.0, 8), (1.0, 4), (0.0, 2)] {
-        let spread = spread * style.shadow_size / 3.0;
+    // A ring for every px of its size, at least three, stacked: each pixel
+    // darkens by one faint layer for every ring that reaches it, so the
+    // shadow fades evenly, with no steps, toward its outer edge.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // a size of 0-100 px
+    let rings = size.ceil().max(3.0) as u8;
+    let layer_alpha = (u16::from(color.a) * 9 / 10 / (u16::from(rings) + 1)).max(1);
+    let fill = paint(Color {
+        a: u8::try_from(layer_alpha).unwrap_or(u8::MAX),
+        ..color
+    });
+    for ring in (0..=rings).rev() {
+        let spread = size * f32::from(ring) / f32::from(rings);
         let shadow = Rect::from_ltrb(
             rect.left() + dx - spread,
             rect.top() + dy - spread,
@@ -1463,10 +1529,6 @@ fn paint_shadow(pixmap: &mut Pixmap, rect: Rect, style: &Style, transform: Trans
             rect.bottom() + dy + spread,
         );
         if let Some(path) = shadow.and_then(|r| rounded_rect(r, style.radius + spread)) {
-            let fill = paint(Color {
-                a: color.a / divisor,
-                ..color
-            });
             layer.fill_path(&path, &fill, FillRule::Winding, transform, None);
         }
     }
@@ -2043,8 +2105,9 @@ mod tests {
         };
         assert_eq!(rgb(&pixmap, 290, 150), (0, 0, 255), "ordinary mark");
         assert_eq!(rgb(&pixmap, 220, 110), (255, 0, 255), "selected mark");
-        assert_eq!(rgb(&pixmap, 20, 20), (255, 255, 0), "input border");
-        assert_eq!(rgb(&pixmap, 24, 24), (17, 17, 17), "input background");
+        // At the top left, `MARGIN` in, then the offset.
+        assert_eq!(rgb(&pixmap, 60, 60), (255, 255, 0), "input border");
+        assert_eq!(rgb(&pixmap, 64, 64), (17, 17, 17), "input background");
         assert!(
             pixmap
                 .pixels()
@@ -2062,7 +2125,7 @@ mod tests {
         frame.status = Status::default();
         painter.paint(&mut pixmap, &frame);
         assert_eq!(
-            rgb(&pixmap, 24, 24),
+            rgb(&pixmap, 64, 64),
             (0, 0, 255),
             "no query left when returning to hints"
         );
@@ -2134,17 +2197,29 @@ mod tests {
     }
 
     #[test]
-    fn the_box_border_is_the_modes_colour() {
+    fn the_box_dot_is_the_modes_colour_and_its_border_stays_grey() {
         let style = Style::default();
         let marks = Marks::new(&style);
         let input = crate::style::Input::new(&style);
-        let painter = Painter::new(&style, &marks, &input.style, &Info::default(), 1.0).unwrap();
-        assert_eq!(painter.accent(Some(Mode::Text)), marks.current.border);
-        assert_eq!(
-            painter.accent(Some(Mode::Tags)),
-            style.background_end.unwrap_or(style.background)
+        let mut painter =
+            Painter::new(&style, &marks, &input.style, &Info::default(), 1.0).unwrap();
+        assert_eq!(painter.accent(Some(Mode::Text)), crate::style::FIND);
+        assert_eq!(painter.accent(Some(Mode::Tags)), crate::style::HINT);
+        assert_eq!(painter.accent(None), input.style.dimmed);
+        let mut pixmap = Pixmap::new(800, 600).unwrap();
+        let frame = Frame {
+            status: Status::tags(String::new(), None, false, true),
+            ..Frame::default()
+        };
+        painter.paint(&mut pixmap, &frame);
+        let yellow = |p: PremultipliedColorU8| p.red() > 200 && p.green() > 150 && p.blue() < 60;
+        let [left, top, right, bottom] = bounds(&pixmap, yellow);
+        assert!(
+            (right - left - 8).abs() <= 1 && (bottom - top - 8).abs() <= 1,
+            "one dot, 8 px: {left} {top} {right} {bottom}"
         );
-        assert_eq!(painter.accent(None), input.style.border);
+        let box_left = bounds(&pixmap, |p| p.alpha() > 0)[0];
+        assert!(left > box_left, "the dot is inside the box");
     }
 
     #[test]
@@ -2197,13 +2272,15 @@ mod tests {
                 let near = |got: i32, want: i32| {
                     assert!((got - want).abs() <= 1, "{position:?}: {got} != {want}");
                 };
+                // Anchored `MARGIN` in from the screen's edges.
+                let inset = |half: i32, size: i32| MARGIN + (size - 2 * MARGIN) * half / 2;
                 near(
                     match across {
                         0 => left,
                         1 => left.midpoint(right),
                         _ => right,
                     },
-                    400 * across + offset.x,
+                    inset(across, 800) + offset.x,
                 );
                 near(
                     match down {
@@ -2211,7 +2288,7 @@ mod tests {
                         1 => top.midpoint(bottom),
                         _ => bottom,
                     },
-                    300 * down + offset.y,
+                    inset(down, 600) + offset.y,
                 );
             }
         }
@@ -2507,7 +2584,8 @@ mod tests {
                 ..Frame::default()
             },
         );
-        let shown = bounds(&pixmap, |p| p.alpha() > 0);
+        // The box itself, not its soft shadow.
+        let shown = bounds(&pixmap, |p| p.alpha() > 0x80);
         assert!(
             shown[3] - shown[1] < 40,
             "message-only box uses compact padding: {shown:?}"
@@ -2565,6 +2643,50 @@ mod tests {
     }
 
     #[test]
+    fn the_input_box_leaves_the_current_match_uncovered() {
+        let tags = Style::default();
+        let input = crate::style::Input::new(&tags).style;
+        let mut painter =
+            Painter::new(&tags, &Marks::new(&tags), &input, &Info::default(), 1.0).unwrap();
+        let box_at = |painter: &mut Painter, highlights: Vec<Highlight>| {
+            let mut pixmap = Pixmap::new(800, 600).unwrap();
+            let frame = Frame {
+                highlights,
+                status: Status::text(None, false, Some("save"), Some((1, 1))),
+                ..Frame::default()
+            };
+            painter.paint(&mut pixmap, &frame);
+            // The box's own dark fill, not the marks' mint or its letters.
+            bounds(&pixmap, |p| p.alpha() > 0x80 && p.green() < 0x40)
+        };
+        let free = box_at(&mut painter, Vec::new());
+        assert!(
+            free[3] <= 600 - MARGIN + 1 && free[3] > 500,
+            "at the bottom: {free:?}"
+        );
+        let under = |current| Highlight {
+            rect: BoxRect::new(380, free[1] + 4, 40, 16),
+            current,
+        };
+        assert_eq!(
+            box_at(&mut painter, vec![under(false)]),
+            free,
+            "another match stays covered"
+        );
+        let moved = box_at(&mut painter, vec![under(true)]);
+        assert!(moved[1] < 100, "the box went to the top: {moved:?}");
+    }
+
+    #[test]
+    fn fading_scales_every_premultiplied_channel() {
+        let mut pixmap = Pixmap::new(2, 1).unwrap();
+        pixmap.fill(tiny_skia::Color::from_rgba8(200, 100, 0, 255));
+        fade(&mut pixmap, 0x80);
+        let p = pixmap.pixel(0, 0).unwrap();
+        assert_eq!((p.red(), p.green(), p.blue(), p.alpha()), (100, 50, 0, 128));
+    }
+
+    #[test]
     fn the_key_list_lines_up_its_columns_across_lines() {
         let mut painter = boxed([10, 10]);
         let legend = "a\tx\nlonger\tx";
@@ -2582,8 +2704,12 @@ mod tests {
         // Each line ends in the same letter, in the same column: the same
         // right edge, though "a" is far shorter than "longer".
         let pad = painter.messages.style.padding[0];
-        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
-        let split = (10.0 + pad + painter.messages.line_height).round() as u32;
+        #[allow(
+            clippy::cast_possible_truncation,
+            clippy::cast_sign_loss,
+            clippy::cast_precision_loss
+        )]
+        let split = ((MARGIN + 10) as f32 + pad + painter.messages.line_height).round() as u32;
         let right = |rows: std::ops::Range<u32>| {
             let mut band = Pixmap::new(400, rows.end - rows.start).unwrap();
             band.draw_pixmap(
@@ -2767,7 +2893,7 @@ mod tests {
                 .pixel((mouth.x * 2) as u32, (mouth.y * 2) as u32)
                 .unwrap();
             assert!(
-                p.alpha() == 255 && p.red() > 230 && p.green() > 220,
+                p.alpha() == 255 && p.red() > 230 && p.green() > 200,
                 "no border across pointer mouth at {mouth:?}: {p:?}"
             );
         }

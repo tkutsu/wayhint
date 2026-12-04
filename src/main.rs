@@ -175,6 +175,7 @@ fn overlay_from(config: &Config, path: &Path) -> Result<()> {
         &config.info,
         &monitor,
     )?;
+    overlay.set_peek(config.verbs.peek());
     eprintln!(
         "wayhint: {} tags, keys through the {}; Esc leaves",
         snapshot.targets.len(),

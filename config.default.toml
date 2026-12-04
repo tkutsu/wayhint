@@ -23,6 +23,7 @@
 # hold = "H"  # Hold the mouse button; the next tag or Enter releases it on that target. Default: "H".
 # repeat = "Space"  # Repeat the last command on its target; false disables the shortcut. Default: "Space".
 # help = "/"  # Show available keys and their actions. Default: "/".
+# peek = "P"  # Hold to fade Wayhint and see what's under it; tags still work meanwhile. Default: "P".
 # close = "Esc"  # Exit Wayhint; cannot be disabled and can override a built-in key. Default: "Esc".
 
 # Optional alternate keys for tag letters: "key" = "letter". Default: no aliases.
@@ -38,7 +39,7 @@
 # size = 11  # Tag text size. Default: 11.
 # position = "auto"  # Place tags beside targets with auto, or at center, an edge or a corner. Default: "auto".
 # offset = [0, 0]  # Move tags from their anchor by [right, down]. Default: [0, 0].
-# color = "#f5e873ff"  # Hint mode's colour: the tags, shaded from it, and the input box's border. Default: "#f5e873ff".
+# color = "#ffd60aff"  # Hint mode's colour: the tags and the input box's mode dot. Default: "#ffd60aff".
 
 [words]
 # Find mode: type text you see.
@@ -47,11 +48,11 @@
 # auto_accept = false  # Act on a unique text match after at least 3 typed characters. Default: false.
 # icon_names = false  # Search icon buttons by their accessibility names. Default: false.
 # first_character = "off"  # Mark each word's first letter while nothing is typed: off, underline, box or dot. Default: "off".
-# color = "#94e2d5ff"  # Find mode's colour: the matches, those marks and the input box's border. Default: "#94e2d5ff".
+# color = "#66d4cfff"  # Find mode's colour: the matches, those marks and the input box's mode dot. Default: "#66d4cfff".
 
 [input]
 # visible = true  # Draw the input box; false still sends updates to a listening bar. Default: true.
-# position = "center"  # Screen anchor: center, an edge or a corner. Default: "center".
+# position = "bottom"  # Screen anchor, 40 px in: center, an edge or a corner; it moves to the other half while it would cover the current match. Default: "bottom".
 # offset = [0, 0]  # Move the input box from its anchor by [right, down]. Default: [0, 0].
 
 [messages]

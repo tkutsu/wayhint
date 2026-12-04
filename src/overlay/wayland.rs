@@ -77,6 +77,14 @@ pub enum Grab {
     Exclusive,
 }
 
+/// `[keys] peek`: while its key is held, the overlay fades to show what's
+/// under it. Its press and release stop here; the run never hears of them.
+#[derive(Debug, Default, Clone, Copy)]
+pub struct Peek {
+    pub key: Option<Key>,
+    pub held: bool,
+}
+
 pub struct State {
     pub registry: RegistryState,
     pub seats: SeatState,
@@ -124,6 +132,7 @@ pub struct State {
     /// for the virtual keyboard of a modifier click to copy.
     pub keymap: Option<String>,
     pub locks: Locks,
+    pub peek: Peek,
     /// Events for `Overlay::next_event`, oldest first.
     pub events: VecDeque<Event>,
     /// Set when the compositor answers `Overlay::roundtrip`'s sync.
@@ -176,6 +185,8 @@ impl State {
     pub fn release_keys(&mut self) {
         self.holds.clear();
         self.repeat.clear();
+        // Its release would go to the app now.
+        self.peek.held = false;
         match std::mem::replace(&mut self.grab, Grab::Released) {
             Grab::InputMethod { method, grab } => {
                 grab.release();
@@ -251,6 +262,9 @@ impl State {
     /// for the app. Every other key acts as it's let go, in the order the
     /// keys went down (`gate.rs`), except while typing (see
     /// [`Event::Typed`]).
+    ///
+    /// The peek key is neither: it fades the overlay while it's down, and
+    /// any tag stays live meanwhile.
     pub(super) fn key(&mut self, code: u32, pressed: bool) {
         let code = KeyCode::from_evdev(code);
         if pressed {
@@ -259,6 +273,10 @@ impl State {
                 code,
                 shift: shifted(self.pressed),
             };
+            if self.peek.key == Some(key) {
+                self.peek.held = true;
+                return;
+            }
             if !self.gate.press(key, self.held) {
                 return;
             }
@@ -296,6 +314,11 @@ impl State {
             && let Some(passthrough) = &self.passthrough
         {
             passthrough.release(code);
+        }
+        // By code: Shift may have come up first.
+        if self.peek.held && self.peek.key.is_some_and(|key| key.code == code) {
+            self.peek.held = false;
+            return;
         }
         if self.holds.release(code) {
             self.events

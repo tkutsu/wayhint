@@ -86,6 +86,10 @@ use crate::{
     style::{Info, Input, Marks, Style},
 };
 
+/// How much of the overlay a held peek key leaves, out of 255: enough to
+/// see wayhint is still there, little enough to read what's under it.
+const PEEK: u8 = 0x20;
+
 /// Something the run loop has to react to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Event {
@@ -147,6 +151,9 @@ pub struct Overlay {
     frame: Frame,
     /// Only while taking keys: keyboard-driven motion must stay visible.
     cursor_visibility: Option<desktop::CursorVisibility>,
+    /// Whether the frame on screen was drawn faded, for a held peek key:
+    /// when the key changes, the frame is drawn again.
+    faded: bool,
 }
 
 impl Overlay {
@@ -201,6 +208,7 @@ impl Overlay {
             text_run: false,
             keymap: None,
             locks: Locks::default(),
+            peek: wayland::Peek::default(),
             events: VecDeque::new(),
             answered: false,
         };
@@ -275,6 +283,7 @@ impl Overlay {
             autohide: autohide::Autohide::new(input.autohide),
             frame: Frame::default(),
             cursor_visibility: None,
+            faded: false,
         };
         overlay.clear()?;
         overlay.grab_keyboard()?;
@@ -395,6 +404,11 @@ impl Overlay {
                 .map_err(|e| anyhow::anyhow!("adding a mouse to the event loop: {}", e.error))?;
         }
         Ok(())
+    }
+
+    /// `[keys] peek`: while it's held, the overlay fades to `PEEK`.
+    pub fn set_peek(&mut self, key: Option<Key>) {
+        self.state.peek.key = key;
     }
 
     /// Whether an arrow is held down, ticking.
@@ -582,6 +596,10 @@ impl Overlay {
         if let Some(segments) = segments {
             self.frame.status.segments = segments;
         }
+        self.faded = self.state.peek.held;
+        if self.faded {
+            draw::fade(&mut self.pixmap, PEEK);
+        }
         self.state.present(&self.pixmap)?;
         self.conn.flush()?;
         Ok(())
@@ -630,7 +648,8 @@ impl Overlay {
             .dispatch(Some(Duration::ZERO), &mut self.state)?;
         loop {
             let now = Instant::now();
-            if self.autohide.expire(now) {
+            let peeked = self.state.peek.held != self.faded;
+            if self.autohide.expire(now) || peeked {
                 self.present_frame()?;
             }
             if let Some(event) = self.state.events.pop_front() {
