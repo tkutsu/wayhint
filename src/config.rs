@@ -695,35 +695,43 @@ impl Verbs {
             "text Enter",
             &[
                 ("Tab", "Next match"),
-                ("arrows", "Next match that way, or the pointer"),
+                ("arrows", "Next match / move pointer"),
             ],
         )
     }
 
     /// The help key's legend, one `what\tkey` line each, as a menu lists
     /// its shortcuts: every verb and the repeat key, then, after a blank
-    /// line, Enter, the mode's own keys in `moves`, Backspace, peek and
-    /// close. Tab's mode switch is left to the input box's placeholder.
+    /// line, Enter, the mode's own keys in `moves`, peek and close, and a
+    /// note on what action keys look like. A scroll acts at once, so its
+    /// key stands alone. Tab's mode switch is left to the input box's
+    /// placeholder.
     fn legend_with(&self, pick: &str, moves: &[(&str, &str)]) -> String {
         let default = self.default.short();
         let mut lines = vec![format!("{default}\t{pick}")];
         for (action, _, label) in &self.keys {
-            lines.push(format!("{}\t{label} {pick}", action.short()));
+            let keys = if action.scrolls() {
+                label.clone()
+            } else {
+                format!("{label} {pick}")
+            };
+            lines.push(format!("{}\t{keys}", action.short()));
         }
         if let Some((_, label)) = &self.repeat {
-            lines.push(format!("Repeat the last command\t{label}"));
+            lines.push(format!("Repeat last command\t{label}"));
         }
         lines.push(String::new());
-        let at_pointer = format!("{default} at the pointer");
+        let at_pointer = format!("{default} at pointer");
         let built_in = std::iter::once(("Enter", at_pointer.as_str()))
             .chain(moves.iter().copied())
-            .chain([("Backspace", "Delete the last letter")])
             .filter(|(key, _)| keys::named(key) != Some(self.close.0.code));
         lines.extend(built_in.map(|(key, what)| format!("{what}\t{key}")));
         if let Some((_, label)) = &self.peek {
             lines.push(format!("Peek underneath\thold {label}"));
         }
         lines.push(format!("Close\t{}", self.close.1));
+        lines.push(String::new());
+        lines.push("Actions are uppercase letters".into());
         lines.join("\n")
     }
 
@@ -1566,13 +1574,13 @@ mod tests {
                     config
                         .verbs
                         .legend(true)
-                        .contains("Repeat the last command\tSpace")
+                        .contains("Repeat last command\tSpace")
                 );
                 assert!(
                     config
                         .verbs
                         .text_legend()
-                        .contains("Repeat the last command\tSpace")
+                        .contains("Repeat last command\tSpace")
                 );
             } else {
                 assert_eq!(config.verbs.action_of(space).unwrap().name(), command);

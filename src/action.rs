@@ -100,7 +100,7 @@ impl Action {
             Self::Forward => "Forward",
             Self::ScrollUp => "Scroll up",
             Self::ScrollDown => "Scroll down",
-            Self::Hold => "Hold, then drop on the next",
+            Self::Hold => "Hold, drop on next",
         }
     }
 
