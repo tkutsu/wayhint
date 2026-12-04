@@ -1389,7 +1389,7 @@ mod tests {
         let legend = config("").verbs.text_legend();
         assert!(legend.starts_with("Left click\ttext Enter\n"), "{legend}");
         assert!(legend.contains("Right click\tR text Enter"), "{legend}");
-        assert!(legend.contains("Mouse 4\tHome text Enter"), "{legend}");
+        assert!(legend.contains("Mouse 4\tB text Enter"), "{legend}");
         assert!(
             legend.contains("Scroll up\tPageUp\n"),
             "a scroll acts at once"

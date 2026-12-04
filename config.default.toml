@@ -16,8 +16,8 @@
 # middle = "M"  # Middle-click shortcut. Default: "M".
 # double = "D"  # Double-click shortcut. Default: "D".
 # hover = "O"  # Move to a target without clicking. Default: "O".
-# back = "Home"  # Mouse back-button shortcut. Default: "Home".
-# forward = "End"  # Mouse forward-button shortcut. Default: "End".
+# back = "B"  # Mouse back-button shortcut. Default: "B".
+# forward = "F"  # Mouse forward-button shortcut. Default: "F".
 # scroll_up = "PageUp"  # Scroll the focused window up immediately by pointer.scroll_steps notches. Default: "PageUp".
 # scroll_down = "PageDown"  # Scroll the focused window down immediately by pointer.scroll_steps notches. Default: "PageDown".
 # hold = "H"  # Hold the mouse button; the next tag or Enter releases it on that target. Default: "H".

@@ -13,8 +13,8 @@ const SWATCHES = ['#ffd60a', '#ff9f0a', '#ff453a', '#ff375f', '#bf5af2', '#0a84f
 // [config key, label, word under its key in the keyboard preview, default]
 const VERBS = [
   ['left', 'Left click', '', false], ['right', 'Right click', 'right', 'R'], ['middle', 'Middle click', 'middle', 'M'],
-  ['double', 'Double click', 'double', 'D'], ['hover', 'Hover', 'hover', 'O'], ['back', 'Mouse 4', 'back', 'Home'],
-  ['forward', 'Mouse 5', 'fwd', 'End'], ['scroll_up', 'Scroll up', 'scroll', 'PageUp'], ['scroll_down', 'Scroll down', 'scroll', 'PageDown'],
+  ['double', 'Double click', 'double', 'D'], ['hover', 'Hover', 'hover', 'O'], ['back', 'Mouse 4', 'back', 'B'],
+  ['forward', 'Mouse 5', 'fwd', 'F'], ['scroll_up', 'Scroll up', 'scroll', 'PageUp'], ['scroll_down', 'Scroll down', 'scroll', 'PageDown'],
   ['hold', 'Hold button', 'hold', 'H'], ['repeat', 'Repeat last', 'repeat', 'Space'], ['help', 'Actions', 'actions', '/'],
   ['peek', 'Peek', 'peek', 'P'], ['close', 'Close', 'close', 'Esc'],
 ];
