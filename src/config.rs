@@ -675,66 +675,56 @@ impl Verbs {
         self.peek() == Some(key)
     }
 
-    /// Every bound key and what it does, one `key\twhat` line each, for
-    /// the help key's legend: the verbs, the commands, then the keys
-    /// built in.
-    pub fn legend(&self) -> String {
-        let mut lines: Vec<String> = Vec::new();
-        lines.push(format!("tag\t{}", self.default.short()));
-        for (action, _, label) in &self.keys {
-            lines.push(format!("{label} tag\t{}", action.short()));
-        }
-        self.legend_commands(&mut lines);
-        for (key, what) in [
-            (
-                "Enter",
-                "confirm a completed tag; with nothing typed, act at the pointer",
-            ),
-            ("arrows", "move the pointer"),
-            ("Backspace", "take back a key"),
-            ("Tab", "find mode, with nothing typed"),
-        ] {
-            if keys::named(key) == Some(self.close.0.code) {
-                continue;
-            }
-            lines.push(format!("{key}\t{what}"));
-        }
-        lines.push(format!("{}\tleave", self.close.1));
-        lines.join("\n")
+    /// The help key as `wayhint config` prints it, for the input box's
+    /// placeholder; `None` when it has no key.
+    pub fn help_label(&self) -> Option<&str> {
+        self.help.as_ref().map(|(_, label)| label.as_str())
     }
 
-    /// The same for text mode, where a verb goes before the text and
-    /// `Enter` acts on the current match.
+    /// Hint mode's legend (see [`Self::legend_with`]): a tag picks, or a
+    /// tag and Enter without `auto_accept`.
+    pub fn legend(&self, auto_accept: bool) -> String {
+        let pick = if auto_accept { "tag" } else { "tag Enter" };
+        self.legend_with(pick, &[("arrows", "Move the pointer")])
+    }
+
+    /// Find mode's: text and Enter pick, and Tab and the arrows go
+    /// between matches.
     pub fn text_legend(&self) -> String {
-        let mut lines: Vec<String> = Vec::new();
-        lines.push(format!("text Enter\t{}", self.default.short()));
-        for (action, _, label) in &self.keys {
-            lines.push(format!("{label} text Enter\t{}", action.short()));
-        }
-        self.legend_commands(&mut lines);
-        for (key, what) in [
-            ("Tab", "the next match; with nothing typed, hint mode"),
-            (
-                "arrows",
-                "next match in that direction; with no query or match, move the pointer",
-            ),
-            ("Enter", "where the pointer is, even with nothing typed"),
-            ("Backspace", "take back a key"),
-        ] {
-            lines.push(format!("{key}\t{what}"));
-        }
-        lines.push(format!("{}\tleave", self.close.1));
-        lines.join("\n")
+        self.legend_with(
+            "text Enter",
+            &[
+                ("Tab", "Next match"),
+                ("arrows", "Next match that way, or the pointer"),
+            ],
+        )
     }
 
-    /// Both legends' lines for repeat and peek.
-    fn legend_commands(&self, lines: &mut Vec<String>) {
+    /// The help key's legend, one `what\tkey` line each, as a menu lists
+    /// its shortcuts: every verb and the repeat key, then, after a blank
+    /// line, Enter, the mode's own keys in `moves`, Backspace, peek and
+    /// close. Tab's mode switch is left to the input box's placeholder.
+    fn legend_with(&self, pick: &str, moves: &[(&str, &str)]) -> String {
+        let default = self.default.short();
+        let mut lines = vec![format!("{default}\t{pick}")];
+        for (action, _, label) in &self.keys {
+            lines.push(format!("{}\t{label} {pick}", action.short()));
+        }
         if let Some((_, label)) = &self.repeat {
-            lines.push(format!("{label}\tthe last command again"));
+            lines.push(format!("Repeat the last command\t{label}"));
         }
+        lines.push(String::new());
+        let at_pointer = format!("{default} at the pointer");
+        let built_in = std::iter::once(("Enter", at_pointer.as_str()))
+            .chain(moves.iter().copied())
+            .chain([("Backspace", "Delete the last letter")])
+            .filter(|(key, _)| keys::named(key) != Some(self.close.0.code));
+        lines.extend(built_in.map(|(key, what)| format!("{what}\t{key}")));
         if let Some((_, label)) = &self.peek {
-            lines.push(format!("hold {label}\tsee what's under wayhint"));
+            lines.push(format!("Peek underneath\thold {label}"));
         }
+        lines.push(format!("Close\t{}", self.close.1));
+        lines.join("\n")
     }
 
     /// The key that arms `action`, as `wayhint config` prints it (`k`,
@@ -1387,8 +1377,8 @@ mod tests {
         assert!(!config.verbs.is_close(key(1, false)));
         assert!(!config.verbs.uses_escape(false));
         assert!(!config.verbs.uses_escape(true));
-        assert!(config.verbs.legend().contains("q\tleave"));
-        assert!(!config.verbs.legend().contains("Esc\tleave"));
+        assert!(config.verbs.legend(true).contains("Close\tq"));
+        assert!(!config.verbs.legend(true).contains("Close\tEsc"));
         assert_eq!(
             Config::parse(&config.render(), &us()).unwrap().verbs,
             config.verbs
@@ -1575,14 +1565,14 @@ mod tests {
                 assert!(
                     config
                         .verbs
-                        .legend()
-                        .contains("Space\tthe last command again")
+                        .legend(true)
+                        .contains("Repeat the last command\tSpace")
                 );
                 assert!(
                     config
                         .verbs
                         .text_legend()
-                        .contains("Space\tthe last command again")
+                        .contains("Repeat the last command\tSpace")
                 );
             } else {
                 assert_eq!(config.verbs.action_of(space).unwrap().name(), command);
@@ -1903,7 +1893,7 @@ mod tests {
             Config::parse("[keys]\ntext = \"q\"", &us()).unwrap_err()
         );
         assert!(err.contains("unknown field `text`"), "{err}");
-        let legend = Config::parse("", &us()).unwrap().verbs.legend();
+        let legend = Config::parse("", &us()).unwrap().verbs.legend(true);
         assert!(!legend.contains("text mode"), "{legend}");
     }
 
@@ -2220,9 +2210,9 @@ mod tests {
         let rendered = taken.render();
         assert!(rendered.contains("# help has no key"), "{rendered}");
         assert_eq!(Config::parse(&rendered, &us()).unwrap().verbs, taken.verbs);
-        let legend = config.verbs.legend();
-        assert!(legend.starts_with("tag\tleft click\n"), "{legend}");
-        assert!(legend.contains("R tag\tright click"), "{legend}");
+        let legend = config.verbs.legend(true);
+        assert!(legend.starts_with("Left click\ttag\n"), "{legend}");
+        assert!(legend.contains("Right click\tR tag"), "{legend}");
     }
 
     #[test]
@@ -2230,8 +2220,13 @@ mod tests {
         let defaults = Config::parse("", &us()).unwrap();
         assert_eq!(defaults.verbs.peek(), Some(key(25, true)), "P");
         assert!(labels(&defaults).contains('p'), "p stays a tag letter");
-        assert!(defaults.verbs.legend().contains("hold P\tsee what's under"));
-        assert!(defaults.verbs.text_legend().contains("hold P\t"));
+        assert!(
+            defaults
+                .verbs
+                .legend(true)
+                .contains("Peek underneath\thold P")
+        );
+        assert!(defaults.verbs.text_legend().contains("\thold P"));
 
         let mine = Config::parse("[keys]\npeek = \"W\"", &us()).unwrap();
         assert_eq!(mine.verbs.peek(), Some(key(17, true)));

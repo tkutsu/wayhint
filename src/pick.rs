@@ -499,7 +499,10 @@ fn frame(selector: &Selector, config: &Config, scene: &Scene, said: &Said) -> Fr
         })
         .collect();
     let info = match said {
-        Said::Help => Some(Message::new(Notice::Help, config.verbs.legend())),
+        Said::Help => Some(Message::new(
+            Notice::Help,
+            config.verbs.legend(config.hint_auto_accept),
+        )),
         Said::Missed(message) => Some(Message::new(Notice::NoMatch, message.clone())),
         Said::Nothing if scene.targets.is_empty() && config.info.no_targets => {
             Some(Message::new(Notice::NoTargets, "no targets"))
@@ -589,6 +592,7 @@ fn status(selector: &Selector, config: &Config, holding: bool) -> Status {
         holding,
         config.input.hints,
     )
+    .offering_help(config.verbs.help_label())
 }
 
 /// One arrow press moves `[pointer] nudge_px` in its direction.
@@ -1208,7 +1212,7 @@ mod tests {
         );
         let help = info(&targets, &Said::Help).unwrap();
         assert_eq!(help.kind, Notice::Help);
-        assert!(help.text.contains("Esc\tleave"), "{}", help.text);
+        assert!(help.text.contains("Close\tEsc"), "{}", help.text);
         let mut quiet = Config::parse("", &crate::keys::Layout::named("us", "")).unwrap();
         quiet.info.no_targets = false;
         let frame = frame(&selector, &quiet, &scene(&[]), &Said::Nothing);

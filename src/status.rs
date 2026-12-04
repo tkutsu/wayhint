@@ -203,6 +203,20 @@ impl Status {
         }
     }
 
+    /// The placeholder, if it shows, also names the help `key`: `Hints ·
+    /// Tab to find · / for actions`.
+    #[must_use]
+    pub fn offering_help(mut self, key: Option<&str>) -> Self {
+        let placeholder = self
+            .segments
+            .iter_mut()
+            .find(|s| s.role == Role::Placeholder);
+        if let (Some(segment), Some(key)) = (placeholder, key) {
+            segment.text = format!("{} · {key} for actions", segment.text);
+        }
+        self
+    }
+
     /// The first line as one string, and how many of its leading
     /// characters are dimmed; `None` with nothing to show.
     pub fn line(&self) -> Option<(String, usize)> {
@@ -305,6 +319,23 @@ mod tests {
         let hints = Status::idle(false);
         assert_eq!(hints.mode, Some(Mode::Tags));
         assert_eq!(roles(&hints), [(Role::Placeholder, HINTS, true)]);
+    }
+
+    #[test]
+    fn the_placeholder_names_the_help_key_and_nothing_else_does() {
+        let hints = Status::idle(false).offering_help(Some("/"));
+        assert_eq!(
+            hints.line().unwrap().0,
+            "Hints · Tab to find · / for actions"
+        );
+        let find = Status::idle(true).offering_help(Some("?"));
+        assert_eq!(
+            find.line().unwrap().0,
+            "Find · Tab for hints · ? for actions"
+        );
+        assert_eq!(Status::idle(false).offering_help(None), Status::idle(false));
+        let typed = Status::tags("A".into(), None, false, true);
+        assert_eq!(typed.clone().offering_help(Some("/")), typed);
     }
 
     #[test]

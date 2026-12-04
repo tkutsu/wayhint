@@ -140,12 +140,13 @@ struct Glyph {
 
 /// One line of a box: `text` in `color`, its first `verb` characters in
 /// the box's verb colour and the rest of its first `dimmed` in its dimmed
-/// colour.
+/// colour. A legend line (`keys`) dims its key: every cell after the first.
 struct Row {
     text: String,
     verb: usize,
     dimmed: usize,
     color: Color,
+    keys: bool,
 }
 
 /// Draws tags, matches and the input box, caching each font's rasterized
@@ -943,7 +944,8 @@ impl Painter {
             };
             let screen = width - 2.0 * (EDGE + padding);
             let room = screen.min(typed.max(MESSAGE_WIDTH * text.style.size));
-            let lines = if message.contains('\t') {
+            let keys = message.contains('\t');
+            let lines = if keys {
                 message.split('\n').map(str::to_owned).collect()
             } else {
                 wrap(message, room, MESSAGE_LINES, |c| text.advance(c))
@@ -953,6 +955,7 @@ impl Painter {
                 verb: 0,
                 dimmed: 0,
                 color,
+                keys,
             }));
         }
         rows
@@ -1166,6 +1169,7 @@ impl TextPainter {
             verb,
             dimmed: typed,
             color: self.style.text,
+            keys: false,
         }
     }
 
@@ -1261,7 +1265,7 @@ impl TextPainter {
                 for letter in cell.chars() {
                     let (color, gradient) = if index < row.verb {
                         (verb, None)
-                    } else if index < row.dimmed {
+                    } else if index < row.dimmed || row.keys && i > 0 {
                         (dimmed, None)
                     } else {
                         (row.color, text)
@@ -2788,8 +2792,8 @@ mod tests {
                 Transform::identity(),
                 None,
             );
-            // Letters in the help colour, over the grey box.
-            bounds(&band, |p| p.blue() > 160)[2]
+            // Letters, the keys' dimmed ones too, inside the opaque grey box.
+            bounds(&band, |p| p.alpha() == 255 && p.blue().abs_diff(60) > 4)[2]
         };
         assert_eq!(right(0..split), right(split..200));
     }

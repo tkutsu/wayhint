@@ -87,19 +87,20 @@ impl Action {
         }
     }
 
-    /// What it does in a word or two, for the help key's legend.
+    /// What it does in a word or two, in sentence case, for the help
+    /// key's legend.
     pub const fn short(self) -> &'static str {
         match self {
-            Self::Left => "left click",
-            Self::Right => "right click",
-            Self::Middle => "middle click",
-            Self::Double => "double click",
-            Self::Hover => "hover",
-            Self::Back => "back button",
-            Self::Forward => "forward button",
-            Self::ScrollUp => "scroll up",
-            Self::ScrollDown => "scroll down",
-            Self::Hold => "hold, then drop on the next",
+            Self::Left => "Left click",
+            Self::Right => "Right click",
+            Self::Middle => "Middle click",
+            Self::Double => "Double click",
+            Self::Hover => "Hover",
+            Self::Back => "Back",
+            Self::Forward => "Forward",
+            Self::ScrollUp => "Scroll up",
+            Self::ScrollDown => "Scroll down",
+            Self::Hold => "Hold, then drop on the next",
         }
     }
 

@@ -159,6 +159,8 @@ pub struct Overlay {
     faded: bool,
     /// When the input box began shaking, until the shake is over.
     shaking: Option<Instant>,
+    /// The help key, named in the box's placeholder between rounds too.
+    help: Option<String>,
 }
 
 impl Overlay {
@@ -290,6 +292,7 @@ impl Overlay {
             cursor_visibility: None,
             faded: false,
             shaking: None,
+            help: None,
         };
         overlay.clear()?;
         overlay.grab_keyboard()?;
@@ -412,9 +415,11 @@ impl Overlay {
         Ok(())
     }
 
-    /// `[keys] peek`: while it's held, the overlay fades to `PEEK`.
-    pub fn set_peek(&mut self, key: Option<Key>) {
-        self.state.peek.key = key;
+    /// The keys the overlay reads or names itself: while `[keys] peek` is
+    /// held, it fades to `PEEK`, and the idle box names the help key.
+    pub fn set_keys(&mut self, verbs: &crate::config::Verbs) {
+        self.state.peek.key = verbs.peek();
+        self.help = verbs.help_label().map(str::to_owned);
     }
 
     /// Whether an arrow is held down, ticking.
@@ -625,7 +630,7 @@ impl Overlay {
 
     /// The input box with nothing typed, in the run's mode.
     pub fn idle(&self) -> Status {
-        Status::idle(self.state.text_run)
+        Status::idle(self.state.text_run).offering_help(self.help.as_deref())
     }
 
     /// Takes the tags down between rounds, while the windows are read

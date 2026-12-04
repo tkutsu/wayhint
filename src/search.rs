@@ -202,7 +202,14 @@ impl Typing {
             None
         };
         let verb = self.selected_command().armed().map(Action::name);
-        frame(Some(&self.search), self.stale, verb, self.holding, info)
+        frame(
+            Some(&self.search),
+            self.stale,
+            verb,
+            self.holding,
+            config.verbs.help_label(),
+            info,
+        )
     }
 
     /// Scans the windows and reads their text again, and if either
@@ -296,7 +303,14 @@ fn keys(
     let cursor = config.text_cursor;
     // Nothing shows while the text is read: no tag to type yet.
     let verb = selector.armed().map(Action::name);
-    overlay.update(&frame(None, false, verb, holding, None))?;
+    overlay.update(&frame(
+        None,
+        false,
+        verb,
+        holding,
+        config.verbs.help_label(),
+        None,
+    ))?;
     let search = read(source.read_text(shown), shown, source, config);
     let mut now = Typing {
         search,
@@ -635,13 +649,15 @@ fn choose(
 /// `stale` while the query's matches are being found: the info line says so,
 /// and nothing is marked. The box names the armed
 /// `verb`, or `drop` while `holding`, dimmed, before the query; with no
-/// query or verb yet, it names find mode, dimmed too. Under it, `info`
-/// reports no match or lists the keys, taking priority over the match count.
+/// query or verb yet, it names find mode and the `help` key, dimmed too.
+/// Under it, `info` reports no match or lists the keys, taking priority
+/// over the match count.
 fn frame(
     search: Option<&Search>,
     stale: bool,
     verb: Option<&'static str>,
     holding: bool,
+    help: Option<&str>,
     info: Option<Message>,
 ) -> Frame {
     let mut status = Status::text(
@@ -649,7 +665,8 @@ fn frame(
         holding,
         search.map(Search::query),
         search.filter(|_| !stale).map(Search::position),
-    );
+    )
+    .offering_help(help);
     status.info = info.or(status.info);
     let search = search.filter(|_| !stale);
     let current = search.and_then(Search::current).map(|m| m.span);
@@ -720,7 +737,7 @@ mod tests {
     }
 
     fn frame(search: Option<&Search>, stale: bool, verb: Option<&'static str>) -> Frame {
-        super::frame(search, stale, verb, false, None)
+        super::frame(search, stale, verb, false, None, None)
     }
 
     #[test]
@@ -771,7 +788,14 @@ mod tests {
         );
         for kind in [Notice::Help, Notice::NoMatch, Notice::Scanning] {
             let message = Message::new(kind, "message");
-            let shown = super::frame(Some(&found), false, None, false, Some(message.clone()));
+            let shown = super::frame(
+                Some(&found),
+                false,
+                None,
+                false,
+                None,
+                Some(message.clone()),
+            );
             assert_eq!(
                 shown.status.info,
                 Some(message),
@@ -1336,8 +1360,8 @@ mod tests {
     #[test]
     fn the_key_list_says_how_text_mode_works() {
         let legend = config("").verbs.text_legend();
-        assert!(legend.starts_with("text Enter\tleft click\n"), "{legend}");
-        assert!(legend.contains("R text Enter\tright click"), "{legend}");
-        assert!(legend.ends_with("Esc\tleave"), "{legend}");
+        assert!(legend.starts_with("Left click\ttext Enter\n"), "{legend}");
+        assert!(legend.contains("Right click\tR text Enter"), "{legend}");
+        assert!(legend.ends_with("Close\tEsc"), "{legend}");
     }
 }

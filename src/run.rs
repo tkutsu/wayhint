@@ -164,7 +164,7 @@ pub fn run(
         &config.info,
         monitor,
     )?;
-    overlay.set_peek(config.verbs.peek());
+    overlay.set_keys(&config.verbs);
     overlay.listen_for_toggle(toggle, &config.verbs, start.text)?;
     overlay.start_feed();
     if let Err(e) = overlay.follow_workspaces() {
