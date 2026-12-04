@@ -37,7 +37,8 @@ theirs still get hints, guessed from their pixels.
 | Kitty | `allow_remote_control socket-only` and `listen_on unix:${XDG_RUNTIME_DIR}/kitty-{kitty_pid}.sock` in `kitty.conf` |
 
 Reopen an app after changing its setup. An `hl.env` line reaches apps that
-your bar or launcher opens only after you log in again.
+your bar or launcher opens only after you log in again. `wayhint doctor` says
+which open apps miss what, and `wayhint doctor --fix <setting>` adds the line.
 
 ## Keys
 
@@ -62,6 +63,14 @@ after a click into a text field, or when you click with the mouse yourself
 
 `wayhint config --default` prints every option with an explanation. Put the
 ones you change in `~/.config/wayhint/config.toml`.
+
+Or use the settings window. It saves as you go, keeps your file's comments,
+and fixes app setup with a click. It needs WebKitGTK (`webkit2gtk-4.1`):
+
+```sh
+cargo install --locked --git https://github.com/tkutsu/wayhint wayhint-settings
+wayhint-settings
+```
 
 ## License
 

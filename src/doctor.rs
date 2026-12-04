@@ -113,7 +113,11 @@ pub fn run(config: Result<Config>, explicit: Option<&Path>, json: bool) -> Resul
             Some(bus)
         }
         Err(e) => {
-            checks.push(Check::new(Mark::Fail, "accessibility bus", format!("{e:#}")));
+            checks.push(Check::new(
+                Mark::Fail,
+                "accessibility bus",
+                format!("{e:#}"),
+            ));
             None
         }
     };
@@ -140,7 +144,10 @@ pub fn run(config: Result<Config>, explicit: Option<&Path>, json: bool) -> Resul
         let (mark, detail) = if s.done {
             (Mark::Ok, format!("{}{}", s.need, file.unwrap_or_default()))
         } else {
-            (Mark::Warn, format!("needs {}; fix: wayhint doctor --fix {}", s.need, s.id))
+            (
+                Mark::Warn,
+                format!("needs {}; fix: wayhint doctor --fix {}", s.need, s.id),
+            )
         };
         checks.push(Check::new(mark, s.title, detail));
     }
@@ -149,9 +156,15 @@ pub fn run(config: Result<Config>, explicit: Option<&Path>, json: bool) -> Resul
             State::Reads | State::Pixels => Mark::Ok,
             State::Reopen | State::Fix => Mark::Warn,
         };
-        let fix = app.fix.map(|id| format!("; fix: wayhint doctor --fix {id}"));
+        let fix = app
+            .fix
+            .map(|id| format!("; fix: wayhint doctor --fix {id}"));
         let what = format!("{} ({})", app.class, app.toolkit);
-        checks.push(Check::new(mark, what, format!("{}{}", app.detail, fix.unwrap_or_default())));
+        checks.push(Check::new(
+            mark,
+            what,
+            format!("{}{}", app.detail, fix.unwrap_or_default()),
+        ));
     }
 
     for check in &checks {

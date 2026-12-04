@@ -69,6 +69,16 @@ fn main() -> ExitCode {
     let cli = Cli::parse();
     match dispatch(&cli) {
         Ok(()) => ExitCode::SUCCESS,
+        // The settings window shows why itself: no notification.
+        Err(error)
+            if matches!(
+                cli.command,
+                Some(Command::Config { check: true, .. } | Command::Doctor { fix: Some(_), .. })
+            ) =>
+        {
+            println!("{error:#}");
+            ExitCode::FAILURE
+        }
         Err(error) => {
             // `{:#}` prints the whole context chain on one line:
             // "config ~/.config/wayhint/config.toml: [keys] alphabet: ..."
@@ -98,11 +108,12 @@ fn dispatch(cli: &Cli) -> Result<()> {
             }
             None => Ok(()),
         },
-        Some(Command::Config { default: true }) => {
+        Some(Command::Config { check: true, .. }) => config().map(drop),
+        Some(Command::Config { default: true, .. }) => {
             print!("{}", config::DEFAULT);
             Ok(())
         }
-        Some(Command::Config { default: false }) => {
+        Some(Command::Config { .. }) => {
             print!("{}", config()?.render());
             Ok(())
         }

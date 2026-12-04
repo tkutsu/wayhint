@@ -176,14 +176,19 @@ pub fn fix(id: &str) -> Result<String> {
                 return Ok(format!("{} already has remote control", file.display()));
             }
             let lines = missing.join("\n");
-            (file, format!("\n# For wayhint: text mode reads kitty through this\n{lines}"))
+            (
+                file,
+                format!("\n# For wayhint: text mode reads kitty through this\n{lines}"),
+            )
         }
     };
     append(&file, &added)?;
     let mut said = format!("Added to {}:\n{}", file.display(), added.trim_start());
     said.push_str(match n.place {
-        Place::Env(_) => "\nApps opened after Hyprland reloads its config get it. \
-                          Apps started from a launcher that was already running need a re-login.",
+        Place::Env(_) => {
+            "\nApps opened after Hyprland reloads its config get it. \
+                          Apps started from a launcher that was already running need a re-login."
+        }
         Place::Flag(_) => "\nRestart the app to apply it.",
         Place::Kitty => "\nRestart kitty to apply it.",
     });
@@ -224,9 +229,10 @@ pub struct App {
     pub fix: Option<&'static str>,
 }
 
-/// The verdict on each process with a window.
+/// The verdict on each process with a window. The process that asked
+/// (the settings window, when it runs doctor) is left out.
 pub fn apps(windows: &[Window], bus: Option<&BusApps>, settings: &[Setting]) -> Vec<App> {
-    let mut seen = Vec::new();
+    let mut seen = vec![std::os::unix::process::parent_id()];
     windows
         .iter()
         .filter(|w| {
@@ -253,7 +259,11 @@ fn judge(window: &Window, bus: Option<&BusApps>, settings: &[Setting]) -> App {
     // A setting this app lacks: fix it, or reopen if it's already there.
     let lacks = |id: &'static str, what: &str| {
         if done(id) {
-            app(State::Reopen, &format!("opened before {what}: reopen it"), None)
+            app(
+                State::Reopen,
+                &format!("opened before {what}: reopen it"),
+                None,
+            )
         } else {
             app(State::Fix, &format!("needs {what}"), Some(id))
         }
@@ -360,7 +370,8 @@ fn sets_env(text: &str, name: &str) -> bool {
     text.lines().map(str::trim).any(|line| {
         if let Some(args) = line.strip_prefix("hl.env(") {
             let args = args.trim_start();
-            return args.starts_with(&format!("\"{name}\"")) || args.starts_with(&format!("'{name}'"));
+            return args.starts_with(&format!("\"{name}\""))
+                || args.starts_with(&format!("'{name}'"));
         }
         line.strip_prefix("env")
             .and_then(|rest| rest.trim_start().strip_prefix('='))
@@ -379,13 +390,10 @@ fn has_flag(text: &str) -> bool {
 fn kitty_missing(text: &str) -> Vec<&'static str> {
     // kitty takes a setting's last line.
     let set = |key: &str| {
-        text.lines()
-            .map(str::trim)
-            .filter_map(|line| {
-                let (k, v) = line.split_once(char::is_whitespace)?;
-                (k == key).then(|| v.trim().to_owned())
-            })
-            .last()
+        text.lines().rev().map(str::trim).find_map(|line| {
+            let (k, v) = line.split_once(char::is_whitespace)?;
+            (k == key).then(|| v.trim().to_owned())
+        })
     };
     let mut missing = Vec::new();
     if set("allow_remote_control").is_none_or(|v| v == "no") {
@@ -425,7 +433,9 @@ fn env_file() -> Result<PathBuf> {
     let files = hypr_files();
     let beside = files.iter().find(|f| {
         read(f).lines().map(str::trim).any(|l| {
-            l.starts_with("hl.env(") || l.strip_prefix("env").is_some_and(|r| r.trim_start().starts_with('='))
+            l.starts_with("hl.env(")
+                || l.strip_prefix("env")
+                    .is_some_and(|r| r.trim_start().starts_with('='))
         })
     });
     if let Some(file) = beside {
@@ -473,9 +483,8 @@ fn installed(program: &str) -> bool {
                 .any(|e| e.file_name().to_string_lossy().starts_with("electron"))
         });
     }
-    std::env::var_os("PATH").is_some_and(|paths| {
-        std::env::split_paths(&paths).any(|dir| dir.join(program).is_file())
-    })
+    std::env::var_os("PATH")
+        .is_some_and(|paths| std::env::split_paths(&paths).any(|dir| dir.join(program).is_file()))
 }
 
 /// The chezmoi source of `file`, when chezmoi manages it.
@@ -497,7 +506,10 @@ mod tests {
     #[test]
     fn env_lines_count_only_when_live() {
         let lua = "-- hl.env(\"QT_LINUX_ACCESSIBILITY_ALWAYS_ON\", \"1\")\nhl.env('ACCESSIBILITY_ENABLED', '1')";
-        assert!(!sets_env(lua, "QT_LINUX_ACCESSIBILITY_ALWAYS_ON"), "a comment");
+        assert!(
+            !sets_env(lua, "QT_LINUX_ACCESSIBILITY_ALWAYS_ON"),
+            "a comment"
+        );
         assert!(sets_env(lua, "ACCESSIBILITY_ENABLED"));
         assert!(!sets_env(lua, "ACCESSIBILITY"), "a prefix of the name");
         let conf = "# env = A,1\nenv = QT_LINUX_ACCESSIBILITY_ALWAYS_ON, 1";
@@ -507,8 +519,12 @@ mod tests {
 
     #[test]
     fn the_flag_is_a_whole_word() {
-        assert!(has_flag("--enable-wayland-ime\n--force-renderer-accessibility\n"));
-        assert!(has_flag("--ozone-platform=wayland --force-renderer-accessibility"));
+        assert!(has_flag(
+            "--enable-wayland-ime\n--force-renderer-accessibility\n"
+        ));
+        assert!(has_flag(
+            "--ozone-platform=wayland --force-renderer-accessibility"
+        ));
         assert!(!has_flag("# --force-renderer-accessibility-off"));
     }
 
@@ -521,7 +537,9 @@ mod tests {
             Vec::<&str>::new()
         );
         assert_eq!(
-            kitty_missing("allow_remote_control no\nlisten_on none\nallow_remote_control yes\nlisten_on unix:/tmp/k"),
+            kitty_missing(
+                "allow_remote_control no\nlisten_on none\nallow_remote_control yes\nlisten_on unix:/tmp/k"
+            ),
             Vec::<&str>::new(),
             "the last line wins"
         );

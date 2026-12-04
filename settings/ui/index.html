@@ -1,0 +1,28 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1">
+<title>Wayhint Settings</title>
+<link rel="stylesheet" href="style.css">
+</head>
+<body>
+<div class="app">
+<aside>
+<div data-tauri-drag-region></div>
+<label class="search"><svg viewBox="0 0 16 16"><circle cx="7" cy="7" r="4.6"/><path d="M10.4 10.4L14 14"/></svg><input id="search" type="search" placeholder="Search" aria-label="Search settings" autocomplete="off"></label>
+<nav id="nav"></nav>
+</aside>
+<main>
+<div class="pane"><div class="wrap" id="pane"></div></div>
+<footer><code id="path"></code><span class="sp"></span><span id="status"></span><button class="btn" id="editFile">Edit File…</button></footer>
+</main>
+</div>
+<div class="sheet" id="sheet" role="dialog" aria-modal="true" aria-labelledby="sheetTitle"><div>
+<h2 id="sheetTitle"></h2>
+<pre id="sheetText"></pre>
+<div class="acts"><button class="btn pri" id="sheetDone">Done</button></div>
+</div></div>
+<script src="app.js"></script>
+</body>
+</html>

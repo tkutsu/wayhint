@@ -1,0 +1,26 @@
+[package]
+name = "wayhint-settings"
+version = "0.1.0"
+edition = "2024"
+rust-version = "1.88"
+description = "Settings window for wayhint"
+license = "MIT OR Apache-2.0"
+repository = "https://github.com/tkutsu/wayhint"
+publish = false
+
+[dependencies]
+serde = { version = "1.0.229", features = ["derive"] }
+serde_json = "1.0.154"
+# custom-protocol serves the page from the binary, so a plain `cargo build` makes a working window.
+tauri = { version = "2.11", features = ["custom-protocol"] }
+toml = "1.1.8"
+toml_edit = "0.25"  # changes one value and keeps the file's comments and order
+
+[build-dependencies]
+tauri-build = { version = "2.6", features = [] }
+
+[lints.rust]
+unsafe_code = "forbid"
+
+[lints.clippy]
+pedantic = { level = "warn", priority = -1 }

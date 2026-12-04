@@ -10,6 +10,10 @@ readme = "README.md"
 keywords = ["wayland", "keyboard", "accessibility", "hints", "hyprland"]
 categories = ["command-line-utilities", "accessibility"]
 
+# The settings window is its own binary, so wayhint itself stays free of a webview.
+[workspace]
+members = ["settings"]
+
 [dependencies]
 anyhow = "1.0.104"
 bitflags = "2"  # already in the tree through wayland: the window export's generated code names it

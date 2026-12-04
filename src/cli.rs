@@ -50,6 +50,10 @@ pub enum Command {
         /// commented out: a file to start yours from
         #[arg(long)]
         default: bool,
+        /// Only check the file: print nothing if it's fine, else why on
+        /// stdout, with no notification (the settings window's check)
+        #[arg(long, conflicts_with = "default")]
+        check: bool,
     },
     /// Check the setup: config, Hyprland, Wayland protocols, accessibility,
     /// fonts, and whether each open app shares its controls
