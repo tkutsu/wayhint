@@ -87,6 +87,9 @@ pub struct Stats {
     pub requests: usize,
     /// Why the scan stopped early, if it did.
     pub incomplete: Option<String>,
+    /// Why the window had no accessibility tree, when its tags came from
+    /// its pixels instead.
+    pub no_tree: Option<String>,
 }
 
 /// An open connection to the accessibility bus.
@@ -157,18 +160,23 @@ impl Scanner {
         )
     }
 
-    /// Reads one client's tree within `bounds`, from the frame with its
-    /// title. Its errors start with the window's class, since a run reads
-    /// several at once.
-    pub async fn scan(&self, window: &Window, bounds: Bounds) -> Result<(Tree, Stats)> {
+    /// Reads one client's trees within `bounds`, one a frame: the frame
+    /// with its title, or the frames its box picks (see [`pick_frames`]).
+    /// Its errors start with the window's class, since a run reads several
+    /// at once.
+    pub async fn scan(&self, window: &Window, bounds: Bounds) -> Result<Vec<(Tree, Stats)>> {
         let started = Instant::now();
         let walk = self.walk(started + bounds.time);
-        let (frame, offset) = walk
-            .find_frame(&self.a11y, window)
+        let frames = walk
+            .find_frames(&self.a11y, window)
             .await
             .with_context(|| window.class.clone())?;
-        let (tree, stats) = walk.scan(window, frame, bounds, started).await;
-        Ok((Tree { offset, ..tree }, stats))
+        let walk = &walk;
+        let scans = frames.into_iter().map(|(frame, offset)| async move {
+            let (tree, stats) = walk.scan(window, frame, bounds, started).await;
+            (Tree { offset, ..tree }, stats)
+        });
+        Ok(future::join_all(scans).await)
     }
 
     /// Reads the tree under `frame`, a frame already known to be `window`'s
@@ -406,6 +414,7 @@ impl<'c> Walk<'c> {
             nodes,
             requests: self.requests.get(),
             incomplete: self.incomplete.take(),
+            no_tree: None,
         }
     }
 
@@ -527,17 +536,18 @@ impl<'c> Walk<'c> {
         Ok(frames)
     }
 
-    /// Steps 1 and 2: the frame of `window` in the tree, and where its
-    /// coordinates start inside the window (see [`frame_offset`]).
-    async fn find_frame(
+    /// Steps 1 and 2: the frames of `window` in the tree, and where each
+    /// one's coordinates start inside the window (see [`frame_offset`]).
+    async fn find_frames(
         &self,
         a11y: &AccessibilityConnection,
         window: &Window,
-    ) -> Result<(ObjectId, Point)> {
+    ) -> Result<Vec<(ObjectId, Point)>> {
         let apps = self.find_apps(a11y, window.pid).await?;
         if apps.is_empty() {
             // Qt apps don't rejoin a restarted bus (Qt 6.12), and Chromium and
-            // Electron apps don't join without the flag.
+            // Electron apps don't join without the flag and the variable:
+            // Chromium 158 ignores the flag alone.
             let bus = self.bus_started().await;
             if started(window.pid)
                 .zip(bus)
@@ -551,7 +561,8 @@ impl<'c> Walk<'c> {
             }
             bail!(
                 "pid {} isn't on the accessibility bus, so wayhint can't see its controls \
-                 (Chromium and Electron apps join it with --force-renderer-accessibility)",
+                 (Chromium and Electron apps join it with --force-renderer-accessibility \
+                 and ACCESSIBILITY_ENABLED=1 in their environment)",
                 window.pid
             );
         }
@@ -574,15 +585,18 @@ impl<'c> Walk<'c> {
             }
         }
         let boxes: Vec<Option<Rect>> = frames.iter().map(|f| f.3).collect();
-        pick_frame(&frames, &window.title, window.focused)
+        let picked = pick_frames(&frames, &window.title, window.focused, window.rect);
+        if picked.is_empty() {
+            bail!(
+                "{} windows and none is clearly {:?}",
+                frames.len(),
+                window.title
+            );
+        }
+        Ok(picked
+            .into_iter()
             .map(|(id, _, _, screen)| (id.clone(), frame_offset(&boxes, *screen, window.rect)))
-            .with_context(|| {
-                format!(
-                    "{} windows and none is clearly {:?}",
-                    frames.len(),
-                    window.title
-                )
-            })
+            .collect())
     }
 
     /// Steps 3 and 4, from `frame`.
@@ -1124,22 +1138,33 @@ fn frame_offset(frames: &[Option<Rect>], frame: Option<Rect>, window: Rect) -> P
     }
 }
 
-/// The frame whose name is the window title. Several with that title (two
-/// Chromium windows on "New Tab"), or none: the one active frame among them,
-/// but only for the focused window. "Active" means focused, so for any other
-/// window the active frame is a different window of the same app, and its
-/// targets would be drawn over this window. Still not exactly one: nothing,
-/// so the caller refuses instead of guessing.
+/// The frames of the window with `title` and box `window`: the one whose
+/// name is the title. Several with that title (two Chromium windows on "New
+/// Tab"), or none: the frames its box picks ([`frames_by_box`]), else the
+/// one active frame among them, but only for the focused window. "Active"
+/// means focused, so for any other window the active frame is a different
+/// window of the same app, and its targets would be drawn over this window.
+/// Still not exactly one: nothing, so the caller refuses instead of
+/// guessing.
 ///
-/// The returned reference borrows from `frames`, and the lifetime `'f` says
-/// so: the caller can't drop the list while holding the answer.
-fn pick_frame<'f>(frames: &'f [TopFrame], title: &str, focused: bool) -> Option<&'f TopFrame> {
+/// The returned references borrow from `frames`, and the lifetime `'f`
+/// says so: the caller can't drop the list while holding the answer.
+fn pick_frames<'f>(
+    frames: &'f [TopFrame],
+    title: &str,
+    focused: bool,
+    window: Rect,
+) -> Vec<&'f TopFrame> {
     let by_title: Vec<_> = frames.iter().filter(|f| f.1 == title).collect();
     if let [one] = by_title.as_slice() {
-        return Some(one);
+        return vec![one];
+    }
+    let boxed = frames_by_box(frames, window);
+    if !boxed.is_empty() {
+        return boxed;
     }
     if !focused {
-        return None;
+        return Vec::new();
     }
     let pool = if by_title.is_empty() {
         frames.iter().collect()
@@ -1147,12 +1172,35 @@ fn pick_frame<'f>(frames: &'f [TopFrame], title: &str, focused: bool) -> Option<
         by_title
     };
     match pool.as_slice() {
-        [one] => Some(one),
+        [one] => vec![one],
         many => match many.iter().filter(|f| f.2).collect::<Vec<_>>().as_slice() {
-            [one] => Some(one),
-            _ => None,
+            [one] => vec![one],
+            _ => Vec::new(),
         },
     }
+}
+
+/// The frames of a window when none has its title (Steam's frames are all
+/// blank, 2026-12-03): the one frame that is exactly the window, then any
+/// frame drawn inside it that covers at least half of it, as Steam's store
+/// page under its menu bar and tabs. Steam's menus claim showing while
+/// hidden, but each is a sliver of the window. On Wayland every frame
+/// starts at the screen's corner, so one at the window's own corner is
+/// another window of the app, not one drawn inside. Not exactly one frame
+/// the window's box: none.
+fn frames_by_box(frames: &[TopFrame], window: Rect) -> Vec<&TopFrame> {
+    let mut whole = frames.iter().filter(|f| f.3 == Some(window));
+    let (Some(main), None) = (whole.next(), whole.next()) else {
+        return Vec::new();
+    };
+    let inside = frames.iter().filter(|f| {
+        f.3.is_some_and(|r| {
+            r.origin() != window.origin()
+                && window.intersect(r) == Some(r)
+                && 2 * r.area() >= window.area()
+        })
+    });
+    std::iter::once(main).chain(inside).collect()
 }
 
 fn object_id(object: &ObjectRefOwned) -> ObjectId {
@@ -1423,8 +1471,15 @@ mod tests {
             bus: ":1.1".into(),
             path: n.into(),
         };
+        // No frame has a box here, so only names and focus pick.
+        let window = Rect::new(0, 0, 800, 600);
         let pick = |frames: &[TopFrame], title: &str, focused: bool| {
-            pick_frame(frames, title, focused).map(|f| f.0.path.clone())
+            let picked = pick_frames(frames, title, focused, window);
+            match picked.as_slice() {
+                [] => None,
+                [one] => Some(one.0.path.clone()),
+                many => panic!("{} frames", many.len()),
+            }
         };
         let frames = vec![
             (id("/a"), "Inbox".to_string(), false, None),
@@ -1453,6 +1508,47 @@ mod tests {
             (id("/b"), "New Tab".to_string(), true, None),
         ];
         assert_eq!(pick(&both, "New Tab", true), None, "still two: refuse");
+    }
+
+    #[test]
+    fn blank_frames_are_picked_by_their_box() {
+        // Steam, 2026-12-03: every frame blank, none active; the client,
+        // its store page and two of its hidden menus.
+        let window = Rect::new(516, 63, 1529, 1344);
+        let frame = |path: &str, rect| {
+            let id = ObjectId {
+                bus: ":1.1".into(),
+                path: path.into(),
+            };
+            (id, String::new(), false, Some(rect))
+        };
+        let mut frames = vec![
+            frame("/menu", Rect::new(526, 97, 238, 235)),
+            frame("/store", Rect::new(517, 155, 1527, 1201)),
+            frame("/client", window),
+            frame("/wide-menu", Rect::new(1500, 93, 300, 178)),
+        ];
+        let paths = |frames: &[TopFrame]| -> Vec<String> {
+            pick_frames(frames, "Steam", false, window)
+                .iter()
+                .map(|f| f.0.path.clone())
+                .collect()
+        };
+        assert_eq!(paths(&frames), ["/client", "/store"]);
+        // Wayland: another window of the app starts at the same corner.
+        let at_corner = Rect::new(0, 0, 1000, 1000);
+        let wayland = vec![
+            frame("/this", at_corner),
+            frame("/other", Rect::new(0, 0, 900, 900)),
+        ];
+        assert_eq!(
+            pick_frames(&wayland, "x", false, at_corner).len(),
+            1,
+            "a frame at the window's corner is another window"
+        );
+        // Two frames the window's box (a group): which can't be told.
+        frames.push(frame("/twin", window));
+        assert_eq!(paths(&frames), Vec::<String>::new());
     }
 
     #[test]

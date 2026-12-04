@@ -3,7 +3,7 @@
 //! Each check prints one line: `ok`, `warn` (a part of wayhint won't
 //! work) or `fail` (no run will). Nothing here takes the keyboard or draws:
 //! it asks Hyprland, the Wayland registry, the accessibility bus,
-//! fontconfig and kitty, and stops there.
+//! fontconfig, the mice and kitty, and stops there.
 
 use std::{fs, path::Path};
 
@@ -107,6 +107,7 @@ pub fn run(config: Result<Config>, explicit: Option<&Path>) -> Result<()> {
     if let Some(config) = &config {
         fonts(&mut checks, config);
     }
+    checks.push(mice());
     checks.extend(kitty());
 
     for check in &checks {
@@ -180,6 +181,25 @@ fn fonts(checks: &mut Vec<Check>, config: &Config) {
         Ok(_) => Check::new(Mark::Ok, what, format!("{pattern:?} found")),
         Err(e) => Check::new(Mark::Fail, what, format!("{e:#}")),
     });
+}
+
+/// Whether the mice's buttons can be read, for a click by hand to close
+/// a run.
+fn mice() -> Check {
+    let what = "mouse buttons";
+    match overlay::open_mice() {
+        Ok(mice) if mice.is_empty() => Check::new(
+            Mark::Warn,
+            what,
+            "no mouse found: a click by hand won't close wayhint",
+        ),
+        Ok(mice) => Check::new(Mark::Ok, what, format!("{} mice read", mice.len())),
+        Err(e) => Check::new(
+            Mark::Warn,
+            what,
+            format!("{e:#}, or a click by hand won't close wayhint"),
+        ),
+    }
 }
 
 /// Each running kitty's remote control socket, which text mode reads

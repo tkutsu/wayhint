@@ -11,7 +11,8 @@
 //!   fallback (`wayland.rs`), filtered by the stale-key rule (`gate.rs`).
 //!   What the grab takes and wayhint doesn't use goes on to the app.
 //! - Clicks: the surface's input region is empty, so every pointer event
-//!   goes straight through to the app underneath.
+//!   goes straight through to the app underneath. The mouse's buttons are
+//!   heard from `/dev/input` instead (`buttons.rs`).
 //!
 //! The event loop is `calloop`. Wayland events are one source in it,
 //! SIGINT/SIGTERM another, so Ctrl+C is an ordinary [`Event`] and every exit
@@ -19,6 +20,7 @@
 //! to follow workspace changes.
 
 mod autohide;
+mod buttons;
 mod draw;
 mod font;
 mod gate;
@@ -63,14 +65,15 @@ use smithay_client_toolkit::{
 };
 use tiny_skia::Pixmap;
 
+pub use self::{
+    buttons::open as open_mice,
+    draw::{ArrowTarget, Frame, Highlight, Kind, Tag},
+    font::load as load_font,
+};
 use self::{
     draw::Painter,
     typing::Typist,
     wayland::{Answered, Grab, NoEvents, State, Synced},
-};
-pub use self::{
-    draw::{ArrowTarget, Frame, Highlight, Kind, Tag},
-    font::load as load_font,
 };
 use crate::{
     action::Mods,
@@ -121,6 +124,9 @@ pub enum Event {
     /// [`Overlay::follow_workspaces`] is on): the tags are for windows that
     /// left.
     Workspace,
+    /// A real mouse button went down (once [`Overlay::watch_buttons`] is
+    /// on): the user took over.
+    Clicked,
 }
 
 pub struct Overlay {
@@ -361,6 +367,36 @@ impl Overlay {
         Ok(())
     }
 
+    /// Listens to the real mice for a button going down, which comes as
+    /// [`Event::Clicked`], once while it waits to be taken.
+    pub fn watch_buttons(&mut self) -> Result<()> {
+        for mouse in buttons::open()? {
+            let source = Generic::new(mouse, Interest::READ, Mode::Level);
+            self.event_loop
+                .handle()
+                .insert_source(source, |_, mouse, state: &mut State| {
+                    let mut buffer = [0; 64 * buttons::SIZE];
+                    loop {
+                        match rustix::io::read(&**mouse, &mut buffer) {
+                            Ok(n) if n > 0 => {
+                                if buttons::pressed(&buffer[..n])
+                                    && !state.events.contains(&Event::Clicked)
+                                {
+                                    state.events.push_back(Event::Clicked);
+                                }
+                            }
+                            Err(rustix::io::Errno::AGAIN) => break,
+                            // Unplugged: the other mice still count.
+                            _ => return Ok(PostAction::Remove),
+                        }
+                    }
+                    Ok(PostAction::Continue)
+                })
+                .map_err(|e| anyhow::anyhow!("adding a mouse to the event loop: {}", e.error))?;
+        }
+        Ok(())
+    }
+
     /// Whether an arrow is held down, ticking.
     pub fn holding(&self) -> bool {
         !self.state.holds.is_empty()
@@ -383,6 +419,7 @@ impl Overlay {
                             | Event::Monitors
                             | Event::Workspace
                             | Event::Escape
+                            | Event::Clicked
                     )
                 }))
         }

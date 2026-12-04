@@ -53,7 +53,7 @@ pub fn run(args: &Dump, config: Option<&std::path::Path>) -> Result<()> {
 
     let mut desktop = Desktop::connect()?;
     // kitty has no tree: its text comes from kitty itself.
-    let tree = desktop.read_tree(&window);
+    let trees = desktop.read_tree(&window);
     if let Some(query) = &args.text
         && desktop::is_kitty(&window)
     {
@@ -71,15 +71,23 @@ pub fn run(args: &Dump, config: Option<&std::path::Path>) -> Result<()> {
             crate::config::match_start(config)?,
         );
     }
-    let (tree, stats) = tree?;
+    // One tree a frame: two for Steam (see `atspi::pick_frames`).
+    let trees = trees?;
     if args.raw {
-        return print(&Raw {
-            tree: &tree,
-            stats: &stats,
-        });
+        for (tree, stats) in &trees {
+            print(&Raw { tree, stats })?;
+        }
+        return Ok(());
     }
-    let filtered = filter::filter(&tree, options.hide_hidden);
-    let mut snapshot = Snapshot::build(1, window.monitor, [Read::Tree(&tree, &filtered, &stats)]);
+    let filtered: Vec<_> = trees
+        .iter()
+        .map(|(tree, _)| filter::filter(tree, options.hide_hidden))
+        .collect();
+    let reads = trees
+        .iter()
+        .zip(&filtered)
+        .map(|((tree, stats), filtered)| Read::Tree(tree, filtered, stats));
+    let mut snapshot = Snapshot::build(1, window.monitor, reads);
     if let Some(monitor) = desktop::monitors()?
         .into_iter()
         .find(|m| m.id == window.monitor)
@@ -105,25 +113,33 @@ pub fn run(args: &Dump, config: Option<&std::path::Path>) -> Result<()> {
     }
 
     // `--explain`: the snapshot plus one line per dropped candidate.
-    let dropped: Vec<Explained> = filtered
-        .dropped
+    let dropped = trees
         .iter()
-        .map(|d| {
-            let node = &tree.nodes[d.node];
-            Explained {
-                role: &node.role,
-                name: node
-                    .details
-                    .as_ref()
-                    .map_or("", |details| details.name.as_str()),
-                rect: node.bounds.map(|b| b.offset(window.rect.origin())),
-                reason: d.reason,
-            }
-        })
+        .zip(&filtered)
+        .flat_map(|((tree, _), filtered)| explain(tree, filtered))
         .collect();
     print(&WithDrops {
         snapshot: &snapshot,
         dropped,
+    })
+}
+
+/// What the filter dropped from `tree`, and why.
+fn explain<'a>(
+    tree: &'a desktop::tree::Tree,
+    filtered: &filter::Filtered,
+) -> impl Iterator<Item = Explained<'a>> {
+    filtered.dropped.iter().map(|d| {
+        let node = &tree.nodes[d.node];
+        Explained {
+            role: &node.role,
+            name: node
+                .details
+                .as_ref()
+                .map_or("", |details| details.name.as_str()),
+            rect: node.bounds.map(|b| b.offset(tree.origin())),
+            reason: d.reason,
+        }
     })
 }
 

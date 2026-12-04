@@ -47,6 +47,9 @@ pub enum Pick {
     Text(Box<Chosen>),
     /// `Esc`, Ctrl+C, or the overlay went away: nothing chosen.
     Leave,
+    /// The user clicked with the real mouse: leave, with the pointer
+    /// where their hand put it.
+    Clicked,
     /// The monitor shows another workspace: nothing chosen, and the tags
     /// are for windows that left.
     Rescan,
@@ -265,6 +268,7 @@ pub fn pick(
             Event::Interrupted | Event::Closed | Event::KeyboardLost => return Ok(Pick::Leave),
             Event::Monitors => bail!("the monitors changed; run wayhint again"),
             Event::Workspace => return Ok(Pick::Rescan),
+            Event::Clicked => return Ok(Pick::Clicked),
         };
         if config.verbs.is_help(key) {
             said = if said == Said::Help {
