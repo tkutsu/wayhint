@@ -600,6 +600,12 @@ pub fn window_by_address(address: &str) -> Result<Option<Window>> {
         .map(Window::from))
 }
 
+/// Every client, on any workspace.
+pub fn clients() -> Result<Vec<Window>> {
+    let clients: Vec<WireWindow> = request("clients")?;
+    Ok(clients.into_iter().map(Window::from).collect())
+}
+
 pub fn monitors() -> Result<Vec<Monitor>> {
     let wire: Vec<WireMonitor> = request("monitors")?;
     Ok(wire.into_iter().map(Monitor::from).collect())

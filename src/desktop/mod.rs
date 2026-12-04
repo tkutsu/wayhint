@@ -45,10 +45,10 @@ use self::{
     tree::ObjectId,
 };
 pub use self::{
-    atspi::Stats,
+    atspi::{BusApps, Stats},
     hyprland::{
-        CursorVisibility, Kind, Monitor, Window, changes_workspace, cursor, events, focus_window,
-        focused_window, monitors, window_by_address,
+        CursorVisibility, Kind, Monitor, Window, changes_workspace, clients, cursor, events,
+        focus_window, focused_window, monitors, window_by_address,
     },
     kitty::{is_kitty, listen_on},
     notify::{log, warn},
@@ -192,6 +192,12 @@ impl Desktop {
             pictures: HashMap::new(),
             menus: None,
         })
+    }
+
+    /// Every process with an app on the bus.
+    pub fn bus_apps(&self) -> Result<BusApps> {
+        self.runtime
+            .block_on(self.scanner.bus_apps(Duration::from_secs(2)))
     }
 
     /// Follows the menus apps open from now on, so [`Desktop::stack`] has
