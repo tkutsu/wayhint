@@ -47,6 +47,8 @@ const MARGIN: i32 = 40;
 /// The mode's dot in front of what's typed, and the gap after it, in px.
 const DOT: f32 = 8.0;
 const DOT_GAP: f32 = 8.0;
+/// The least space between what's typed and the match count, in px.
+const COUNT_GAP: f32 = 12.0;
 /// The space between the input box and the legend's own box, in px.
 const LEGEND_GAP: f32 = 8.0;
 
@@ -180,8 +182,10 @@ pub struct Painter {
     /// How far the input box is moved sideways, in px, while it shakes.
     pub shake: f32,
     /// The input box's first line at rest in each mode, as it shows: the
-    /// box is never narrower than the widest.
+    /// box keeps the widest one's width. Empty, it fits what it shows.
     pub resting: Vec<String>,
+    /// Whether find mode's match count shows in the box: `[input] count`.
+    pub count: bool,
 }
 
 /// Where a `Position::Auto` tag goes by its control, tried in this order:
@@ -360,6 +364,7 @@ impl Painter {
             shared: HashSet::new(),
             shake: 0.0,
             resting: Vec::new(),
+            count: true,
         })
     }
 
@@ -886,9 +891,10 @@ impl Painter {
         }
     }
 
-    /// The input box: the dot and what's typed in `line`, never narrower
-    /// than at rest, with room for a `message` box beside it. Says where it
-    /// went, before the shake.
+    /// The input box: the dot, what's typed in `line`, and the match count
+    /// right-aligned, with room for a `message` box beside it. It keeps its
+    /// resting width: a longer line scrolls, its start giving way, as a
+    /// text field's does. Says where it went, before the shake.
     fn paint_input_box(
         &mut self,
         pixmap: &mut Pixmap,
@@ -898,11 +904,23 @@ impl Painter {
         message: Option<(f32, f32)>,
     ) -> Option<Rect> {
         let style = &self.input.style;
-        let (width, height) = self.input.size_of(line);
-        let size = (width.max(self.rest_width()) + DOT + DOT_GAP, height);
+        let [pad_y, pad_x] = style.padding;
+        let count = frame.status.count().filter(|_| self.count);
+        let count_width = count.as_deref().map_or(0.0, |c| self.input.width(c));
+        let reserved = if count.is_some() {
+            count_width + COUNT_GAP
+        } else {
+            0.0
+        };
+        let (content, height) = self.input.size_of(line);
+        let width = if self.resting.is_empty() {
+            content + reserved
+        } else {
+            self.rest_width()
+        };
+        let size = (width + DOT + DOT_GAP, height);
         let spot = input_spot(frame, style, size, message, area)?;
         let rect = self.shaken(spot);
-        let [pad_y, pad_x] = style.padding;
         let (left, top) = (rect.left() + pad_x, rect.top() + pad_y);
         self.input.draw(pixmap, rect, &[], false, None);
         self.paint_dot(
@@ -910,14 +928,23 @@ impl Painter {
             (left, top + self.input.line_height / 2.0),
             self.accent(frame.status.mode),
         );
+        let room = width - 2.0 * pad_x - reserved;
+        let shown: Vec<Row> = line
+            .iter()
+            .map(|row| self.input.scrolled(row, room))
+            .collect();
         self.input
-            .draw_rows(pixmap, (left + DOT + DOT_GAP, top), line, None);
+            .draw_rows(pixmap, (left + DOT + DOT_GAP, top), &shown, None);
+        if let Some(count) = count {
+            let row = self.input.row(&count, 0, count.chars().count());
+            let x = rect.right() - pad_x - count_width;
+            self.input.draw_rows(pixmap, (x, top), &[row], None);
+        }
         Some(spot)
     }
 
     /// The widest of the input box's first lines at rest, padding
-    /// included: typing or a mode switch never makes the box narrower than
-    /// it starts.
+    /// included: typing or a mode switch never changes the box's width.
     fn rest_width(&self) -> f32 {
         self.resting
             .iter()
@@ -1201,6 +1228,27 @@ impl TextPainter {
             faint: None,
             color: self.style.text,
             keys: false,
+        }
+    }
+
+    /// `row` within `room` px: the characters that don't fit give way at
+    /// its start, so the end, where typing goes, stays in view.
+    fn scrolled(&self, row: &Row, room: f32) -> Row {
+        let mut gone = 0;
+        let mut text = row.text.as_str();
+        while self.width(text) > room
+            && let Some(first) = text.chars().next()
+        {
+            text = &text[first.len_utf8()..];
+            gone += 1;
+        }
+        Row {
+            text: text.to_owned(),
+            verb: row.verb.saturating_sub(gone),
+            dimmed: row.dimmed.saturating_sub(gone),
+            faint: row.faint.map(|from| from.saturating_sub(gone)),
+            color: row.color,
+            keys: row.keys,
         }
     }
 
@@ -2228,25 +2276,49 @@ mod tests {
     }
 
     #[test]
-    fn match_count_uses_the_message_row_and_its_visibility() {
-        let painter = boxed([10, 10]);
-        let status = Status::text(None, false, Some("save"), Some((1, 3)));
-        let mut frame = Frame {
-            status: status.clone(),
-            ..Frame::default()
+    fn the_match_count_sits_right_in_a_box_that_keeps_its_width() {
+        let mut painter = boxed([10, 10]);
+        painter.resting = vec!["Find · Tab for hints · / for actions".into()];
+        let white = |p: PremultipliedColorU8| {
+            (p.red(), p.green(), p.blue(), p.alpha()) == (255, 255, 255, 255)
         };
-        let rows = painter.rows(&frame, 800.0);
-        assert_eq!(
-            rows.iter().map(|row| row.text.as_str()).collect::<Vec<_>>(),
-            ["save", "match 1 of 3"]
+        let paint = |painter: &mut Painter, query: &str| {
+            let mut pixmap = Pixmap::new(800, 200).unwrap();
+            let frame = Frame {
+                status: Status::text(None, false, Some(query), Some((1, 3))),
+                ..Frame::default()
+            };
+            painter.paint(&mut pixmap, &frame);
+            pixmap
+        };
+        let counted = paint(&mut painter, "save");
+        painter.count = false;
+        let bare = paint(&mut painter, "save");
+        let boxed = bounds(&bare, |p| p.alpha() > 0x80);
+        assert_eq!(bounds(&counted, |p| p.alpha() > 0x80), boxed, "same box");
+        // Where the count drew: right of the middle, inside the box.
+        let differs: Vec<i32> = (0..800)
+            .filter(|&x| (0..200).any(|y| counted.pixel(x, y) != bare.pixel(x, y)))
+            .filter_map(|x| i32::try_from(x).ok())
+            .collect();
+        let (from, to) = (differs[0], *differs.last().unwrap());
+        assert!(
+            from > i32::midpoint(boxed[0], boxed[2]) && to < boxed[2],
+            "{from}..{to} in {boxed:?}"
         );
-        assert_eq!(rows[1].color, Info::color(Notice::Info));
-        frame.status = status.visible(false, true);
-        assert_eq!(painter.rows(&frame, 800.0)[0].text, "match 1 of 3");
-        frame.status = status.visible(true, false);
-        let rows = painter.rows(&frame, 800.0);
-        assert_eq!(rows.len(), 1);
-        assert_eq!(rows[0].text, "save");
+
+        painter.count = true;
+        let long = paint(&mut painter, &"w".repeat(80));
+        assert_eq!(
+            bounds(&long, |p| p.alpha() > 0x80),
+            boxed,
+            "the box doesn't grow"
+        );
+        let typed = bounds(&long, white);
+        assert!(
+            typed[2] < from,
+            "the text gives way before the count: {typed:?} {from}"
+        );
     }
 
     #[test]
@@ -2744,27 +2816,6 @@ mod tests {
         #[allow(clippy::cast_possible_truncation)]
         let height = two as i32;
         assert_eq!(shown[3] - shown[1], height);
-    }
-
-    #[test]
-    fn the_input_box_is_never_narrower_than_at_rest() {
-        let mut painter = boxed([10, 10]);
-        let find = Status::idle(true).offering_help(Some("/"));
-        painter.resting = vec![find.line().unwrap().0];
-        let mut box_of = |status: Status| {
-            let mut pixmap = Pixmap::new(800, 200).unwrap();
-            let frame = Frame {
-                status,
-                ..Frame::default()
-            };
-            painter.paint(&mut pixmap, &frame);
-            bounds(&pixmap, |p| p.alpha() > 0x80)
-        };
-        let rest = box_of(find);
-        let typed = box_of(Status::text(None, false, Some("a"), Some((1, 3))));
-        assert_eq!(&typed[..3], &rest[..3], "same box, the count beside it");
-        let long = box_of(Status::plain(&"w".repeat(60)));
-        assert!(long[2] > rest[2], "a long query still fits");
     }
 
     #[test]

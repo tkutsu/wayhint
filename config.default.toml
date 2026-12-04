@@ -46,17 +46,19 @@
 # match_start = "word"  # Begin matching at word, line or sentence starts. Default: "word".
 # cursor = "center"  # Place the pointer at the start, center or end of the selected text match. Default: "center".
 # auto_accept = false  # Act on a unique text match after at least 3 typed characters. Default: false.
+# drop_no_match = false  # Take back a typed character that leaves no match, and shake the input box. Default: false.
 # icon_names = false  # Search icon buttons by their accessibility names. Default: false.
 # first_character = "off"  # Mark each word's first letter while nothing is typed: off, underline, box or dot. Default: "off".
 # color = "#66d4cfff"  # Find mode's colour: the matches, those marks and the input box's mode dot. Default: "#66d4cfff".
 
 [input]
 # visible = true  # Draw the input box; false still sends updates to a listening bar. Default: true.
+# count = true  # Show find mode's match count, right-aligned in the input box. Default: true.
 # position = "bottom"  # Screen anchor, 40 px in: center, an edge or a corner; it moves to the other half while it would cover the current match. Default: "bottom".
 # offset = [0, 0]  # Move the input box from its anchor by [right, down]. Default: [0, 0].
 
 [messages]
-# visible = true  # Draw the line under the input box; false still sends it to a listening bar. Default: true.
+# visible = true  # Draw messages in their own box over or under the input box; false still sends them to a listening bar. Default: true.
 
 [pointer]
 # restore_on_action = false  # Return to the pre-command position after an action, except hover; a hold restores after release. Default: false.

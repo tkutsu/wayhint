@@ -149,10 +149,10 @@ impl Status {
     }
 
     /// Text mode: `drop` while `holding`, else the armed `verb`, dimmed,
-    /// then the `query`. Its
-    /// `position` goes in the info line; `None` while matches are being
-    /// found. With nothing typed or armed, [`FIND`], dimmed. `query` is
-    /// `None` while the windows' text is being read.
+    /// then the `query`. Its `position` is the match count ([`Self::count`]);
+    /// `None` while matches are being found. With nothing typed or armed,
+    /// [`FIND`], dimmed. `query` is `None` while the windows' text is being
+    /// read.
     pub fn text(
         verb: Option<&'static str>,
         holding: bool,
@@ -193,16 +193,23 @@ impl Status {
             holding,
             segments,
             matches,
-            info: query.filter(|query| !query.is_empty()).map(|_| {
-                let text = match position {
-                    None => "finding matches".into(),
-                    Some((_, 0)) => "0 matches".into(),
-                    Some((1, 1)) => "1 match".into(),
-                    Some((at, of)) => format!("match {at} of {of}"),
-                };
-                Message::new(Notice::Info, text)
-            }),
+            info: None,
         }
+    }
+
+    /// The match count as the box shows it, `2 of 5`: `None` before
+    /// anything is found, while matches are being found and with none (the
+    /// no-match message says so).
+    pub fn count(&self) -> Option<String> {
+        let Matches {
+            current: Some(at),
+            total: Some(of),
+            ..
+        } = self.matches?
+        else {
+            return None;
+        };
+        (of > 0).then(|| format!("{at} of {of}"))
     }
 
     /// The placeholder, if it shows, is followed by the help `key`: `Hints ·
@@ -410,7 +417,8 @@ mod tests {
             [(Role::Verb, "double ", true), (Role::Query, "αλλ", false),]
         );
         assert_eq!(found.input, "αλλ");
-        assert_eq!(found.info, Some(Message::new(Notice::Info, "match 1 of 2")));
+        assert_eq!(found.info, None, "the count goes in the box");
+        assert_eq!(found.count().as_deref(), Some("1 of 2"));
         assert_eq!(
             found.matches,
             Some(Matches {
@@ -421,10 +429,7 @@ mod tests {
         );
         let finding = Status::text(None, false, Some("αλλ"), None);
         assert_eq!(finding.line().unwrap().0, "αλλ");
-        assert_eq!(
-            finding.info,
-            Some(Message::new(Notice::Info, "finding matches"))
-        );
+        assert_eq!(finding.count(), None, "no count while finding");
         assert_eq!(
             finding.matches,
             Some(Matches {
@@ -436,11 +441,11 @@ mod tests {
         );
         let plain = Status::text(None, false, Some("x"), Some((0, 0)));
         assert_eq!(roles(&plain), [(Role::Query, "x", false)]);
-        assert_eq!(plain.info, Some(Message::new(Notice::Info, "0 matches")));
+        assert_eq!(plain.count(), None, "no match: the message says so");
         let single = Status::text(None, false, Some("x"), Some((1, 1)));
-        assert_eq!(single.info, Some(Message::new(Notice::Info, "1 match")));
+        assert_eq!(single.count().as_deref(), Some("1 of 1"));
+        assert_eq!(Status::idle(true).count(), None);
         let json = serde_json::to_value(&found).unwrap();
-        assert_eq!(json["info"]["kind"], "info");
         assert_eq!(json["matches"]["total"], 2);
         for status in [reading, empty, found, finding, plain] {
             assert!(dimmed_first(&status), "{status:?}");

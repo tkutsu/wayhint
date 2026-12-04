@@ -139,6 +139,17 @@ impl Typing {
         }
     }
 
+    /// Takes back the character just typed if it left no match, and
+    /// `find`s the matches again: `[words] drop_no_match`. Whether it did.
+    fn drop_miss(&mut self, find: &mut dyn FnMut(&mut Search)) -> bool {
+        if !self.search.matches().is_empty() {
+            return false;
+        }
+        self.backspace();
+        find(&mut self.search);
+        true
+    }
+
     /// Whether nothing is typed or armed: Enter acts at the pointer, the
     /// help key lists the keys, and the windows are scanned again.
     fn idle(&self) -> bool {
@@ -477,16 +488,23 @@ fn keys(
         };
         now.stale |= edit;
         // Every key typed so far first: fast typing asks the apps once.
-        // A key that moves through the matches needs them found.
-        if now.stale && (!edit || !overlay.has_events()?) {
+        // A key that moves through the matches needs them found, and so
+        // does each key `[words] drop_no_match` may take back.
+        let typing = edit && key.code != KeyCode::BACKSPACE;
+        let dropping = config.text_drop_no_match && typing;
+        if now.stale && (!edit || dropping || !overlay.has_events()?) {
             find(&mut now.search, shown, source);
             now.stale = false;
+            // The character that left no match goes again, with a shake:
+            // the box keeps what still finds something.
+            if dropping && now.drop_miss(&mut |search| find(search, shown, source)) {
+                overlay.shake()?;
+            }
             // Typed into one match, not backed into it. An Enter that
             // comes after the typing acts below, with its own Ctrl and
             // Alt.
             if config.text_auto_accept
-                && edit
-                && key.code != KeyCode::BACKSPACE
+                && typing
                 && unique(&now.search)
                 && let Some(chosen) = choose(
                     &now.search,
@@ -782,10 +800,9 @@ mod tests {
             "double con",
             "count stays off the input line"
         );
-        assert_eq!(
-            frame(Some(&found), false, None).status.info,
-            Some(Message::new(Notice::Info, "match 1 of 2"))
-        );
+        let counted = frame(Some(&found), false, None).status;
+        assert_eq!(counted.count().as_deref(), Some("1 of 2"));
+        assert_eq!(counted.info, None, "the count goes in the box");
         for kind in [Notice::Help, Notice::NoMatch, Notice::Scanning] {
             let message = Message::new(kind, "message");
             let shown = super::frame(
@@ -1094,6 +1111,21 @@ mod tests {
     }
 
     #[test]
+    fn a_character_that_leaves_no_match_is_taken_back() {
+        let (_, mut now) = typing("save", Action::Left);
+        typed(&mut now.search, "sa");
+        assert!(
+            !now.drop_miss(&mut |search| typed(search, "")),
+            "it matches"
+        );
+        assert_eq!(now.search.query(), "sa");
+        typed(&mut now.search, "x");
+        assert!(now.drop_miss(&mut |search| typed(search, "")));
+        assert_eq!(now.search.query(), "sa", "the x goes");
+        assert_eq!(now.search.matches().len(), 1, "and the match is back");
+    }
+
+    #[test]
     fn no_match_message_follows_the_query_until_it_is_corrected() {
         let (_, mut now) = typing("save", Action::Left);
         let mut config = config("");
@@ -1107,27 +1139,22 @@ mod tests {
         assert!(now.backspace());
         assert!(now.backspace());
         typed(&mut now.search, "");
-        assert_eq!(
-            now.draw(&config).status.info,
-            Some(Message::new(Notice::Info, "1 match"))
-        );
+        let corrected = now.draw(&config).status;
+        assert_eq!(corrected.info, None);
+        assert_eq!(corrected.count().as_deref(), Some("1 of 1"));
         assert!(now.backspace());
         typed(&mut now.search, "");
         assert_eq!(now.draw(&config).status.info, None);
 
         typed(&mut now.search, "x");
         now.stale = true;
-        assert_eq!(
-            now.draw(&config).status.info,
-            Some(Message::new(Notice::Info, "finding matches")),
-            "still finding matches"
-        );
+        assert_eq!(now.draw(&config).status.info, None, "still finding matches");
         now.stale = false;
         assert_eq!(now.draw(&config).status.info, message);
         config.info.no_match = false;
         assert_eq!(
             now.draw(&config).status.info,
-            Some(Message::new(Notice::Info, "0 matches")),
+            None,
             "no-match warnings can be disabled"
         );
     }

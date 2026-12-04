@@ -53,17 +53,19 @@ const SECTIONS = [
   {title: 'Matching', rows: [
     {k: 'words.match_start', label: 'Match from', t: 'seg', d: 'word', o: [['word', 'Word'], ['line', 'Line'], ['sentence', 'Sentence']]},
     {k: 'words.auto_accept', label: 'Act on a unique match', sub: 'After three typed characters', t: 'sw', d: false},
+    {k: 'words.drop_no_match', label: 'Ignore keys that match nothing', sub: 'The input box shakes instead', t: 'sw', d: false},
     {k: 'words.icon_names', label: 'Match icon buttons by name', t: 'sw', d: false}]},
   {title: 'Appearance', rows: [
     {k: 'words.color', label: 'Colour', t: 'color', d: '#66d4cfff'},
     {k: 'words.first_character', label: 'First-letter marks', sub: 'While nothing is typed', t: 'seg', d: 'off', o: [['off', 'Off'], ['underline', 'Line'], ['box', 'Box'], ['dot', 'Dot']]},
     {k: 'words.cursor', label: 'Pointer lands at', t: 'seg', d: 'center', o: [['start', 'Start'], ['center', 'Center'], ['end', 'End']]}]}]},
-{id: 'input', name: 'Input Box', tile: '#5e5ce6', desc: 'What you type, the mode dot and a line of messages.', groups: [
+{id: 'input', name: 'Input Box', tile: '#5e5ce6', desc: 'What you type, the mode dot, the match count and messages.', groups: [
   {title: 'Input box', rows: [
     {k: 'input.visible', label: 'Show input box', sub: 'Off still feeds a listening bar', t: 'sw', d: true},
+    {k: 'input.count', label: 'Show match count', sub: 'Right-aligned in the box', t: 'sw', d: true},
     {k: 'input.position', label: 'Position', sub: 'Moves aside while it covers a match', t: 'anchor', d: 'bottom'},
     {k: 'input.offset', label: 'Offset', sub: 'Right and down, in pixels', t: 'offset', d: [0, 0]},
-    {k: 'messages.visible', label: 'Show message line', t: 'sw', d: true}]}]},
+    {k: 'messages.visible', label: 'Show messages', sub: 'In their own box over or under it', t: 'sw', d: true}]}]},
 {id: 'pointer', name: 'Pointer', tile: '#af52de', desc: 'Where the pointer goes during and after a run.', groups: [
   {title: 'Return', rows: [
     {k: 'pointer.restore_on_action', label: 'Return after each action', sub: 'Not after hover; a hold returns on release', t: 'sw', d: false},
@@ -252,7 +254,7 @@ function drawFind() {
     }
     return `<p>${out + esc(line.slice(at))}</p>`;
   }).join('');
-  $('#findCount').textContent = q ? (n === 1 ? '1 match' : n + ' matches') : '';
+  $('#findCount').textContent = q && n && st['input.count'] ? `1 of ${n}` : '';
   const current = doc.querySelector('.m.cur'), pointer = $('#ptr');
   if (!current) { pointer.style.display = 'none'; return; }
   const box = $('#preview').getBoundingClientRect(), r = current.getBoundingClientRect();
@@ -398,7 +400,14 @@ pane.addEventListener('click', e => {
 });
 pane.addEventListener('input', e => {
   const el = e.target;
-  if (el.id === 'tryFind') { query = el.value; drawFind(); return; }
+  if (el.id === 'tryFind') {
+    const before = query;
+    query = el.value;
+    drawFind();
+    // Take back a character that left no match, as wayhint does.
+    if (st['words.drop_no_match'] && query.length > before.length && !$('#doc .m')) { query = el.value = before; drawFind(); }
+    return;
+  }
   const k = el.dataset.in;
   if (!k) return;
   const r = ROW[k];

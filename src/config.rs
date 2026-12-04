@@ -110,6 +110,8 @@ struct FileWords {
     cursor: TextCursor,
     /// Act on the only match left, without Enter.
     auto_accept: bool,
+    /// Take back a typed character that leaves no match.
+    drop_no_match: bool,
     /// Search buttons by name even when they show only an icon.
     icon_names: Option<bool>,
     first_character: StartMark,
@@ -123,6 +125,8 @@ struct FileWords {
 #[serde(default, deny_unknown_fields)]
 struct FileInput {
     visible: Option<bool>,
+    /// Find mode's match count, right-aligned in the box.
+    count: Option<bool>,
     position: Option<Position>,
     offset: Option<[i32; 2]>,
 }
@@ -143,6 +147,7 @@ impl FileInput {
         }
         Ok(Input {
             visible: self.visible.unwrap_or(base.visible),
+            count: self.count.unwrap_or(base.count),
             style,
             ..base
         })
@@ -438,6 +443,9 @@ pub struct Config {
     /// Act on the only match left once the query is long enough, without
     /// Enter: `[words] auto_accept`.
     pub text_auto_accept: bool,
+    /// Take back a typed character that leaves no match, with a shake:
+    /// `[words] drop_no_match`.
+    pub text_drop_no_match: bool,
     /// Boundaries where a query may begin: `[words] match_start`.
     pub text_match_start: MatchStart,
     /// Return to the pre-command position after an action: `[pointer] restore_on_action`.
@@ -1088,6 +1096,7 @@ impl Config {
             info,
             text_cursor: file.words.cursor,
             text_auto_accept: file.words.auto_accept,
+            text_drop_no_match: file.words.drop_no_match,
             text_match_start: file.words.match_start,
             restore_on_action: file.pointer.restore_on_action.unwrap_or(false),
             restore_on_exit: file.pointer.restore_on_exit.unwrap_or(false),
@@ -1155,11 +1164,13 @@ impl Config {
              match_start = \"{match_start}\"   # begin matching at word, line or sentence starts\n\
              cursor = \"{cursor}\"   # start, center or end of the selected match\n\
              auto_accept = {}   # act on the only match left, once {} characters are typed; false requires Enter\n\
+             drop_no_match = {}   # take back a typed character that leaves no match, and shake the box\n\
              icon_names = {}   # search icon buttons by their accessibility names\n\
              first_character = \"{first}\"   # mark each word's first letter while nothing is typed: off, underline, box or dot\n\
              color = \"{}\"   # the matches, those marks and the input box's dot in find mode\n",
             self.text_auto_accept,
             crate::search::UNIQUE,
+            self.text_drop_no_match,
             self.scan.icon_names,
             self.find_color,
         )
@@ -1171,11 +1182,13 @@ impl Config {
         format!(
             "\n[input]\n\
              visible = {}   # false: not drawn, still sent to a listener such as a bar\n\
+             count = {}   # find mode's match count, right-aligned in the box\n\
              position = \"{}\"   # on the screen: center, top, bottom, left, right, or a corner as top-left\n\
              offset = [{}, {}]   # px from there, right and down\n\
              \n[messages]\n\
-             visible = {}   # the line under the input box; false still sends it to a listener\n",
+             visible = {}   # the box over or under the input box; false still sends it to a listener\n",
             self.input.visible,
+            self.input.count,
             style.position.name(),
             style.offset[0],
             style.offset[1],

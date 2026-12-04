@@ -386,13 +386,16 @@ impl Style {
 
 /// The input box, resolved from `[input]`: what's typed. An armed verb's
 /// name, `drop` while a hold is down, the tag letters typed so far, and
-/// text mode's query with its decorations. `[messages]`'s messages are its
-/// second line.
+/// text mode's query with its decorations, and its match count on the
+/// right. `[messages]`'s messages get a box of their own beside it.
 #[derive(Debug, Clone, PartialEq)]
+#[allow(clippy::struct_excessive_bools)] // independent settings
 pub struct Input {
     /// Whether the overlay draws the box's first line. Hidden, it's still
     /// sent to a listener (`feed.rs`).
     pub visible: bool,
+    /// Whether find mode's match count shows, right-aligned in the box.
+    pub count: bool,
     /// Hide the first line after this much inactivity; zero keeps it visible.
     pub autohide: Duration,
     /// Whether typed tag letters show here, and leave the tags.
@@ -407,6 +410,7 @@ impl Input {
     pub fn new(tags: &Style) -> Self {
         Self {
             visible: true,
+            count: true,
             hints: true,
             autohide: Duration::ZERO,
             style: Style {
@@ -430,12 +434,10 @@ impl Input {
     }
 }
 
-/// What wayhint has to say, under what's typed in the input box.
+/// What wayhint has to say, in a box over or under the input box.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Notice {
-    /// The current match and total count, or a pending search.
-    Info,
     /// The windows are being read, and it's taking a while.
     Scanning,
     /// Nothing on the monitor has a tag.
@@ -482,13 +484,12 @@ impl Info {
     const WRONG: Color = Color::rgba(0xff, 0x45, 0x3a, 0xff);
 
     /// A message's colour: what went wrong in red, the key list in the
-    /// input box's text colour, and the rest, a count or `scanning`, as
-    /// secondary text.
+    /// input box's text colour, and `scanning` as secondary text.
     pub const fn color(notice: Notice) -> Color {
         match notice {
             Notice::NoTargets | Notice::NoMatch => Self::WRONG,
             Notice::Help => PAPER,
-            Notice::Info | Notice::Scanning => SECONDARY,
+            Notice::Scanning => SECONDARY,
         }
     }
 }
@@ -664,7 +665,7 @@ mod tests {
             );
         }
         assert_eq!(Info::color(Notice::NoMatch), Info::WRONG);
-        assert_eq!(Info::color(Notice::Info), SECONDARY);
+        assert_eq!(Info::color(Notice::Scanning), SECONDARY);
     }
 
     #[test]
