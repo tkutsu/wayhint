@@ -462,7 +462,7 @@ pub struct Info {
     /// `no targets`, while nothing on the monitor has a tag.
     pub no_targets: bool,
     /// A key that matches no tag, or a character no text: the key is
-    /// dropped, and the box says so.
+    /// dropped, and the input box shows a red mark.
     pub no_match: bool,
 }
 

@@ -32,7 +32,7 @@ use crate::{
     placement::{self, Label},
     space::Space,
     status::{Message, Mode, Status},
-    style::{Color, Direction, Info, Mark, Marks, Position, StartMark, Style},
+    style::{Color, Direction, Info, Mark, Marks, Notice, Position, StartMark, Style},
 };
 
 /// Gap kept between a tag and the monitor's edge, in px.
@@ -49,6 +49,8 @@ const DOT: f32 = 8.0;
 const DOT_GAP: f32 = 8.0;
 /// The least space between what's typed and the match count, in px.
 const COUNT_GAP: f32 = 12.0;
+/// The no-match mark's width, in ems of the box's text.
+const MISSED: f32 = 0.9;
 /// The space between the input box and the legend's own box, in px.
 const LEGEND_GAP: f32 = 8.0;
 
@@ -892,9 +894,10 @@ impl Painter {
     }
 
     /// The input box: the dot, what's typed in `line`, and the match count
-    /// right-aligned, with room for a `message` box beside it. It keeps its
-    /// resting width: a longer line scrolls, its start giving way, as a
-    /// text field's does. Says where it went, before the shake.
+    /// or the no-match mark right-aligned, with room for a `message` box
+    /// beside it. It keeps its resting width: a longer line scrolls, its
+    /// start giving way, as a text field's does. Says where it went, before
+    /// the shake.
     fn paint_input_box(
         &mut self,
         pixmap: &mut Pixmap,
@@ -907,10 +910,11 @@ impl Painter {
         let [pad_y, pad_x] = style.padding;
         let count = frame.status.count().filter(|_| self.count);
         let count_width = count.as_deref().map_or(0.0, |c| self.input.width(c));
-        let reserved = if count.is_some() {
-            count_width + COUNT_GAP
-        } else {
-            0.0
+        let missed = frame.status.missed().then_some(style.size * MISSED);
+        let reserved = match (missed, &count) {
+            (Some(mark), _) => mark + COUNT_GAP,
+            (None, Some(_)) => count_width + COUNT_GAP,
+            (None, None) => 0.0,
         };
         let (content, height) = self.input.size_of(line);
         let width = if self.resting.is_empty() {
@@ -935,12 +939,52 @@ impl Painter {
             .collect();
         self.input
             .draw_rows(pixmap, (left + DOT + DOT_GAP, top), &shown, None);
-        if let Some(count) = count {
+        let middle = top + self.input.line_height / 2.0;
+        if let Some(mark) = missed {
+            self.paint_missed(pixmap, (rect.right() - pad_x - mark, middle), mark);
+        } else if let Some(count) = count {
             let row = self.input.row(&count, 0, count.chars().count());
             let x = rect.right() - pad_x - count_width;
             self.input.draw_rows(pixmap, (x, top), &[row], None);
         }
         Some(spot)
+    }
+
+    /// The no-match mark, `size` px across, its left edge at `x` and its
+    /// centre at `y`: a red disc with an exclamation mark cut out of it,
+    /// the box showing through.
+    fn paint_missed(&self, pixmap: &mut Pixmap, (x, y): (f32, f32), size: f32) {
+        let (radius, bar) = (size / 2.0, size * 0.13);
+        let centre = x + radius;
+        let clear = Color::rgba(0, 0, 0, 0);
+        let stem = Rect::from_ltrb(
+            centre - bar / 2.0,
+            y - radius * 0.56,
+            centre + bar / 2.0,
+            y + radius * 0.16,
+        );
+        let parts = [
+            (
+                PathBuilder::from_circle(centre, y, radius),
+                Info::color(Notice::NoMatch),
+            ),
+            (stem.and_then(|stem| rounded_rect(stem, bar / 2.0)), clear),
+            (
+                PathBuilder::from_circle(centre, y + radius * 0.46, bar * 0.6),
+                clear,
+            ),
+        ];
+        let parts: Vec<Part> = parts
+            .into_iter()
+            .filter_map(|(path, color)| {
+                path.map(|path| Part {
+                    path,
+                    width: None,
+                    color,
+                })
+            })
+            .collect();
+        paint_layer(pixmap, &parts, self.scale);
     }
 
     /// The widest of the input box's first lines at rest, padding
@@ -992,10 +1036,12 @@ impl Painter {
             }
             rows.push(row);
         }
+        // A miss is marked in the box itself, when there's a box.
+        let marked = frame.status.line().is_some() && frame.status.missed();
         if let Some(Message {
             kind,
             text: message,
-        }) = &frame.status.info
+        }) = frame.status.info.as_ref().filter(|_| !marked)
         {
             let color = Info::color(*kind);
             let screen = width - 2.0 * (EDGE + text.style.padding[1]);
@@ -2322,6 +2368,65 @@ mod tests {
     }
 
     #[test]
+    fn a_miss_is_marked_where_the_count_goes_and_said_without_a_box() {
+        let tags = Style::default();
+        let input = Style {
+            size: 30.0,
+            ..boxed([10, 10]).input.style.clone()
+        };
+        let mut painter =
+            Painter::new(&tags, &Marks::new(&tags), &input, &Info::default(), 1.0).unwrap();
+        painter.resting = vec![crate::status::FIND.into()];
+        let typed = Status::text(None, false, Some("sxyz"), Some((0, 0)));
+        let missed = Status {
+            info: Some(Message::new(Notice::NoMatch, "no match")),
+            ..typed.clone()
+        };
+        let paint = |painter: &mut Painter, status: Status| {
+            let mut pixmap = Pixmap::new(800, 200).unwrap();
+            let frame = Frame {
+                status,
+                ..Frame::default()
+            };
+            painter.paint(&mut pixmap, &frame);
+            pixmap
+        };
+        let red = Info::color(Notice::NoMatch);
+        let is_red = |p: PremultipliedColorU8| {
+            (p.red(), p.green(), p.blue(), p.alpha()) == (red.r, red.g, red.b, 255)
+        };
+        let plain = paint(&mut painter, typed);
+        let marked = paint(&mut painter, missed.clone());
+        let boxed = bounds(&plain, |p| p.alpha() > 0x80);
+        assert_eq!(
+            bounds(&marked, |p| p.alpha() > 0x80),
+            boxed,
+            "no message box beside it"
+        );
+        let mark = bounds(&marked, is_red);
+        assert!(
+            mark[0] > i32::midpoint(boxed[0], boxed[2]) && mark[2] < boxed[2],
+            "right-aligned in the box: {mark:?} {boxed:?}"
+        );
+        let (x, y) = (
+            i32::midpoint(mark[0], mark[2]),
+            i32::midpoint(mark[1], mark[3]),
+        );
+        let stem = marked
+            .pixel(x.cast_unsigned(), (y - 4).cast_unsigned())
+            .unwrap();
+        assert_eq!(
+            (stem.red(), stem.green(), stem.blue()),
+            (60, 60, 60),
+            "the exclamation mark shows the box"
+        );
+
+        let alone = paint(&mut painter, missed.visible(false, true));
+        let said = bounds(&alone, is_red);
+        assert!(said[2] - said[0] > mark[2] - mark[0], "said in words");
+    }
+
+    #[test]
     fn the_box_names_the_mode_and_hides_only_between_rounds() {
         let style = Style::default();
         let input = crate::style::Input::new(&style);
@@ -2342,8 +2447,7 @@ mod tests {
             for message in [false, true] {
                 let frame = Frame {
                     status: Status {
-                        info: message
-                            .then(|| Message::new(crate::style::Notice::NoMatch, "no match")),
+                        info: message.then(|| Message::new(Notice::Scanning, "scanning")),
                         ..Status::text(None, false, query, None)
                     },
                     ..Frame::default()
@@ -2720,7 +2824,7 @@ mod tests {
         let mut painter = Painter::new(&tags, &Marks::new(&tags), &input, &info, 1.0).unwrap();
         let mut pixmap = Pixmap::new(800, 200).unwrap();
         let status = Status {
-            info: Some(Message::new(Notice::NoMatch, "MMMM")),
+            info: Some(Message::new(Notice::NoTargets, "MMMM")),
             ..Status::plain("MMMM")
         };
         painter.paint(
@@ -2739,7 +2843,7 @@ mod tests {
             })
         };
         let typed = ink(input.text);
-        let message = ink(Info::color(Notice::NoMatch));
+        let message = ink(Info::color(Notice::NoTargets));
         assert!(message[1] > typed[3], "message follows the large query");
         assert!(
             message[3] - message[1] < typed[3] - typed[1],
@@ -2763,7 +2867,7 @@ mod tests {
     #[test]
     fn the_message_gets_its_own_box_centred_under_the_input_box() {
         let mut painter = boxed([200, 10]);
-        let red = Info::color(Notice::NoMatch);
+        let red = Info::color(Notice::NoTargets);
         let is = |c: Color| {
             move |p: PremultipliedColorU8| {
                 (p.red(), p.green(), p.blue(), p.alpha()) == (c.r, c.g, c.b, 255)
@@ -2783,7 +2887,10 @@ mod tests {
         let alone = bounds(&pixmap, |p| p.alpha() > 0x80);
         let frame = Frame {
             status: Status {
-                info: Some(Message::new(Notice::NoMatch, "no tag starts with q")),
+                info: Some(Message::new(
+                    Notice::NoTargets,
+                    "no targets on this monitor",
+                )),
                 ..Status::plain("abc")
             },
             ..Frame::default()
@@ -2803,7 +2910,7 @@ mod tests {
         let mut narrow = Pixmap::new(160, 200).unwrap();
         let long = Frame {
             status: Status::saying(
-                Notice::NoMatch,
+                Notice::NoTargets,
                 "no text on this monitor matches what you typed, so the key was dropped",
             ),
             ..Frame::default()

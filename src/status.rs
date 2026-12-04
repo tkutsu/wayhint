@@ -199,7 +199,7 @@ impl Status {
 
     /// The match count as the box shows it, `2 of 5`: `None` before
     /// anything is found, while matches are being found and with none (the
-    /// no-match message says so).
+    /// no-match mark says so).
     pub fn count(&self) -> Option<String> {
         let Matches {
             current: Some(at),
@@ -231,6 +231,14 @@ impl Status {
             .filter(|s| s.role == Role::Help)
             .map(|s| s.text.chars().count())
             .sum()
+    }
+
+    /// Whether the last key or query matched nothing: the box shows a red
+    /// mark where the count goes.
+    pub fn missed(&self) -> bool {
+        self.info
+            .as_ref()
+            .is_some_and(|m| m.kind == Notice::NoMatch)
     }
 
     /// Whether the help key's legend is up.
@@ -266,7 +274,8 @@ impl Status {
 
     /// What the overlay draws of it: the first line only if `input`
     /// (`[input] visible`), the message only if `info` (`[messages]
-    /// visible`). The feed always gets the whole.
+    /// visible`), but a miss with the first line, as its mark is drawn in
+    /// the box. The feed always gets the whole.
     pub fn visible(&self, input: bool, info: bool) -> Self {
         Self {
             segments: if input {
@@ -274,7 +283,10 @@ impl Status {
             } else {
                 Vec::new()
             },
-            info: self.info.clone().filter(|_| info),
+            info: self
+                .info
+                .clone()
+                .filter(|_| info || (input && self.missed())),
             ..self.clone()
         }
     }
@@ -455,7 +467,7 @@ mod tests {
     #[test]
     fn hiding_a_line_keeps_the_rest() {
         let status = Status {
-            info: Some(Message::new(Notice::NoMatch, "no matching hint")),
+            info: Some(Message::new(Notice::NoTargets, "no targets")),
             ..Status::tags("A".into(), Some("right"), false, true)
         };
         assert_eq!(status.visible(true, true), status);
@@ -468,6 +480,17 @@ mod tests {
         let neither = status.visible(false, false);
         assert_eq!((neither.line(), neither.info), (None, None));
         assert_eq!(neither.input, "A", "the raw values stay");
+        let missed = Status {
+            info: Some(Message::new(Notice::NoMatch, "no matching hint")),
+            ..status.clone()
+        };
+        assert!(missed.missed() && !status.missed());
+        assert_eq!(
+            missed.visible(true, false).info,
+            missed.info,
+            "a miss is marked in the box"
+        );
+        assert_eq!(missed.visible(false, false).info, None);
     }
 
     #[test]

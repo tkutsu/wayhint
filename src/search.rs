@@ -58,9 +58,9 @@ use crate::{
 /// the only match: fewer match too much by chance.
 pub const UNIQUE: usize = 3;
 
-/// What a query that finds nothing says: what it can't read, hint mode
-/// can still tag.
-const NO_MATCH: &str = "no match · Tab for hints";
+/// What a query that finds nothing says where the input box can't mark
+/// it (`[input] visible = false`), and to a listening bar.
+const NO_MATCH: &str = "no match";
 
 /// A match chosen with Enter: what to do, the target it makes, and what its
 /// text must still read for the run to act on it.
@@ -668,8 +668,8 @@ fn choose(
 /// and nothing is marked. The box names the armed
 /// `verb`, or `drop` while `holding`, dimmed, before the query; with no
 /// query or verb yet, it names find mode and the `help` key, dimmed too.
-/// Under it, `info` reports no match or lists the keys, taking priority
-/// over the match count.
+/// `info` reports no match, marked in the box in place of the match
+/// count, or lists the keys.
 fn frame(
     search: Option<&Search>,
     stale: bool,
