@@ -47,6 +47,8 @@ const MARGIN: i32 = 40;
 /// The mode's dot in front of what's typed, and the gap after it, in px.
 const DOT: f32 = 8.0;
 const DOT_GAP: f32 = 8.0;
+/// The space between the input box and the legend's own box, in px.
+const LEGEND_GAP: f32 = 8.0;
 
 /// Everything one picture shows.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -140,11 +142,14 @@ struct Glyph {
 
 /// One line of a box: `text` in `color`, its first `verb` characters in
 /// the box's verb colour and the rest of its first `dimmed` in its dimmed
-/// colour. A legend line (`keys`) dims its key: every cell after the first.
+/// colour, fainter still from `faint` on. A legend line (`keys`) dims its
+/// key, every cell after the first, and right-aligns its first cell
+/// against it.
 struct Row {
     text: String,
     verb: usize,
     dimmed: usize,
+    faint: Option<usize>,
     color: Color,
     keys: bool,
 }
@@ -856,8 +861,7 @@ impl Painter {
         if rows.is_empty() {
             return;
         }
-        let typed = usize::from(frame.status.line().is_some());
-        if typed == 0 {
+        if frame.status.line().is_none() {
             let size = self.messages.size_of(&rows);
             if let Some(rect) = input_spot(frame, &self.messages.style, size, area) {
                 let rect = self.shaken(rect);
@@ -865,9 +869,37 @@ impl Painter {
             }
             return;
         }
+        let (line, messages) = rows.split_at(1);
+        // The legend gets a box of its own beside the input box, which
+        // keeps its size and place.
+        let (messages, legend) = if frame.status.showing_help() {
+            (&[][..], messages)
+        } else {
+            (messages, &[][..])
+        };
+        let Some(input) = self.paint_input_box(pixmap, frame, area, line, messages) else {
+            return;
+        };
+        if !legend.is_empty() {
+            let size = self.messages.size_of(legend);
+            let rect = beside(input, size, area);
+            self.messages.draw(pixmap, rect, legend, false, None);
+        }
+    }
+
+    /// The input box: the dot, what's typed in `line`, then `messages`.
+    /// Says where it went, before the shake.
+    fn paint_input_box(
+        &mut self,
+        pixmap: &mut Pixmap,
+        frame: &Frame,
+        area: (f32, f32),
+        line: &[Row],
+        messages: &[Row],
+    ) -> Option<Rect> {
         let style = &self.input.style;
-        let (width, height) = self.input.size_of(&rows[..typed]);
-        let (message_width, message_height) = self.messages.size_of(&rows[typed..]);
+        let (width, height) = self.input.size_of(line);
+        let (message_width, message_height) = self.messages.size_of(messages);
         let size = (
             width
                 .max(message_width - 2.0 * self.messages.style.padding[1] + 2.0 * style.padding[1])
@@ -875,9 +907,8 @@ impl Painter {
                 + DOT_GAP,
             height + message_height - 2.0 * self.messages.style.padding[0],
         );
-        let Some(rect) = input_spot(frame, style, size, area).map(|r| self.shaken(r)) else {
-            return;
-        };
+        let spot = input_spot(frame, style, size, area)?;
+        let rect = self.shaken(spot);
         let [pad_y, pad_x] = style.padding;
         let (left, top) = (rect.left() + pad_x, rect.top() + pad_y);
         self.input.draw(pixmap, rect, &[], false, None);
@@ -887,14 +918,10 @@ impl Painter {
             self.accent(frame.status.mode),
         );
         let text = left + DOT + DOT_GAP;
-        self.input
-            .draw_rows(pixmap, (text, top), &rows[..typed], None);
-        self.messages.draw_rows(
-            pixmap,
-            (text, top + self.input.line_height),
-            &rows[typed..],
-            None,
-        );
+        self.input.draw_rows(pixmap, (text, top), line, None);
+        self.messages
+            .draw_rows(pixmap, (text, top + self.input.line_height), messages, None);
+        Some(spot)
     }
 
     /// `rect` moved by the shake.
@@ -929,7 +956,13 @@ impl Painter {
         let mut typed = 0.0;
         if let Some((line, dimmed)) = frame.status.line() {
             typed = self.input.width(&line);
-            rows.push(self.input.row(&line, frame.status.verb_len(), dimmed));
+            let mut row = self.input.row(&line, frame.status.verb_len(), dimmed);
+            // The help key's hint recedes while its legend is up.
+            let help = frame.status.help_len();
+            if frame.status.showing_help() && help > 0 {
+                row.faint = Some(line.chars().count() - help);
+            }
+            rows.push(row);
         }
         if let Some(Message {
             kind,
@@ -954,6 +987,7 @@ impl Painter {
                 text: line,
                 verb: 0,
                 dimmed: 0,
+                faint: None,
                 color,
                 keys,
             }));
@@ -1168,6 +1202,7 @@ impl TextPainter {
             text: text.to_owned(),
             verb,
             dimmed: typed,
+            faint: None,
             color: self.style.text,
             keys: false,
         }
@@ -1255,17 +1290,29 @@ impl TextPainter {
         text: Option<&Paint<'_>>,
     ) {
         let (verb, dimmed) = (self.style.verb, self.style.dimmed);
+        let faint = dimmed.alpha(dimmed.a / 2);
         let (columns, gap) = (self.columns(rows), self.gap());
+        #[allow(clippy::cast_precision_loss)] // a legend has two columns
+        let table = columns.iter().sum::<f32>() + columns.len().saturating_sub(1) as f32 * gap;
         for row in rows {
             let baseline = top + self.ascent;
             let mut start = left;
             let mut index = 0;
+            // A legend line without a key is a note: dimmed, centred.
+            let note = row.keys && !row.text.contains('\t');
             for (i, cell) in row.text.split('\t').enumerate() {
                 let mut pen = start;
+                if note {
+                    pen += ((table - self.width(cell)) / 2.0).max(0.0);
+                } else if row.keys && i == 0 {
+                    pen += columns[0] - self.width(cell);
+                }
                 for letter in cell.chars() {
                     let (color, gradient) = if index < row.verb {
                         (verb, None)
-                    } else if index < row.dimmed || row.keys && i > 0 {
+                    } else if row.faint.is_some_and(|from| index >= from) {
+                        (faint, None)
+                    } else if index < row.dimmed || row.keys && (i > 0 || note) {
                         (dimmed, None)
                     } else {
                         (row.color, text)
@@ -1443,6 +1490,19 @@ fn input_spot(frame: &Frame, style: &Style, size: (f32, f32), (w, h): (f32, f32)
         .filter_map(|&position| spot(position, 0))
         .find(|&rect| !covers(rect))
         .or(Some(first))
+}
+
+/// A box of `size` centred on `input`, over it when `input` sits in the
+/// screen's lower half and under it otherwise, kept on the screen.
+fn beside(input: Rect, size: (f32, f32), (w, h): (f32, f32)) -> Rect {
+    let x =
+        (input.left() + (input.width() - size.0) / 2.0).clamp(EDGE, (w - size.0 - EDGE).max(EDGE));
+    let y = if input.top() + input.height() / 2.0 > h / 2.0 {
+        input.top() - LEGEND_GAP - size.1
+    } else {
+        input.bottom() + LEGEND_GAP
+    };
+    Rect::from_xywh(x, y.max(EDGE), size.0, size.1).unwrap_or(input)
 }
 
 /// Where the input box tries instead of `position`, in order: the same
@@ -2750,6 +2810,61 @@ mod tests {
     }
 
     #[test]
+    fn the_legend_opens_beside_the_input_box_without_moving_it() {
+        let tags = Style::default();
+        let input = crate::style::Input::new(&tags).style;
+        let help = Message::new(Notice::Help, "Left click\ttag\nClose\tEsc");
+        for (position, above) in [(Position::Bottom, true), (Position::Top, false)] {
+            let input = Style {
+                position,
+                ..input.clone()
+            };
+            let mut painter =
+                Painter::new(&tags, &Marks::new(&tags), &input, &Info::default(), 1.0).unwrap();
+            let idle = Status::idle(false).offering_help(Some("/"));
+            let paint = |painter: &mut Painter, status: Status| {
+                let mut pixmap = Pixmap::new(800, 600).unwrap();
+                let frame = Frame {
+                    status,
+                    ..Frame::default()
+                };
+                let rows = painter.rows(&frame, 800.0);
+                painter.paint(&mut pixmap, &frame);
+                (pixmap, rows)
+            };
+            let fill = |p: PremultipliedColorU8| p.alpha() > 0x80 && p.green() < 0x40;
+            let (alone, _) = paint(&mut painter, idle.clone());
+            let alone = bounds(&alone, fill);
+            let (both, rows) = paint(
+                &mut painter,
+                Status {
+                    info: Some(help.clone()),
+                    ..idle.clone()
+                },
+            );
+            let both = bounds(&both, fill);
+            assert_eq!(
+                rows[0].faint,
+                Some(crate::status::HINTS.chars().count()),
+                "the hint recedes"
+            );
+            if above {
+                assert_eq!(both[3], alone[3], "{position:?}: same bottom edge");
+                assert!(
+                    both[1] < alone[1] - 20,
+                    "{position:?}: the legend is over it"
+                );
+            } else {
+                assert_eq!(both[1], alone[1], "{position:?}: same top edge");
+                assert!(
+                    both[3] > alone[3] + 20,
+                    "{position:?}: the legend is under it"
+                );
+            }
+        }
+    }
+
+    #[test]
     fn fading_scales_every_premultiplied_channel() {
         let mut pixmap = Pixmap::new(2, 1).unwrap();
         pixmap.fill(tiny_skia::Color::from_rgba8(200, 100, 0, 255));
@@ -2761,7 +2876,7 @@ mod tests {
     #[test]
     fn the_key_list_lines_up_its_columns_across_lines() {
         let mut painter = boxed([10, 10]);
-        let legend = "a\tx\nlonger\tx";
+        let legend = "a\tx\nlonger a\tx";
         let frame = Frame {
             status: Status::saying(Notice::Help, legend),
             ..Frame::default()
@@ -2782,7 +2897,8 @@ mod tests {
             clippy::cast_precision_loss
         )]
         let split = ((MARGIN + 10) as f32 + pad + painter.messages.line_height).round() as u32;
-        let right = |rows: std::ops::Range<u32>| {
+        // The right edge of what `keep` finds between `rows`.
+        let right = |rows: std::ops::Range<u32>, keep: &dyn Fn(PremultipliedColorU8) -> bool| {
             let mut band = Pixmap::new(400, rows.end - rows.start).unwrap();
             band.draw_pixmap(
                 0,
@@ -2792,10 +2908,18 @@ mod tests {
                 Transform::identity(),
                 None,
             );
-            // Letters, the keys' dimmed ones too, inside the opaque grey box.
-            bounds(&band, |p| p.alpha() == 255 && p.blue().abs_diff(60) > 4)[2]
+            bounds(&band, keep)[2]
         };
-        assert_eq!(right(0..split), right(split..200));
+        // Letters, the keys' dimmed ones too, inside the opaque grey box.
+        let letters = |p: PremultipliedColorU8| p.alpha() == 255 && p.blue().abs_diff(60) > 4;
+        assert_eq!(right(0..split, &letters), right(split..200, &letters));
+        // The actions, bright, end where their keys begin.
+        let actions = |p: PremultipliedColorU8| p.alpha() == 255 && p.red() > 0xd0;
+        assert_eq!(
+            right(0..split, &actions),
+            right(split..200, &actions),
+            "right-aligned against the keys"
+        );
     }
 
     #[test]

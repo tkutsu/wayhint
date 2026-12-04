@@ -66,6 +66,8 @@ pub enum Role {
     Query,
     /// [`FIND`] or [`HINTS`], while nothing is typed.
     Placeholder,
+    /// ` · / for actions` after the placeholder: the help key.
+    Help,
 }
 
 /// Which match is current, from 1, of how many: both `None` while the
@@ -203,18 +205,30 @@ impl Status {
         }
     }
 
-    /// The placeholder, if it shows, also names the help `key`: `Hints ·
+    /// The placeholder, if it shows, is followed by the help `key`: `Hints ·
     /// Tab to find · / for actions`.
     #[must_use]
     pub fn offering_help(mut self, key: Option<&str>) -> Self {
-        let placeholder = self
-            .segments
-            .iter_mut()
-            .find(|s| s.role == Role::Placeholder);
-        if let (Some(segment), Some(key)) = (placeholder, key) {
-            segment.text = format!("{} · {key} for actions", segment.text);
+        let placeholder = self.segments.iter().any(|s| s.role == Role::Placeholder);
+        if let (true, Some(key)) = (placeholder, key) {
+            let help = Segment::new(Role::Help, format!(" · {key} for actions"), true);
+            self.segments.push(help);
         }
         self
+    }
+
+    /// How many of the first line's last characters name the help key.
+    pub fn help_len(&self) -> usize {
+        self.segments
+            .iter()
+            .filter(|s| s.role == Role::Help)
+            .map(|s| s.text.chars().count())
+            .sum()
+    }
+
+    /// Whether the help key's legend is up.
+    pub fn showing_help(&self) -> bool {
+        self.info.as_ref().is_some_and(|m| m.kind == Notice::Help)
     }
 
     /// The first line as one string, and how many of its leading
@@ -336,6 +350,8 @@ mod tests {
         assert_eq!(Status::idle(false).offering_help(None), Status::idle(false));
         let typed = Status::tags("A".into(), None, false, true);
         assert_eq!(typed.clone().offering_help(Some("/")), typed);
+        assert_eq!(hints.help_len(), " · / for actions".chars().count());
+        assert!(dimmed_first(&hints));
     }
 
     #[test]
