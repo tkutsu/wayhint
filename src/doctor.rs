@@ -14,7 +14,7 @@ use smithay_client_toolkit::reexports::client::globals::registry_queue_init;
 
 use crate::{
     config::{self, Config},
-    desktop::{self, Desktop, Monitor},
+    desktop::{self, Compositor, Desktop, Monitor},
     overlay,
     pointer::Quiet,
     setup::{self, State},
@@ -147,9 +147,7 @@ pub fn run(config: Result<Config>, explicit: Option<&Path>, json: bool) -> Resul
     let failed = checks.iter().filter(|c| c.mark == Mark::Fail).count();
     if json {
         let report = Report {
-            compositor: desktop::Compositor::get()
-                .ok()
-                .map(desktop::Compositor::name),
+            compositor: Compositor::get().ok().map(Compositor::name),
             pixels,
             checks: &checks,
             settings: &settings,
@@ -202,7 +200,7 @@ pub fn run(config: Result<Config>, explicit: Option<&Path>, json: bool) -> Resul
 
 /// The compositor's socket, and the monitors it reports.
 fn compositor(checks: &mut Vec<Check>) -> Vec<Monitor> {
-    let name = desktop::Compositor::get().map_or("compositor", desktop::Compositor::name);
+    let name = Compositor::get().map_or("compositor", Compositor::name);
     match desktop::monitors() {
         Ok(monitors) => {
             let list: Vec<String> = monitors
