@@ -9,12 +9,10 @@
 --seg:light-dark(#fff,#636366);--red:light-dark(#ff3b30,#ff453a);--mock:light-dark(#fff,#2a2a2c);--mock2:light-dark(#f2f2f5,#1f1f21);
 --raise:light-dark(#fff,#4a4a4d);--hi:light-dark(rgba(255,255,255,.9),rgba(255,255,255,.12));--edge:light-dark(rgba(0,0,0,.13),rgba(0,0,0,.55));
 --drop:light-dark(rgba(0,0,0,.07),rgba(0,0,0,.3));--press:light-dark(rgba(0,0,0,.06),rgba(255,255,255,.08));--ring:color-mix(in srgb,var(--acc) 42%,transparent);
---tint:58%;--dk:0;
 --mono:ui-monospace,"JetBrains Mono",monospace}
 /* Raised controls share one material: a hairline edge, a soft drop and a
    bright top lip. */
-:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark;--tint:13%;--dk:1}
-@media(prefers-color-scheme:dark){:root:not([data-theme=light]){--tint:13%;--dk:1}}
+:root[data-theme=light]{color-scheme:light}:root[data-theme=dark]{color-scheme:dark}
 *{box-sizing:border-box;min-width:0}
 html,body{height:100%;margin:0}
 body{background:var(--pane);color:var(--ink);font:14px/1.4 Inter,system-ui,sans-serif;-webkit-font-smoothing:antialiased;overflow-x:clip}
@@ -181,12 +179,13 @@ footer .sp{flex:1}
 .kr{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:5px}
 .kr:nth-child(2){padding-left:3%}.kr:nth-child(3){padding-left:7%}
 .kc{position:relative;height:44px;border-radius:7px;background:var(--raise);box-shadow:inset 0 .5px 0 var(--hi),0 0 0 .5px var(--edge),0 1px 0 .5px var(--edge),0 2px 3px var(--drop);display:grid;place-items:center;font-family:var(--mono);font-size:13px;color:var(--ink2)}
-/* Tag keys wear the tag colour as a tint:
-   stronger for keys that come first, never a solid fill. Dark mode keeps
-   the wash faint and lets the letter carry the colour. */
-.kc.in{background:linear-gradient(180deg,rgba(255,255,255,.12),rgba(255,255,255,0)),color-mix(in srgb,var(--tc) calc(var(--o) * var(--tint)),var(--raise));color:color-mix(in srgb,var(--tc) calc(var(--o) * var(--dk) * 85%),var(--ink));box-shadow:inset 0 .5px 0 var(--hi),0 0 0 .5px color-mix(in srgb,var(--tc) calc(var(--o) * 70%),var(--edge)),0 1px 0 .5px var(--edge),0 2px 3px var(--drop)}
+/* Tag keys are heatmap cells: one hue stepped by tag order, its light- or
+   dark-mode step picked here, with the label ink chosen for that step. */
+.kc.in{background:light-dark(var(--hl),var(--hd));color:light-dark(var(--kl),var(--kd));box-shadow:inset 0 .5px 0 rgba(255,255,255,.22),0 0 0 .5px rgba(0,0,0,.14),0 1px 0 .5px var(--edge),0 2px 3px var(--drop)}
 .kc i{position:absolute;top:3px;left:5px;font:10px/1 var(--mono);opacity:.6;font-style:normal}
-.kc em{position:absolute;bottom:3px;font:500 9.5px/1 Inter,system-ui,sans-serif;font-style:normal;color:color-mix(in srgb,var(--acc),#fff calc(var(--dk) * 30%))}
+.kc em{position:absolute;bottom:3px;font:500 9.5px/1 Inter,system-ui,sans-serif;font-style:normal;opacity:.85}
+.heat{display:flex;align-items:center;gap:8px;margin-top:12px;font-size:12px;color:var(--ink2)}
+.heat i{width:120px;height:6px;border-radius:3px;box-shadow:inset 0 0 0 .5px var(--edge)}
 .nks{display:flex;flex-wrap:wrap;gap:6px 14px;margin-top:12px;font-size:12.5px;color:var(--ink2)}
 kbd{font:12px var(--mono);background:var(--raise);border-radius:5px;padding:2px 6px;box-shadow:inset 0 .5px 0 var(--hi),0 0 0 .5px var(--edge),0 1px 0 .5px var(--edge);color:var(--ink);margin-right:4px}
 .tl{position:relative;height:68px;margin:2px 4px 0}

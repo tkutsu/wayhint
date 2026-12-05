@@ -8,6 +8,13 @@ const esc = s => String(s).replace(/[&<>"']/g, c => ({'&': '&amp;', '<': '&lt;',
 const clone = v => JSON.parse(JSON.stringify(v));
 const P9 = ['top-left', 'top', 'top-right', 'left', 'center', 'right', 'bottom-left', 'bottom', 'bottom-right'];
 const halves = p => { const i = P9.indexOf(p); return [i % 3, Math.floor(i / 3)]; };
+// A sequential ramp, light to dark, from the dataviz palette. Tag order is
+// a magnitude, so the keyboard preview is a heatmap: the first letters take
+// the strongest step (darkest on light, lightest on dark) and the last fade
+// toward the surface. The five lightest steps take dark text, the rest white
+// (APCA).
+const HEAT = ['#cce3fd', '#b6d5f8', '#9dc8f7', '#84b9f3', '#6aabf1', '#519ced', '#338ced', '#257de0', '#2370cd', '#1b64be', '#1757ac', '#0f4a96', '#0e3d7e'];
+const heatInk = i => i < 5 ? '#1d1d1f' : '#fff';
 const SWATCHES = ['#ffd60a', '#ff9f0a', '#ff453a', '#ff375f', '#bf5af2', '#0a84ff', '#66d4cf', '#30d158'];
 
 // [config key, label, word under its key in the keyboard preview, default]
@@ -203,10 +210,12 @@ keys() {
     else (under[shifted[v] || v.toLowerCase()] ??= []).push(word || label);
   });
   const keyboard = ['qwertyuiop', 'asdfghjkl;', 'zxcvbnm,./'].map(line => `<div class="kr">${[...line].map(c => {
-    const rank = letters.indexOf(c);
-    return `<div class="kc${rank >= 0 ? ' in' : ''}" style="--o:${rank >= 0 ? (1 - rank / letters.length * .8).toFixed(2) : 0}">${rank >= 0 ? `<i>${rank + 1}</i>` : ''}${esc(c.toUpperCase())}${under[c] ? `<em>${esc(under[c][0])}</em>` : ''}</div>`;
+    const rank = letters.indexOf(c), dark = Math.round(rank / Math.max(letters.length - 1, 1) * 12), light = 12 - dark;
+    const heat = rank < 0 ? '' : ` in" title="${c.toUpperCase()}: tag letter ${rank + 1} of ${letters.length}" style="--hl:${HEAT[light]};--hd:${HEAT[dark]};--kl:${heatInk(light)};--kd:${heatInk(dark)}`;
+    return `<div class="kc${heat}">${rank >= 0 ? `<i>${rank + 1}</i>` : ''}${esc(c.toUpperCase())}${under[c] ? `<em>${esc(under[c][0])}</em>` : ''}</div>`;
   }).join('')}</div>`).join('');
-  return `<div class="kb" style="--tc:${st['hints.color'].slice(0, 7)}">${keyboard}</div><div class="nks">${named.map(([k, l]) => `<span><kbd>${esc(k)}</kbd>${l}</span>`).join('')}</div><p class="cap2">Brighter keys come first in tag labels. Shortcuts sit under the key they share with Shift.</p>`;
+  const ramp = HEAT.map((_, i) => `light-dark(${HEAT[12 - i]},${HEAT[i]})`).join();
+  return `<div class="kb">${keyboard}</div><div class="heat"><span>First in tags</span><i style="background:linear-gradient(90deg,${ramp})"></i><span>Last</span></div><div class="nks">${named.map(([k, l]) => `<span><kbd>${esc(k)}</kbd>${l}</span>`).join('')}</div><p class="cap2">Shortcuts sit under the key they share with Shift.</p>`;
 },
 hints() {
   const c = st['hints.color'];
