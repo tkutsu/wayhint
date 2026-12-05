@@ -133,6 +133,11 @@ impl Seen {
         }
     }
 
+    /// Whether no key this grab saw go down is still down.
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+
     /// Whether this release is the app's: true when its press came before
     /// the grab.
     pub fn release(&mut self, code: KeyCode) -> bool {

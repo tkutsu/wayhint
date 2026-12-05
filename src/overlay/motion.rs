@@ -26,52 +26,82 @@ const SHAKE_PX: f32 = 16.0;
 
 /// The input box struck sideways on a spring, as a field refusing a
 /// password shakes. A kick while it swings doesn't start it over: one
-/// more shake waits, and follows once this one is still, so a key
-/// hammered keeps it going and a single press shakes once.
+/// more strike waits, and lands two swings in, while a key is still down.
+/// So a key held or hammered keeps one shake going, and once every key is
+/// up the shake already going dies down and nothing follows.
 #[derive(Debug, Default)]
 pub struct Shake {
-    since: Option<Instant>,
+    /// When each strike still swinging landed, oldest first: two at most,
+    /// as the next lands in the last one's tail.
+    struck: Vec<Instant>,
     again: bool,
 }
 
 impl Shake {
     pub fn kick(&mut self, now: Instant) {
-        if self.offset(now).is_some() {
-            self.again = true;
-        } else {
-            self.since = Some(now);
+        self.advance(now, true);
+        match self.struck.last() {
+            Some(&last) if now < last + again_after() => self.again = true,
+            _ => self.struck.push(now),
         }
     }
 
     /// How far the box is moved sideways at `now`, in px; `None` at rest.
-    pub fn offset(&mut self, now: Instant) -> Option<f32> {
-        let since = self.since?;
-        let elapsed = now.saturating_duration_since(since);
-        if elapsed < SHAKE {
-            return Some(swing(elapsed));
+    /// The strike waiting lands only if a key is `held`.
+    pub fn offset(&mut self, now: Instant, held: bool) -> Option<f32> {
+        self.advance(now, held);
+        (!self.struck.is_empty()).then(|| {
+            self.struck
+                .iter()
+                .map(|&at| swing(now.saturating_duration_since(at)))
+                .sum()
+        })
+    }
+
+    /// Lands the waiting strike once it's due, and lets go of the strikes
+    /// that have died down.
+    fn advance(&mut self, now: Instant, held: bool) {
+        if let Some(&last) = self.struck.last()
+            && self.again
+            && now >= last + again_after()
+        {
+            self.again = false;
+            // When it was due, not when it was looked at: a late frame
+            // doesn't put the two out of step.
+            if held {
+                self.struck.push(last + again_after());
+            }
         }
-        self.since = None;
-        if std::mem::take(&mut self.again) {
-            // The next shake starts where this one ended, not where it
-            // was looked at: a late frame doesn't stretch the pause.
-            self.since = Some(since + SHAKE);
-            return self.offset(now);
-        }
-        None
+        self.struck.retain(|&at| now < at + SHAKE);
     }
 
     pub fn moving(&self) -> bool {
-        self.since.is_some()
+        !self.struck.is_empty()
     }
+}
+
+/// The spring's damped frequency, in radians a second, and how fast its
+/// swing dies down.
+fn spring() -> (f32, f32) {
+    let natural = TAU * SHAKE_HZ;
+    let decay = SHAKE_DAMPING * natural;
+    let damped = natural * (1.0 - SHAKE_DAMPING * SHAKE_DAMPING).sqrt();
+    (damped, decay)
+}
+
+/// When the next strike lands: two whole swings in, as the box passes
+/// the middle heading the way a strike pushes it, so the two add up into
+/// one shake instead of reading as two.
+fn again_after() -> Duration {
+    let (damped, _) = spring();
+    Duration::from_secs_f32(2.0 * TAU / damped)
 }
 
 /// A damped spring's swing `elapsed` after it was struck: from rest, out
 /// and back, each swing a little over half the last.
 fn swing(elapsed: Duration) -> f32 {
     let t = elapsed.as_secs_f32();
-    let natural = TAU * SHAKE_HZ;
-    let decay = SHAKE_DAMPING * natural;
-    let damped = natural * (1.0 - SHAKE_DAMPING * SHAKE_DAMPING).sqrt();
+    let (damped, decay) = spring();
     SHAKE_PX * (-decay * t).exp() * (damped * t).sin()
 }
 
@@ -386,7 +416,7 @@ mod tests {
         let mut shake = Shake::default();
         shake.kick(start);
         let swings: Vec<f32> = (0..600)
-            .map(|n| shake.offset(start + ms(n)).unwrap())
+            .map(|n| shake.offset(start + ms(n), false).unwrap())
             .collect();
         assert_eq!(swings[0], 0.0, "starts at rest");
         let high = swings.iter().copied().fold(0.0, f32::max);
@@ -394,22 +424,53 @@ mod tests {
         assert!((10.0..14.0).contains(&high), "first swing {high}");
         assert!(low < -5.0, "swings back: {low}");
         assert!(swings[500..].iter().all(|x| x.abs() < 1.0), "dies down");
-        assert_eq!(shake.offset(start + ms(600)), None, "over");
+        assert_eq!(shake.offset(start + ms(600), false), None, "over");
         assert!(!shake.moving());
     }
 
     #[test]
-    fn kicks_while_shaking_add_one_shake_after_it_not_a_restart() {
+    fn a_kick_while_held_lands_two_swings_in_and_adds_up() {
+        let start = Instant::now();
+        let again = again_after();
+        assert!((ms(350)..ms(400)).contains(&again), "{again:?}");
+        let mut shake = Shake::default();
+        shake.kick(start);
+        let before = shake.offset(start + ms(100), true);
+        shake.kick(start + ms(100));
+        shake.kick(start + ms(200));
+        assert_eq!(shake.offset(start + ms(100), true), before, "not restarted");
+        // Both swing at once, with no jump where the second lands.
+        let mut at = |t: Duration| shake.offset(start + t, true).unwrap();
+        assert!(at(again).abs() < 0.5, "lands as the box passes the middle");
+        let both = swing(again + ms(50)) + swing(ms(50));
+        assert!((at(again + ms(50)) - both).abs() < 1e-4);
+        // Only one waited: once the first is still, the second ends alone.
+        assert_eq!(shake.offset(start + again + ms(600), true), None);
+    }
+
+    #[test]
+    fn with_no_key_down_the_waiting_strike_never_lands() {
         let start = Instant::now();
         let mut shake = Shake::default();
         shake.kick(start);
-        let before = shake.offset(start + ms(100));
         shake.kick(start + ms(100));
-        shake.kick(start + ms(200));
-        assert_eq!(shake.offset(start + ms(100)), before, "not restarted");
-        // The second starts where the first ends, and is the only one.
-        assert_eq!(shake.offset(start + ms(650)), Some(swing(ms(50))));
-        assert_eq!(shake.offset(start + ms(1200)), None);
+        let later = again_after() + ms(50);
+        assert_eq!(shake.offset(start + later, false), Some(swing(later)));
+        assert_eq!(
+            shake.offset(start + ms(600), true),
+            None,
+            "ends with the first"
+        );
+    }
+
+    #[test]
+    fn a_kick_in_the_tail_lands_at_once() {
+        let start = Instant::now();
+        let mut shake = Shake::default();
+        shake.kick(start);
+        shake.kick(start + ms(450));
+        let both = swing(ms(500)) + swing(ms(50));
+        assert_eq!(shake.offset(start + ms(500), false), Some(both));
     }
 
     #[test]
@@ -418,7 +479,7 @@ mod tests {
         let mut shake = Shake::default();
         shake.kick(start);
         shake.kick(start + ms(700));
-        assert_eq!(shake.offset(start + ms(750)), Some(swing(ms(50))));
+        assert_eq!(shake.offset(start + ms(750), false), Some(swing(ms(50))));
     }
 
     #[test]

@@ -705,7 +705,8 @@ impl Overlay {
     /// Draws the current frame, shaken or faded as it stands now.
     fn present_frame(&mut self) -> Result<()> {
         let now = Instant::now();
-        self.painter.shake = self.shake.offset(now).unwrap_or(0.0);
+        let held = !self.state.seen.is_empty();
+        self.painter.shake = self.shake.offset(now, held).unwrap_or(0.0);
         self.painter.pop = self.pop.grow(now).unwrap_or(0.0);
         self.fade.toward(self.state.peek.faded(now), now);
         self.painter.opacity = self.fade.at(now);
@@ -722,7 +723,8 @@ impl Overlay {
     }
 
     /// Shakes the input box: the key did nothing. A shake already going
-    /// isn't started over; one more follows it (see [`motion::Shake`]).
+    /// isn't started over; one more joins it while a key is down (see
+    /// [`motion::Shake`]).
     pub fn shake(&mut self) -> Result<()> {
         let moving = self.shake.moving();
         self.shake.kick(Instant::now());
