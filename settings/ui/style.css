@@ -6,7 +6,7 @@
 --side:light-dark(#e9e9ee,#252527);--pane:light-dark(#f5f5f7,#1c1c1e);--grp:light-dark(#fff,#2c2c2e);
 --sep:light-dark(rgba(60,60,67,.13),rgba(84,84,88,.55));--ink:light-dark(#1d1d1f,#f5f5f7);--ink2:light-dark(rgba(60,60,67,.64),rgba(235,235,245,.6));
 --acc:light-dark(#007aff,#0a84ff);--fill:light-dark(rgba(120,120,128,.14),rgba(120,120,128,.3));--knob:light-dark(#fff,#e5e5ea);
---seg:light-dark(#fff,#636366);--red:light-dark(#ff3b30,#ff453a);--mock:light-dark(#fff,#2a2a2c);--mock2:light-dark(#f2f2f5,#1f1f21);
+--seg:light-dark(#fff,#636366);--seg-edge:light-dark(rgba(0,0,0,.04),rgba(0,0,0,.12));--seg-drop:light-dark(rgba(0,0,0,.1),rgba(0,0,0,.22));--red:light-dark(#ff3b30,#ff453a);--mock:light-dark(#fff,#2a2a2c);--mock2:light-dark(#f2f2f5,#1f1f21);
 --raise:light-dark(#fff,#4a4a4d);--hi:light-dark(rgba(255,255,255,.9),rgba(255,255,255,.12));--edge:light-dark(rgba(0,0,0,.13),rgba(0,0,0,.55));
 --drop:light-dark(rgba(0,0,0,.07),rgba(0,0,0,.3));--press:light-dark(rgba(0,0,0,.06),rgba(255,255,255,.08));--ring:color-mix(in srgb,var(--acc) 42%,transparent);
 --mono:ui-monospace,"JetBrains Mono",monospace}
@@ -77,10 +77,14 @@ h3{font-size:13px;font-weight:600;margin:22px 4px 7px}
 .sw[aria-checked=true]::after{transform:translateX(17px)}
 /* Held, the knob stretches toward where it will go. */
 .sw:active::after{width:25px}.sw[aria-checked=true]:active::after{transform:translateX(13px)}
-.seg{display:inline-flex;background:var(--fill);border-radius:8px;padding:2px;gap:2px}
-.seg{box-shadow:inset 0 .5px 1px var(--drop)}
-.seg button{border:0;background:transparent;border-radius:6px;padding:4px 11px;font-size:13px;font-weight:500;white-space:nowrap;transition:background-color .2s,box-shadow .2s}
-.seg button[aria-checked=true]{background:var(--seg);box-shadow:inset 0 .5px 0 var(--hi),0 0 0 .5px var(--edge),0 1px 2px var(--drop)}
+/* Segmented control: equal segments on a flat track, and one thumb that
+   slides to the chosen segment (--i of --n) instead of each segment
+   lighting up in place. No outline: the thumb's soft shadow lifts it. */
+.seg{display:inline-grid;grid-auto-flow:column;grid-auto-columns:1fr;position:relative;isolation:isolate;background:var(--fill);border-radius:8px;padding:2px}
+.seg::before{content:"";position:absolute;z-index:-1;top:2px;bottom:2px;left:2px;width:calc((100% - 4px) / var(--n,1));transform:translateX(calc(var(--i,0) * 100%));opacity:var(--on,0);border-radius:6px;background:var(--seg);box-shadow:0 .5px 0 .5px var(--seg-edge),0 2px 5px var(--seg-drop);transition:transform .32s cubic-bezier(.3,.9,.3,1),opacity .2s}
+.seg button{border:0;background:none;border-radius:6px;padding:4px 12px;font-size:13px;font-weight:500;white-space:nowrap;color:var(--ink2);transition:color .2s}
+.seg button[aria-checked=true]{color:var(--ink)}
+.seg button:active:not([aria-checked=true]){color:var(--ink)}
 .pop,.fld{height:30px;border-radius:7px;border:0;background:var(--fill);padding:0 10px;font-size:14px}
 .pop{appearance:none;padding-right:28px;box-shadow:inset 0 .5px 0 var(--hi),0 0 0 .5px var(--edge),0 1px 2px var(--drop);background:var(--raise) url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='10' height='14' fill='none' stroke='%238e8e93' stroke-width='1.6' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpath d='M2 5l3-3 3 3M2 9l3 3 3-3'/%3E%3C/svg%3E") no-repeat right 9px center}
 .fld,.off input,.toks input{box-shadow:inset 0 .5px 1px var(--drop);transition:box-shadow .15s}
@@ -88,6 +92,13 @@ h3{font-size:13px;font-weight:600;margin:22px 4px 7px}
 .fld:focus,.off input:focus,.toks input:focus{box-shadow:inset 0 0 0 1px var(--acc),0 0 0 3px var(--ring)}
 .mono{font-family:var(--mono);font-size:13px;letter-spacing:.04em}
 .col{flex-wrap:wrap}.col .ctl{width:100%;justify-content:flex-start}.col .fld{width:100%}
+/* The alphabet: the keyboard's ramp runs under its letters, --n of them,
+   and its ends are named under the field. The same mono font sizes both,
+   so 1ch + the letter spacing is one letter in each. */
+.alpha{width:100%;display:grid;gap:4px}
+.alpha .fld{background-image:var(--ramp);background-repeat:no-repeat;background-size:calc(var(--n) * (1ch + .04em)) 3px;background-position:10px calc(100% - 4px)}
+.scale{display:flex;justify-content:space-between;gap:12px;width:calc(var(--n) * (1ch + .04em) + 20px);min-width:max-content;padding:0 10px}
+.scale span{font:11.5px/1.3 Inter,system-ui,sans-serif;letter-spacing:0;color:var(--ink2)}
 .rng{display:flex;align-items:center;gap:10px}
 .rng output{width:64px;text-align:right;font-variant-numeric:tabular-nums;color:var(--ink2);font-size:13px}
 input[type=range]{appearance:none;width:170px;height:22px;background:none}
@@ -171,9 +182,12 @@ footer .sp{flex:1}
 .ptr{position:absolute;width:16px;height:22px;pointer-events:none;transition:left .25s,top .25s;filter:drop-shadow(0 1px 1px rgba(0,0,0,.4))}
 .scr{position:relative;aspect-ratio:16/10;border-radius:9px;overflow:hidden;container-type:inline-size;background:radial-gradient(120% 90% at 20% 10%,#5e5ce6,transparent 60%),radial-gradient(90% 80% at 90% 90%,#ff375f,transparent 60%),#1c1c3a}
 .win{position:absolute;border-radius:6px;background:linear-gradient(180deg,rgba(255,255,255,.96),rgba(240,240,244,.9));box-shadow:inset 0 .5px 0 #fff,0 0 0 .5px rgba(0,0,0,.25),0 8px 24px rgba(0,0,0,.35)}
-.ibw{position:absolute;display:grid;justify-items:center;gap:5px}
+/* The input box's layer: a grid inset 40 screen px, the box aligned in it,
+   so it sits on whole pixels, never on a transform's half. */
+.ibl{position:absolute;inset:0;display:grid;padding:calc(40cqw / 19.2)}
+.ibw{position:relative;display:grid;justify-items:center;gap:6px}
 .ib2{display:flex;align-items:center;gap:7px;height:30px;padding:0 12px;border-radius:10px;background:linear-gradient(180deg,rgba(255,255,255,.07),rgba(255,255,255,0) 60%),rgba(28,28,30,.85);backdrop-filter:blur(14px) saturate(1.6);box-shadow:inset 0 .5px 0 rgba(255,255,255,.2),0 0 0 .5px rgba(0,0,0,.5),0 6px 18px rgba(0,0,0,.35);color:rgba(235,235,245,.6);font-size:12px;white-space:nowrap}
-.msg{font-size:11.5px;color:#fff;text-shadow:0 1px 2px rgba(0,0,0,.6);white-space:nowrap}
+.msg{height:24px;display:flex;align-items:center;padding:0 10px;border-radius:8px;background:rgba(28,28,30,.85);backdrop-filter:blur(14px) saturate(1.6);box-shadow:inset 0 .5px 0 rgba(255,255,255,.2),0 0 0 .5px rgba(0,0,0,.5),0 6px 18px rgba(0,0,0,.35);color:rgba(235,235,245,.6);font-size:11.5px;white-space:nowrap}
 .hid{border:1.5px dashed rgba(255,255,255,.6);border-radius:10px;padding:6px 10px;color:#fff;font-size:12px}
 .kb{display:grid;gap:5px}
 .kr{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:5px}
@@ -250,8 +264,8 @@ footer{position:sticky;bottom:0}footer code{display:none}
 .callout strong+p{margin-top:2px}
 .callout .btn{flex:none}
 .warn{width:22px;height:20px;flex:none;align-self:start;margin-top:1px}
-.look{display:flex;margin:18px 2px 0;margin-top:auto}
-.look button{flex:1;padding:4px 0}
+.look{display:grid;margin:18px 2px 0;margin-top:auto}
+.look button{padding:4px 0}
 aside nav{margin-bottom:18px}
 [hidden]{display:none!important}
 /* Sheet: the risky choice reads red and is never the default. */

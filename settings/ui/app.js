@@ -15,25 +15,31 @@ const halves = p => { const i = P9.indexOf(p); return [i % 3, Math.floor(i / 3)]
 // (APCA).
 const HEAT = ['#cce3fd', '#b6d5f8', '#9dc8f7', '#84b9f3', '#6aabf1', '#519ced', '#338ced', '#257de0', '#2370cd', '#1b64be', '#1757ac', '#0f4a96', '#0e3d7e'];
 const heatInk = i => i < 5 ? '#1d1d1f' : '#fff';
+// The ramp left to right, most used first, as the alphabet's scale and the
+// keyboard's legend draw it.
+const RAMP = `linear-gradient(90deg,${HEAT.map((_, i) => `light-dark(${HEAT[12 - i]},${HEAT[i]})`).join()})`;
+// A segmented control's sliding selection: segment `i` of `n`.
+const thumb = (i, n) => `--i:${Math.max(i, 0)};--n:${n};--on:${i < 0 ? 0 : 1}`;
 const SWATCHES = ['#ffd60a', '#ff9f0a', '#ff453a', '#ff375f', '#bf5af2', '#0a84ff', '#66d4cf', '#30d158'];
 const SWATCH_NAMES = ['Yellow', 'Orange', 'Red', 'Pink', 'Purple', 'Blue', 'Teal', 'Green'];
 const P9_NAMES = ['Top left', 'Top', 'Top right', 'Left', 'Centre', 'Right', 'Bottom left', 'Bottom', 'Bottom right'];
 
-// [config key, label, word under its key in the keyboard preview, default, tooltip]
+// [config key, label, word under its key in the keyboard preview, default,
+// what it does, where the label alone doesn't say]
 const VERBS = [
-  ['left', 'Left click', '', false, 'Press it, then type a hint, to left-click there.'],
-  ['right', 'Right click', 'right', 'R', 'Press it, then type a hint, to right-click there.'],
-  ['middle', 'Middle click', 'middle', 'M', 'Press it, then type a hint, to middle-click there.'],
-  ['double', 'Double click', 'double', 'D', 'Press it, then type a hint, to double-click there.'],
-  ['hover', 'Hover', 'hover', 'O', 'Press it, then type a hint, to move the pointer there without clicking.'],
-  ['back', 'Back', 'back', 'B', 'Press it, then type a hint, to send the mouse’s Back button there.'],
-  ['forward', 'Forward', 'fwd', 'F', 'Press it, then type a hint, to send the mouse’s Forward button there.'],
-  ['scroll_up', 'Scroll up', 'scroll', 'PageUp', 'Scrolls the window under the pointer up. Hold it to keep scrolling.'],
-  ['scroll_down', 'Scroll down', 'scroll', 'PageDown', 'Scrolls the window under the pointer down. Hold it to keep scrolling.'],
-  ['hold', 'Hold button', 'hold', 'H', 'Presses a button and keeps it down: the next hint releases it there. Use it to drag.'],
+  ['left', 'Left click', '', false, ''],
+  ['right', 'Right click', 'right', 'R', ''],
+  ['middle', 'Middle click', 'middle', 'M', ''],
+  ['double', 'Double click', 'double', 'D', ''],
+  ['hover', 'Hover', 'hover', 'O', 'Moves the pointer there without clicking.'],
+  ['back', 'Back', 'back', 'B', 'Sends the mouse’s Back button there.'],
+  ['forward', 'Forward', 'fwd', 'F', 'Sends the mouse’s Forward button there.'],
+  ['scroll_up', 'Scroll up', 'scroll', 'PageUp', 'Scrolls the window under the pointer. Hold to keep scrolling.'],
+  ['scroll_down', 'Scroll down', 'scroll', 'PageDown', 'Scrolls the window under the pointer. Hold to keep scrolling.'],
+  ['hold', 'Hold button', 'hold', 'H', 'Keeps a button down until the next hint releases it there. Use it to drag.'],
   ['repeat', 'Repeat last', 'repeat', 'Space', 'Does the last action again, on the same spot.'],
   ['help', 'Actions', 'actions', '?', 'Lists every action and its key while Wayhint is open.'],
-  ['peek', 'Peek', 'peek', 'P', 'Hold it to fade the input box, and after a second the hints, to see what’s under them.'],
+  ['peek', 'Peek', 'peek', 'P', 'Hold to fade the input box, then the hints, to see what’s under them.'],
   ['settings', 'Settings', 'settings', '/', 'Opens this window while Wayhint is open.'],
   ['close', 'Close', 'close', 'Esc', 'Closes Wayhint without doing anything.'],
 ];
@@ -48,97 +54,96 @@ const ICONS = {
   a11y: '<circle cx="8" cy="3.3" r="1.3"/><path d="M3 6.2h10M8 6.2v3.6M8 9.8l-2.4 4.2M8 9.8l2.4 4.2"/>',
 };
 
-// The panes. Each row's `d` is a fallback: the defaults file wins; `tip`
-// is what hovering over its control explains.
+// The panes. Each row's `d` is a fallback: the defaults file wins; `sub`
+// is the line under its label that says what it does.
 const SECTIONS = [
 {id: 'a11y', name: 'Accessibility', tile: '#007aff', desc: 'Apps that share their controls get exact hints and find mode.', groups: []},
-{id: 'keys', name: 'Keys', tile: '#8e8e93', gap: 1, desc: 'Hint letters and the shortcuts that act on a target.', groups: [
+{id: 'keys', name: 'Keys', tile: '#8e8e93', gap: 1, desc: 'The letters hints are made of, and a key for each action.', groups: [
   {title: 'Hint letters', rows: [
-    {k: 'keys.alphabet', label: 'Alphabet', sub: 'Easiest to press first', t: 'text', mono: 1, wide: 1, d: 'ehatincsulodypmgfxwbvqkzj',
-     tip: 'The letters hints are made of. Put the keys under your fingers first: they make the shortest hints.'},
-    {k: 'keys.default_action', label: 'Default action', sub: 'A hint alone, or Enter', t: 'sel', d: 'left', o: [['left', 'Left click'], ['right', 'Right click'], ['middle', 'Middle click'], ['double', 'Double click'], ['hover', 'Hover']],
-     tip: 'What a hint does when you type it without a shortcut first.'}]},
-  {title: 'Shortcuts', note: 'Click a key, then press the new one. Backspace turns a shortcut off. Shift belongs to the key, so R is Shift+R.',
-   rows: VERBS.map(([n, label, , d, tip]) => ({k: 'keys.' + n, label, t: 'cap', d, tip, nullable: n !== 'close'}))}]},
+    {k: 'keys.alphabet', label: 'Alphabet', t: 'text', mono: 1, wide: 1, scale: 1, d: 'ehatincsulodypmgfxwbvqkzj'},
+    {k: 'keys.default_action', label: 'Default action', t: 'sel', d: 'left', o: [['left', 'Left click'], ['right', 'Right click'], ['middle', 'Middle click'], ['double', 'Double click'], ['hover', 'Hover']],
+     sub: 'What a hint does when you type it without an action key first.'}]},
+  {title: 'Actions', note: 'Press an action’s key, then type a hint. To change a key, click it and press the new one; Backspace turns it off. Capitals include Shift, so R is Shift+R.',
+   rows: VERBS.map(([n, label, , d, sub]) => ({k: 'keys.' + n, label, t: 'cap', d, sub, nullable: n !== 'close'}))}]},
 {id: 'hints', name: 'Hint Mode', tile: '#f5b400', desc: 'A hint on every control. Type its letters to act.', groups: [
   {title: 'Behaviour', rows: [
-    {k: 'hints.auto_accept', label: 'Act when a hint is complete', sub: 'Off waits for Enter', t: 'sw', d: true,
-     tip: 'Acts as soon as you finish a hint. Turn it off to check the hint first, then press Enter.'},
-    {k: 'hints.window_hint', label: 'Window hint', sub: 'Focus a window by its own hint', t: 'sw', d: true,
-     tip: 'Gives each window a hint too, so you can switch windows the same way.'},
+    {k: 'hints.auto_accept', label: 'Act when a hint is complete', t: 'sw', d: true,
+     sub: 'Acts as soon as you finish typing a hint. When off, press Enter to act.'},
+    {k: 'hints.window_hint', label: 'Window hint', t: 'sw', d: true,
+     sub: 'Gives each window a hint too, so you can switch windows the same way.'},
     {k: 'hints.hide_hidden', label: 'Skip invisible controls', t: 'sw', d: true,
-     tip: 'Leaves out controls the app says are invisible, so no hint points at nothing.'},
-    {k: 'hints.skip_findable', label: 'Skip controls with text', sub: 'Find mode reaches them', t: 'sw', d: false,
-     tip: 'Leaves out controls you can reach by typing their text in find mode, so the rest get shorter hints. Text fields keep theirs.'}]},
+     sub: 'Leaves out controls the app reports as hidden, so no hint points at nothing.'},
+    {k: 'hints.skip_findable', label: 'Skip controls with text', t: 'sw', d: false,
+     sub: 'Leaves out controls you can reach in find mode, so the rest get shorter hints. Text fields keep theirs.'}]},
   {title: 'Appearance', rows: [
     {k: 'hints.color', label: 'Colour', t: 'color', d: '#ffd60aff',
-     tip: 'The hints’ colour. Their letters turn dark or light to stay readable.'},
+     sub: 'The letters turn dark or light to stay readable.'},
     {k: 'hints.font', label: 'Font', t: 'text', d: 'sans-serif:bold', list: ['sans-serif:bold', 'sans-serif', 'monospace:bold', 'Inter:bold', 'JetBrains Mono:bold'],
-     tip: 'Any installed font. Add :bold for bold, as in Inter:bold.'},
+     sub: 'Any installed font. Add :bold for bold, as in Inter:bold.'},
     {k: 'hints.size', label: 'Size', t: 'step', d: 11, min: 7, max: 24,
-     tip: 'How big the hints’ letters are, in points.'},
-    {k: 'hints.position', label: 'Position', sub: 'Auto picks a free side', t: 'anchor', auto: 1, d: 'auto',
-     tip: 'Where a hint sits on its control. Auto picks the side that hides the least.'},
-    {k: 'hints.offset', label: 'Offset', sub: 'Right and down, in pixels', t: 'offset', d: [0, 0],
-     tip: 'Moves every hint by this many pixels. Negative moves left or up.'}]}]},
+     sub: 'How big the letters are, in pixels.'},
+    {k: 'hints.position', label: 'Position', t: 'anchor', auto: 1, d: 'auto',
+     sub: 'Where a hint sits on its control. Auto picks the side that hides the least.'},
+    {k: 'hints.offset', label: 'Offset', t: 'offset', d: [0, 0],
+     sub: 'Moves every hint right and down by this many pixels. Negative values move it left and up.'}]}]},
 {id: 'words', name: 'Find Mode', tile: '#30b0c7', desc: 'Type text you see. Tab switches modes with nothing typed.', groups: [
   {title: 'Matching', rows: [
     {k: 'words.match_start', label: 'Match from', t: 'seg', d: 'word', o: [['word', 'Word'], ['line', 'Line'], ['sentence', 'Sentence']],
-     tip: 'Where what you type has to start matching: at any word, or only where a line or a sentence starts.'},
-    {k: 'words.auto_accept', label: 'Act on a unique match', sub: 'After three typed characters', t: 'sw', d: false,
-     tip: 'Acts as soon as one match is left, once you’ve typed three characters.'},
-    {k: 'words.drop_no_match', label: 'Ignore keys that match nothing', sub: 'The input box shakes instead', t: 'sw', d: false,
-     tip: 'A typo that would match nothing is ignored, so you keep your matches.'},
+     sub: 'Where what you type starts matching: at any word, or only where a line or a sentence starts.'},
+    {k: 'words.auto_accept', label: 'Act on a unique match', t: 'sw', d: false,
+     sub: 'Acts as soon as one match is left, once you’ve typed three characters.'},
+    {k: 'words.drop_no_match', label: 'Ignore keys that match nothing', t: 'sw', d: false,
+     sub: 'A typo is dropped and the input box shakes, so you keep your matches.'},
     {k: 'words.icon_names', label: 'Match icon buttons by name', t: 'sw', d: false,
-     tip: 'Also finds buttons that show only an icon, by the name the app gives them.'}]},
+     sub: 'Also finds buttons that show only an icon, by the name the app gives them.'}]},
   {title: 'Appearance', rows: [
     {k: 'words.color', label: 'Colour', t: 'color', d: '#66d4cfff',
-     tip: 'The colour of the matches. The selected one is the strongest.'},
-    {k: 'words.first_character', label: 'First-letter marks', sub: 'While nothing is typed', t: 'seg', d: 'off', o: [['off', 'Off'], ['underline', 'Line'], ['box', 'Box'], ['dot', 'Dot']],
-     tip: 'Marks each word’s first letter before you type, so you can see what to type.'},
+     sub: 'The colour of the matches. The selected one is the strongest.'},
+    {k: 'words.first_character', label: 'First-letter marks', t: 'seg', d: 'off', o: [['off', 'Off'], ['underline', 'Line'], ['box', 'Box'], ['dot', 'Dot']],
+     sub: 'Marks where each word starts while nothing is typed, so you can see what to type.'},
     {k: 'words.cursor', label: 'Pointer lands at', t: 'seg', d: 'center', o: [['start', 'Start'], ['center', 'Center'], ['end', 'End']],
-     tip: 'Where on the match the pointer goes when you act on it.'}]}]},
+     sub: 'Where on a match the pointer goes when you act on it.'}]}]},
 {id: 'input', name: 'Input Box', tile: '#5e5ce6', desc: 'What you type, the mode dot, the match count and messages.', groups: [
   {title: 'Input box', rows: [
-    {k: 'input.visible', label: 'Show input box', sub: 'Hide if your bar shows it', t: 'sw', d: true,
-     tip: 'The box that shows the mode and what you type. A bar can show the same instead.'},
-    {k: 'input.count', label: 'Show match count', sub: 'Right-aligned in the box', t: 'sw', d: true,
-     tip: 'Shows which match is selected and how many there are, as in 2 of 5.'},
-    {k: 'input.position', label: 'Position', sub: 'Moves aside while it covers a match', t: 'anchor', d: 'bottom',
-     tip: 'Where on the screen the box sits.'},
-    {k: 'input.offset', label: 'Offset', sub: 'Right and down, in pixels', t: 'offset', d: [0, 0],
-     tip: 'Moves the box by this many pixels. Negative moves left or up.'},
-    {k: 'messages.visible', label: 'Show messages', sub: 'In their own box over or under it', t: 'sw', d: true,
-     tip: 'Short notes such as “Scanning…” and the list of actions, in a small box by the input box.'}]}]},
+    {k: 'input.visible', label: 'Show input box', t: 'sw', d: true,
+     sub: 'Shows the mode and what you type. Turn it off if your bar shows them instead.'},
+    {k: 'input.count', label: 'Show match count', t: 'sw', d: true,
+     sub: 'Shows which match is selected and how many there are, as in 2 of 5.'},
+    {k: 'input.position', label: 'Position', t: 'anchor', d: 'bottom',
+     sub: 'Where on the screen the box sits. It moves aside while it covers a match.'},
+    {k: 'input.offset', label: 'Offset', t: 'offset', d: [0, 0],
+     sub: 'Moves the box right and down by this many pixels. Negative values move it left and up.'},
+    {k: 'messages.visible', label: 'Show messages', t: 'sw', d: true,
+     sub: 'Notes in a small box by the input box: “No matching hint”, the list of actions, and “Scanning…” when a scan is slow.'}]}]},
 {id: 'pointer', name: 'Pointer', tile: '#af52de', desc: 'Where the pointer goes during and after a run.', groups: [
   {title: 'Return', rows: [
-    {k: 'pointer.restore_on_action', label: 'Return after each action', sub: 'Not after hover; a hold returns on release', t: 'sw', d: false,
-     tip: 'Puts the pointer back where it was after each click.'},
+    {k: 'pointer.restore_on_action', label: 'Return after each action', t: 'sw', d: false,
+     sub: 'Puts the pointer back after each click. Hover stays put; a held button returns once released.'},
     {k: 'pointer.restore_on_exit', label: 'Return when Wayhint exits', t: 'sw', d: false,
-     tip: 'Puts the pointer back where it was when Wayhint closes.'},
-    {k: 'pointer.move_on_select', label: 'Follow the current match', sub: 'Off moves only when acting', t: 'sw', d: false,
-     tip: 'Moves the pointer to the selected match as you type, not only when you act.'}]},
+     sub: 'Puts the pointer back where it was when Wayhint opened.'},
+    {k: 'pointer.move_on_select', label: 'Follow the current match', t: 'sw', d: false,
+     sub: 'Moves the pointer to the selected match as you type. When off, it moves only when you act.'}]},
   {title: 'Movement', rows: [
-    {k: 'pointer.nudge_px', label: 'Arrow step', sub: 'Holding an arrow speeds up', t: 'range', d: 10, min: 1, max: 50, unit: 'px',
-     tip: 'How far one press of an arrow key moves the pointer.'},
-    {k: 'pointer.scroll_steps', label: 'Scroll notches', sub: 'Per PageUp or PageDown', t: 'step', d: 2, min: 1, max: 12,
-     tip: 'How far one PageUp or PageDown scrolls, in mouse-wheel notches.'}]}]},
+    {k: 'pointer.nudge_px', label: 'Arrow step', t: 'range', d: 10, min: 1, max: 50, unit: 'px',
+     sub: 'How far one press of an arrow key moves the pointer. Holding an arrow speeds it up.'},
+    {k: 'pointer.scroll_steps', label: 'Scroll notches', t: 'step', d: 2, min: 1, max: 12,
+     sub: 'How far one PageUp or PageDown scrolls, in mouse-wheel notches.'}]}]},
 {id: 'advanced', name: 'Advanced', tile: '#8e8e93', gap: 1, desc: 'How Wayhint reads the screen. Most people never need these.', groups: [
   {title: 'Scanning', rows: [
-    {k: 'scan.refresh_ms', label: 'Rescan every', sub: '0 scans only after actions', t: 'range', d: 500, min: 0, max: 2000, step: 50, unit: 'ms',
-     tip: 'How often Wayhint looks for changes while it’s open. Off reads the screen only after you act.'},
-    {k: 'pointer.settle_ms', label: 'Settle time', sub: 'Wait before reading windows again', t: 'range', d: 150, min: 0, max: 1000, step: 10, unit: 'ms',
-     tip: 'How long to wait after an action before reading the screen again. Raise it if hints land where things used to be.'},
-    {k: 'scan.merge_distance_px', label: 'Merge nearby hints', sub: '0 keeps every hint', t: 'range', d: 0, min: 0, max: 40, unit: 'px',
-     tip: 'Joins hints closer than this into one, for crowded screens.'}]},
-  {title: 'Pixels', rows: [
-    {k: 'pixels.detector', label: 'Pixel detection', sub: 'Fast suits slower CPUs', t: 'seg', d: 'full', o: [['full', 'Full'], ['fast', 'Fast'], ['off', 'Off']],
-     tip: 'For apps that don’t share their controls, Wayhint finds buttons by looking at the screen. Fast is lighter on the CPU.'},
-    {k: 'pixels.terminal_hint', label: 'Terminal cursor hint', t: 'sw', d: false,
-     tip: 'Adds a hint at a terminal’s text cursor.'}]},
+    {k: 'scan.refresh_ms', label: 'Rescan every', t: 'range', d: 500, min: 0, max: 2000, step: 50, unit: 'ms',
+     sub: 'How often Wayhint looks for changes while it’s open. Off reads the screen only after you act.'},
+    {k: 'pointer.settle_ms', label: 'Settle time', t: 'range', d: 150, min: 0, max: 1000, step: 10, unit: 'ms',
+     sub: 'How long to wait after an action before reading the screen again. Raise it if hints land where things used to be.'},
+    {k: 'scan.merge_distance_px', label: 'Merge nearby hints', t: 'range', d: 0, min: 0, max: 40, unit: 'px',
+     sub: 'Joins hints closer than this into one, for crowded screens. 0 keeps every hint.'}]},
+  {title: 'Apps without accessibility', rows: [
+    {k: 'pixels.detector', label: 'Pixel detection', t: 'seg', d: 'full', o: [['full', 'Full'], ['fast', 'Fast'], ['off', 'Off']],
+     sub: 'Only for apps that don’t share their controls: Wayhint finds their buttons by looking at the screen. Fast is lighter on the CPU.'}]},
   {title: 'Terminals', note: 'This list replaces the built-in one. Remove every name to turn terminal detection off.', rows: [
+    {k: 'pixels.terminal_hint', label: 'Terminal cursor hint', t: 'sw', d: false,
+     sub: 'Adds a hint at a terminal’s text cursor.'},
     {k: 'pixels.terminal_processes', label: 'Process names', t: 'tokens', wide: 1, d: TERMINALS,
-     tip: 'Apps Wayhint treats as terminals: it gives their lines of text hints instead of guessing at buttons.'}]}]},
+     sub: 'Apps Wayhint treats as terminals: their lines of text get hints instead of guessed buttons.'}]}]},
 ];
 SECTIONS.forEach(s => s.icon = ICONS[s.id]);
 const ROWS = SECTIONS.flatMap(s => s.groups.flatMap(g => g.rows.map(r => (r.sec = s, r))));
@@ -153,7 +158,7 @@ const known = id => SECTIONS.some(s => s.id === id) && id;
 let cur = known(location.hash.slice(1)) || known(localStorage.getItem('pane')) || SECTIONS[0].id;
 let search = '', recording = null, query = 'doc';
 const changed = k => JSON.stringify(st[k]) !== JSON.stringify(ROW[k].d);
-const matches = (r, q) => [r.label, r.k, r.sub, r.tip].join(' ').toLowerCase().includes(q);
+const matches = (r, q) => [r.label, r.k, r.sub].join(' ').toLowerCase().includes(q);
 // A colour in upper case: #FFD60A, with its alpha only if it has one.
 const hex = c => (c.slice(7, 9).toLowerCase() === 'ff' ? c.slice(0, 7) : c).toUpperCase();
 
@@ -224,7 +229,7 @@ function warning(r) {
 function sub(r) {
   const w = warning(r);
   if (w) return `<small class="bad">${esc(w)}</small>`;
-  if (r.k === 'keys.alphabet') { const n = st[r.k].length; return `<small>${n} letters, ${n * n} two-letter hints</small>`; }
+  if (r.k === 'keys.alphabet') { const n = st[r.k].length; return `<small>Hints use the letters on the left the most, so put your easiest keys first. ${n} letters make ${n * n} two-letter hints.</small>`; }
   return r.sub ? `<small>${r.sub}</small>` : '';
 }
 function control(r) {
@@ -232,12 +237,12 @@ function control(r) {
   const pick = (val, label, attrs) => `<button ${attrs} data-set="${k}" data-val="${esc(JSON.stringify(val))}">${label}</button>`;
   switch (r.t) {
   case 'sw': return `<button class="sw" id="${id}" role="switch" aria-checked="${v}" data-set="${k}" data-val="${!v}" aria-label="${r.label}"></button>`;
-  case 'seg': return `<div class="seg" role="radiogroup" aria-label="${r.label}">${r.o.map(([o, l]) => pick(o, l, `id="${id}-${o}" role="radio" aria-checked="${v === o}"`)).join('')}</div>`;
+  case 'seg': return `<div class="seg" role="radiogroup" aria-label="${r.label}" style="${thumb(r.o.findIndex(([o]) => o === v), r.o.length)}">${r.o.map(([o, l]) => pick(o, l, `id="${id}-${o}" role="radio" aria-checked="${v === o}"`)).join('')}</div>`;
   case 'sel': return `<select class="pop" id="${id}" data-in="${k}">${r.o.map(([o, l]) => `<option value="${o}"${o === v ? ' selected' : ''}>${l}</option>`).join('')}</select>`;
   case 'range': return `<div class="rng"><input type="range" id="${id}" min="${r.min}" max="${r.max}" step="${r.step || 1}" value="${v}" data-in="${k}" style="--p:${percent(r)}"><output id="${id}-o">${shown(r)}</output></div>`;
   case 'step': return `<div class="stp"><output>${v}</output><span><button data-step="${k}" data-d="-1" aria-label="Less">−</button><button data-step="${k}" data-d="1" aria-label="More">+</button></span></div>`;
   case 'color': return `<div class="sws">${SWATCHES.map((c, i) => pick(c + 'ff', '', `aria-pressed="${v.slice(0, 7) === c}" style="--c:${c}" aria-label="${SWATCH_NAMES[i]}" data-tip="${SWATCH_NAMES[i]}"`)).join('')}<label class="cust" data-tip="Any colour"><input type="color" id="${id}" value="${v.slice(0, 7)}" data-in="${k}" aria-label="Other colour"></label><span class="hex">${esc(hex(v))}</span></div>`;
-  case 'text': return `<input class="fld${r.mono ? ' mono' : ''}" id="${id}" data-in="${k}" value="${esc(v)}" spellcheck="false" autocomplete="off"${r.list ? ` list="${id}-l"` : ''}>${r.list ? `<datalist id="${id}-l">${r.list.map(o => `<option value="${o}">`).join('')}</datalist>` : ''}`;
+  case 'text': return `${r.scale ? `<div class="alpha" style="--n:${v.length};--ramp:${RAMP}">` : ''}<input class="fld${r.mono ? ' mono' : ''}" id="${id}" data-in="${k}" value="${esc(v)}" spellcheck="false" autocomplete="off"${r.list ? ` list="${id}-l"` : ''}>${r.list ? `<datalist id="${id}-l">${r.list.map(o => `<option value="${o}">`).join('')}</datalist>` : ''}${r.scale ? '<div class="scale mono" aria-hidden="true"><span>Used most</span><span>Used least</span></div></div>' : ''}`;
   case 'anchor': return `<div class="anc">${r.auto ? pick('auto', 'Auto', `class="pill" aria-pressed="${v === 'auto'}"`) : ''}<div class="g9${v === 'auto' ? ' dim' : ''}">${P9.map((p, i) => pick(p, '', `aria-pressed="${v === p}" aria-label="${P9_NAMES[i]}" data-tip="${P9_NAMES[i]}"`)).join('')}</div></div>`;
   case 'offset': return `<div class="off">${['→', '↓'].map((a, i) => `<label>${a}<input type="number" id="${id}-${i}" data-in="${k}" data-i="${i}" value="${v[i]}" min="-500" max="500" aria-label="${i ? 'Down' : 'Right'}"></label>`).join('')}</div>`;
   case 'cap': return `<button class="cap${recording === k ? ' rec' : v === false ? ' off' : ''}" id="${id}" data-rec="${k}">${recording === k ? 'Press a key' : v === false ? 'Off' : esc(v)}</button>`;
@@ -258,7 +263,7 @@ function said(r, v) {
   default: return String(v);
   }
 }
-const row = r => `<div class="row${r.wide ? ' col' : ''}"><div class="lab"><label for="${domId(r.k)}">${r.label}</label>${changed(r.k) ? `<button class="rst" data-reset="${r.k}" data-tip="Back to ${esc(said(r, r.d))}">Reset</button>` : ''}${sub(r)}</div><div class="ctl"${r.tip ? ` data-tip="${esc(r.tip)}"` : ''}>${control(r)}</div></div>`;
+const row = r => `<div class="row${r.wide ? ' col' : ''}"><div class="lab"><label for="${domId(r.k)}">${r.label}</label>${changed(r.k) ? `<button class="rst" data-reset="${r.k}" data-tip="Back to ${esc(said(r, r.d))}">Reset</button>` : ''}${sub(r)}</div><div class="ctl">${control(r)}</div></div>`;
 const group = (title, rows, note) => `<h3>${title}</h3><div class="grp">${rows.join('')}</div>${note ? `<p class="note">${note}</p>` : ''}`;
 const head = s => `<div class="head"><span class="tile" style="--t:${s.tile}"><svg viewBox="0 0 16 16">${s.icon}</svg></span><div><h1>${s.name}</h1><p>${s.desc}</p></div></div>`;
 
@@ -278,8 +283,7 @@ keys() {
     const heat = rank < 0 ? '' : ` in" title="${c.toUpperCase()}: hint letter ${rank + 1} of ${letters.length}" style="--hl:${HEAT[light]};--hd:${HEAT[dark]};--kl:${heatInk(light)};--kd:${heatInk(dark)}`;
     return `<div class="kc${heat}">${rank >= 0 ? `<i>${rank + 1}</i>` : ''}${esc(c.toUpperCase())}${under[c] ? `<em>${esc(under[c][0])}</em>` : ''}</div>`;
   }).join('')}</div>`).join('');
-  const ramp = HEAT.map((_, i) => `light-dark(${HEAT[12 - i]},${HEAT[i]})`).join();
-  return `<div class="kb">${keyboard}</div><div class="heat"><span>First in hints</span><i style="background:linear-gradient(90deg,${ramp})"></i><span>Last</span></div><div class="nks">${named.map(([k, l]) => `<span><kbd>${esc(k)}</kbd>${l}</span>`).join('')}</div><p class="cap2">Shortcuts sit under the key they share with Shift.</p>`;
+  return `<div class="kb">${keyboard}</div><div class="heat"><span>Used most</span><i style="background:${RAMP}"></i><span>Used least</span></div><div class="nks">${named.map(([k, l]) => `<span><kbd>${esc(k)}</kbd>${l}</span>`).join('')}</div><p class="cap2">Each action shows under its key. Capitals include Shift.</p>`;
 },
 hints() {
   const c = st['hints.color'];
@@ -291,13 +295,16 @@ words() {
 },
 input() {
   // A 1920 px wide screen is 100cqw; the box sits 40 px in from its anchor.
-  const [h, v] = halves(st['input.position']), [ox, oy] = st['input.offset'], inset = 40 / 19.2, cq = px => px / 19.2;
-  const x = [`${inset + cq(ox)}cqw`, `calc(50% + ${cq(ox)}cqw)`, `calc(100% - ${inset - cq(ox)}cqw)`][h];
-  const y = [`${inset + cq(oy)}cqw`, `calc(50% + ${cq(oy)}cqw)`, `calc(100% - ${inset - cq(oy)}cqw)`][v];
+  // Placed by layout, not a transform, so its text lands on whole pixels.
+  const [h, v] = halves(st['input.position']), [ox, oy] = st['input.offset'], cq = px => px / 19.2 + 'cqw';
+  const side = ['start', 'center', 'end'];
   const keys = ['Tab', st['keys.help']].filter(Boolean).map(k => `<kbd>${esc(k)}</kbd>`).join('');
   const box = st['input.visible'] ? `<div class="ib2"><span class="dot" style="background:${st['hints.color']}"></span>Type a hint<span class="kc2">${keys}</span></div>` : '';
+  // What a slow first scan says. The message box sits over the input box
+  // in the screen's lower half and under it otherwise, as wayhint draws it.
   const line = st['messages.visible'] ? '<div class="msg">Scanning…</div>' : '';
-  return `<div class="scr"><div class="win" style="left:6%;top:8%;width:52%;height:58%"></div><div class="win" style="left:48%;top:30%;width:46%;height:56%;opacity:.85"></div><div class="ibw" style="left:${x};top:${y};transform:translate(${-h * 50}%,${-v * 50}%)">${box || line ? box + line : '<div class="hid">Hidden · your bar can still show it</div>'}</div></div>`;
+  const both = v === 2 ? line + box : box + line;
+  return `<div class="scr"><div class="win" style="left:6%;top:8%;width:52%;height:58%"></div><div class="win" style="left:48%;top:30%;width:46%;height:56%;opacity:.85"></div><div class="ibl"><div class="ibw" style="justify-self:${side[h]};align-self:${side[v]};left:${cq(ox)};top:${cq(oy)}">${both || '<div class="hid">Hidden · your bar can still show it</div>'}</div></div></div>`;
 },
 advanced() {
   const every = st['scan.refresh_ms'];
@@ -648,6 +655,7 @@ pane.addEventListener('input', e => {
     st[k] = v;
   } else if (r.t === 'color') st[k] = el.value + st[k].slice(7);
   else st[k] = el.value;
+  if (r.scale) el.parentElement.style.setProperty('--n', el.value.length);
   if (r.t === 'text') {
     const lab = el.closest('.row').querySelector('.lab');
     lab.querySelector('small')?.remove();
@@ -740,7 +748,9 @@ $('#editFile').onclick = () => api('edit_file');
 // Appearance: System follows the desktop; Light and Dark pin this window.
 // theme.js applies the saved choice before the page draws.
 function look(theme) {
-  for (const b of $('#look').children) {
+  const opts = [...$('#look').children];
+  $('#look').style.cssText = thumb(opts.findIndex(b => b.dataset.theme === theme), opts.length);
+  for (const b of opts) {
     const on = b.dataset.theme === theme;
     b.setAttribute('aria-checked', on);
     b.tabIndex = on ? 0 : -1;
