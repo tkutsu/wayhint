@@ -19,16 +19,14 @@ use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
 use tiny_skia::{
-    BlendMode, FillRule, FilterQuality, IntRect, LineCap, LineJoin, Mask, Paint, Path, PathBuilder,
-    Pixmap, PixmapPaint, PremultipliedColorU8, Rect, Stroke, Transform,
+    BlendMode, FillRule, FilterQuality, IntRect, Mask, Paint, Path, PathBuilder, Pixmap,
+    PixmapPaint, PremultipliedColorU8, Rect, Stroke, Transform,
 };
 
 use crate::{
+    action::Action,
     geometry::{Point, Rect as BoxRect},
-    overlay::{
-        font,
-        icon::{self, Ink},
-    },
+    overlay::{font, icon},
     placement::{self, Label},
     space::Space,
     status::{Message, Mode, Status},
@@ -56,7 +54,7 @@ const COUNT_GAP: f32 = 12.0;
 const MISSED: f32 = 0.9;
 /// The space between the input box and the legend's own box, in px.
 const LEGEND_GAP: f32 = 8.0;
-/// The space between a legend line's icon and its action, in px.
+/// The space between an icon and the words after it, in px.
 const ICON_GAP: f32 = 6.0;
 /// The armed verb's token: its side padding, corner radius and the gap
 /// after it, in px, and how strongly the mode's colour tints it.
@@ -1116,11 +1114,19 @@ impl Painter {
         };
         let (content, height) = self.input.size_of(line);
         let token = line.first().map_or(0, |row| row.verb);
+        // A hold's Release keeps the hold's icon.
+        let armed = if frame.status.holding {
+            Some(Action::Hold)
+        } else {
+            let name = frame.status.verb;
+            Action::ALL.into_iter().find(|a| Some(a.name()) == name)
+        };
+        let token_icon = armed.map(Icon::Action);
         let width = if self.resting.is_empty() {
             content
                 + reserved
                 + if token > 0 {
-                    2.0 * TOKEN_PAD + TOKEN_GAP
+                    2.0 * TOKEN_PAD + TOKEN_GAP + self.token_icon_room(token_icon)
                 } else {
                     0.0
                 }
@@ -1141,7 +1147,8 @@ impl Painter {
             let label: String = row.text.chars().take(row.verb).collect();
             let label = label.trim_end();
             if !label.is_empty() {
-                let used = self.paint_token(pixmap, (x, top), label, accent) + TOKEN_GAP;
+                let used =
+                    self.paint_token(pixmap, (x, top), token_icon, label, accent) + TOKEN_GAP;
                 x += used;
                 room -= used;
             }
@@ -1173,16 +1180,19 @@ impl Painter {
     }
 
     /// The armed verb, or `Release` while a hold is down, as a token
-    /// tinted in the mode's `color`, as Mail's search shows a scope: its
-    /// left edge at `x`, its top at `top`. Says how wide it is.
+    /// tinted in the mode's `color`, as a search field shows a scope: its
+    /// `icon`, then its `label`, its left edge at `x`, its top at `top`.
+    /// Says how wide it is.
     fn paint_token(
         &mut self,
         pixmap: &mut Pixmap,
         (x, top): (f32, f32),
+        icon: Option<Icon>,
         label: &str,
         color: Color,
     ) -> f32 {
-        let width = self.input.width(label) + 2.0 * TOKEN_PAD;
+        let room = self.token_icon_room(icon);
+        let width = self.input.width(label) + room + 2.0 * TOKEN_PAD;
         if let Some(rect) = Rect::from_xywh(x, top, width, self.input.line_height) {
             let look = Mark {
                 background: color.alpha(TOKEN_TINT),
@@ -1198,12 +1208,21 @@ impl Painter {
                 Transform::from_scale(self.scale, self.scale),
             );
         }
+        if let Some(icon) = icon {
+            self.input.icon(pixmap, icon, (x + TOKEN_PAD, top), color);
+        }
         let row = Row {
             color,
             ..self.input.row(label, 0, 0)
         };
-        self.input.draw_rows(pixmap, (x + TOKEN_PAD, top), &[row]);
+        self.input
+            .draw_rows(pixmap, (x + TOKEN_PAD + room, top), &[row]);
         width
+    }
+
+    /// The token's room for `icon`: a line-high square and the gap after.
+    fn token_icon_room(&self, icon: Option<Icon>) -> f32 {
+        icon.map_or(0.0, |_| self.input.line_height + ICON_GAP)
     }
 
     /// How wide the placeholder's `keys` are as keycaps, side by side.
@@ -1582,22 +1601,13 @@ impl TextPainter {
     /// `icon` in `color`, in a line-high square at `(x, top)`, in logical
     /// px.
     fn icon(&self, pixmap: &mut Pixmap, icon: Icon, (x, top): (f32, f32), color: Color) {
+        let Some(path) = icon::path(icon) else {
+            return;
+        };
         let s = self.scale;
         let unit = self.line_height / icon::GRID * s;
         let place = Transform::from_row(unit, 0.0, 0.0, unit, x * s, top * s);
-        let ink = paint(color);
-        let line = Stroke {
-            width: icon::LINE,
-            line_cap: LineCap::Round,
-            line_join: LineJoin::Round,
-            ..Stroke::default()
-        };
-        for part in icon::draw(icon) {
-            match part {
-                Ink::Line(path) => pixmap.stroke_path(&path, &ink, &line, place, None),
-                Ink::Fill(path) => pixmap.fill_path(&path, &ink, FillRule::EvenOdd, place, None),
-            }
-        }
+        pixmap.fill_path(&path, &paint(color), FillRule::Winding, place, None);
     }
 
     /// A tag's box size: its text plus padding on every side.
@@ -3466,6 +3476,61 @@ mod tests {
                 };
                 preview.save_png(format!("{path}-{find}.png")).unwrap();
             }
+        }
+    }
+
+    #[test]
+    fn the_armed_token_leads_with_its_actions_icon() {
+        let mut painter = boxed([10, 10]);
+        let paint = |painter: &mut Painter, verb: &'static str| {
+            let mut pixmap = Pixmap::new(800, 200).unwrap();
+            let frame = Frame {
+                status: Status::tags("AB".into(), Some(verb), false, true),
+                ..Frame::default()
+            };
+            painter.paint(&mut pixmap, &frame);
+            pixmap
+        };
+        // "Right" reads the same in the token, but names no action.
+        let with = bounds(&paint(&mut painter, "right"), |p| p.alpha() > 0x80);
+        let without = bounds(&paint(&mut painter, "Right"), |p| p.alpha() > 0x80);
+        let room = painter.input.line_height + ICON_GAP;
+        #[allow(clippy::cast_precision_loss)]
+        let grew = (with[2] - with[0] - (without[2] - without[0])) as f32;
+        assert!((grew - room).abs() <= 1.0, "{grew} vs {room}");
+
+        if let Ok(path) = std::env::var("WAYHINT_TOKEN_PREVIEW") {
+            let tags = Style::default();
+            let input = crate::style::Input::new(&tags).style;
+            let mut painter =
+                Painter::new(&tags, &Marks::new(&tags), &input, &Info::default(), 2.0).unwrap();
+            let mut preview = Pixmap::new(900, 500).unwrap();
+            preview.fill(tiny_skia::Color::from_rgba8(90, 110, 140, 255));
+            let statuses = [
+                Status::tags("AB".into(), Some("right"), false, true),
+                Status::tags(String::new(), Some("double"), false, true),
+                Status::text(Some("scroll_down"), false, Some("save"), Some((1, 3))),
+                Status::tags(String::new(), None, true, true),
+            ];
+            for (i, status) in statuses.into_iter().enumerate() {
+                let mut pixmap = Pixmap::new(900, 500).unwrap();
+                let frame = Frame {
+                    status,
+                    ..Frame::default()
+                };
+                painter.paint(&mut pixmap, &frame);
+                #[allow(clippy::cast_possible_truncation, clippy::cast_possible_wrap)]
+                let y = i as i32 * 110 - 300;
+                preview.draw_pixmap(
+                    0,
+                    y,
+                    pixmap.as_ref(),
+                    &PixmapPaint::default(),
+                    Transform::identity(),
+                    None,
+                );
+            }
+            preview.save_png(path).unwrap();
         }
     }
 
