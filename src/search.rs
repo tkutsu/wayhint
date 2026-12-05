@@ -268,9 +268,13 @@ impl Typing {
         });
         let scrolled = std::mem::take(&mut self.scrolled);
         let mut slowed = false;
-        let fresh = source.rescan(&mut || {
-            if let Some(busy) = &busy {
-                slowed = overlay.update(busy).is_ok();
+        let fresh = source.rescan(&mut |now| match now {
+            pick::Busy::Frame => overlay.animate(),
+            pick::Busy::Slow => {
+                if let Some(busy) = &busy {
+                    slowed = overlay.update(busy).is_ok();
+                }
+                None
             }
         })?;
         let Some(mut fresh) = fresh else {
@@ -1224,7 +1228,7 @@ mod tests {
     fn arrows_select_pending_matches_and_move_the_pointer_only_when_enabled() -> Result<()> {
         struct Spaced;
         impl Source for Spaced {
-            fn rescan(&mut self, _: &mut dyn FnMut()) -> Result<Option<Snapshot>> {
+            fn rescan(&mut self, _: &mut pick::Waiting<'_>) -> Result<Option<Snapshot>> {
                 unreachable!()
             }
             fn keep(&self, _: &mut Snapshot) {

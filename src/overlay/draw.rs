@@ -19,8 +19,8 @@ use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
 use tiny_skia::{
-    BlendMode, FillRule, IntRect, Mask, Paint, Path, PathBuilder, Pixmap, PixmapPaint,
-    PremultipliedColorU8, Rect, Stroke, Transform,
+    BlendMode, FillRule, FilterQuality, IntRect, Mask, Paint, Path, PathBuilder, Pixmap,
+    PixmapPaint, PremultipliedColorU8, Rect, Stroke, Transform,
 };
 
 use crate::{
@@ -44,6 +44,9 @@ const MARGIN: i32 = 40;
 /// The mode's dot in front of what's typed, and the gap after it, in px.
 const DOT: f32 = 8.0;
 const DOT_GAP: f32 = 8.0;
+/// The caret's width, and its distance from the letters beside it, in px.
+const CARET: f32 = 2.0;
+const CARET_GAP: f32 = 1.0;
 /// The least space between what's typed and the match count, in px.
 const COUNT_GAP: f32 = 12.0;
 /// The no-match mark's width, in ems of the box's text.
@@ -224,6 +227,11 @@ pub struct Painter {
     pub opacity: Opacity,
     /// How far the current match's mark grows each side, in px, as it pops.
     pub pop: f32,
+    /// How far the input box has come in as the run starts.
+    pub entrance: Entrance,
+    /// Whether the caret shows in the input box: keys come there, and the
+    /// blink has it on.
+    pub caret: bool,
     /// The input box at rest in each mode, as it shows: the box keeps the
     /// widest one's width. Empty, it fits what it shows.
     pub resting: Vec<Status>,
@@ -260,6 +268,21 @@ impl Faded {
             },
         }
     }
+}
+
+/// The input box as it comes in: `scale` of its size about its centre,
+/// at `opacity`, from 0 to 1.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Entrance {
+    pub scale: f32,
+    pub opacity: f32,
+}
+
+impl Entrance {
+    pub const REST: Self = Self {
+        scale: 1.0,
+        opacity: 1.0,
+    };
 }
 
 /// How opaque the tags and the input box are drawn, out of 255.
@@ -452,6 +475,8 @@ impl Painter {
             shared: HashSet::new(),
             shake: 0.0,
             opacity: Opacity::FULL,
+            entrance: Entrance::REST,
+            caret: false,
             pop: 0.0,
             resting: Vec::new(),
             count: true,
@@ -953,53 +978,108 @@ impl Painter {
         if tags < u8::MAX {
             fade(pixmap, tags);
         }
-        if input == u8::MAX {
+        let entrance = self.entrance;
+        if input == u8::MAX && entrance == Entrance::REST {
             self.paint_input(pixmap, frame, area);
             return;
         }
-        // Faded on its own, so the tags under it keep their opacity.
+        // Faded and grown on its own, so the tags under it keep their
+        // opacity.
         let Some(mut layer) = Pixmap::new(pixmap.width(), pixmap.height()) else {
             return;
         };
-        self.paint_input(&mut layer, frame, area);
-        fade(&mut layer, input);
-        pixmap.draw_pixmap(
-            0,
-            0,
-            layer.as_ref(),
-            &PixmapPaint::default(),
-            Transform::identity(),
-            None,
+        let Some(drawn) = self.paint_input(&mut layer, frame, area) else {
+            return;
+        };
+        // Only the boxes, their shadows and their shake: the rest of the
+        // layer is empty, and resampling all of it would take a frame's
+        // time.
+        let reach = self.shadow_reach() + self.shake.abs();
+        let Some(region) = Rect::from_ltrb(
+            drawn.left() - reach,
+            drawn.top() - reach,
+            drawn.right() + reach,
+            drawn.bottom() + reach,
+        )
+        .and_then(|r| r.transform(Transform::from_scale(self.scale, self.scale)))
+        .and_then(|r| r.round_out())
+        .zip(IntRect::from_xywh(0, 0, pixmap.width(), pixmap.height()))
+        .and_then(|(r, screen)| r.intersect(&screen)) else {
+            return;
+        };
+        let Some(mut part) = layer.clone_rect(region) else {
+            return;
+        };
+        fade(&mut part, input);
+        let (x, y) = (
+            f32::midpoint(drawn.left(), drawn.right()) * self.scale,
+            f32::midpoint(drawn.top(), drawn.bottom()) * self.scale,
         );
+        let grown = Transform::from_translate(x, y)
+            .pre_scale(entrance.scale, entrance.scale)
+            .pre_translate(-x, -y);
+        let look = PixmapPaint {
+            opacity: entrance.opacity,
+            quality: if entrance == Entrance::REST {
+                FilterQuality::Nearest
+            } else {
+                FilterQuality::Bilinear
+            },
+            ..PixmapPaint::default()
+        };
+        pixmap.draw_pixmap(region.x(), region.y(), part.as_ref(), &look, grown, None);
+    }
+
+    /// How far the input box's and the messages' shadows reach past their
+    /// boxes, in px, and one more for the edge's smoothing.
+    #[allow(clippy::cast_precision_loss)] // offsets of a few px
+    fn shadow_reach(&self) -> f32 {
+        [&self.input.style, &self.messages.style]
+            .iter()
+            .map(|style| {
+                let [dx, dy] = style.shadow_offset;
+                dx.abs().max(dy.abs()) as f32 + style.shadow_size
+            })
+            .fold(0.0, f32::max)
+            + 1.0
     }
 
     /// The input box where `[input]` puts it on the screen: the mode's
     /// dot and what's typed, the message in a box of its own over or under
-    /// it. Nothing when neither is there.
-    fn paint_input(&mut self, pixmap: &mut Pixmap, frame: &Frame, area: (f32, f32)) {
+    /// it. Nothing when neither is there. Says where the boxes went, both
+    /// in one rect, before the shake.
+    fn paint_input(
+        &mut self,
+        pixmap: &mut Pixmap,
+        frame: &Frame,
+        area: (f32, f32),
+    ) -> Option<Rect> {
         let rows = self.rows(frame, area.0);
         if rows.is_empty() {
-            return;
+            return None;
         }
         if frame.status.line().is_none() {
             let size = self.messages.size_of(&rows);
-            if let Some(rect) = input_spot(frame, &self.messages.style, size, None, area) {
-                let rect = self.shaken(rect);
-                self.messages.draw(pixmap, rect, &rows, None);
-            }
-            return;
+            let spot = input_spot(frame, &self.messages.style, size, None, area)?;
+            self.messages.draw(pixmap, self.shaken(spot), &rows, None);
+            return Some(spot);
         }
         let (line, messages) = rows.split_at(1);
         // The message, a match count or the legend, gets a box of its own,
         // and the input box keeps its size and place.
         let message = (!messages.is_empty()).then(|| self.messages.size_of(messages));
-        let Some(input) = self.paint_input_box(pixmap, frame, area, line, message) else {
-            return;
+        let input = self.paint_input_box(pixmap, frame, area, line, message)?;
+        let Some(size) = message else {
+            return Some(input);
         };
-        if let Some(size) = message {
-            let rect = beside(input, size, area);
-            self.messages.draw(pixmap, rect, messages, None);
-        }
+        let rect = beside(input, size, area);
+        self.messages.draw(pixmap, rect, messages, None);
+        Rect::from_ltrb(
+            input.left().min(rect.left()),
+            input.top().min(rect.top()),
+            input.right().max(rect.right()),
+            input.bottom().max(rect.bottom()),
+        )
     }
 
     /// The input box: the dot, the armed verb as a token, what's typed in
@@ -1059,7 +1139,17 @@ impl Painter {
                 room -= used;
             }
             let shown = self.input.scrolled(&row.skip(row.verb), room.max(0.0));
+            // Just before the placeholder, as the field is empty; else
+            // just after what's typed.
+            let end = if frame.status.placeholder() {
+                x - CARET - CARET_GAP
+            } else {
+                x + self.input.width(&shown.text) + CARET_GAP
+            };
             self.input.draw_rows(pixmap, (x, top), &[shown]);
+            if self.caret {
+                self.paint_caret(pixmap, (end, top), accent);
+            }
         }
         let right = rect.right() - pad_x;
         if let Some(mark) = missed {
@@ -1232,6 +1322,16 @@ impl Painter {
         if let Some(dot) = PathBuilder::from_circle(x + DOT / 2.0, y, DOT / 2.0) {
             let scaled = Transform::from_scale(self.scale, self.scale);
             pixmap.fill_path(&dot, &paint(color), FillRule::Winding, scaled, None);
+        }
+    }
+
+    /// The insertion point, its left edge at `x`: a thin rounded bar as
+    /// tall as the line, in the mode's colour.
+    fn paint_caret(&self, pixmap: &mut Pixmap, (x, top): (f32, f32), color: Color) {
+        let bar = Rect::from_xywh(x, top, CARET, self.input.line_height);
+        if let Some(path) = bar.and_then(|bar| rounded_rect(bar, CARET / 2.0)) {
+            let scaled = Transform::from_scale(self.scale, self.scale);
+            pixmap.fill_path(&path, &paint(color), FillRule::Winding, scaled, None);
         }
     }
 
@@ -3056,6 +3156,54 @@ mod tests {
             [still[0] - 7, still[1], still[2] - 7, still[3]],
             "{still:?} -> {shaken:?}"
         );
+    }
+
+    #[test]
+    fn the_box_coming_in_is_drawn_whole_shadow_and_all() {
+        let tags = Style::default();
+        let input = crate::style::Input::new(&tags).style;
+        let mut painter =
+            Painter::new(&tags, &Marks::new(&tags), &input, &Info::default(), 2.0).unwrap();
+        let frame = Frame {
+            status: Status::idle(true, false),
+            ..Frame::default()
+        };
+        let mut rest = Pixmap::new(800, 600).unwrap();
+        painter.paint(&mut rest, &frame);
+        // Its own layer, cut to the box, at full size: as drawn at rest.
+        painter.entrance = Entrance {
+            scale: 1.0,
+            opacity: 0.999,
+        };
+        let mut layered = Pixmap::new(800, 600).unwrap();
+        painter.paint(&mut layered, &frame);
+        let near = |a: u8, b: u8| a.abs_diff(b) <= 1;
+        assert!(
+            rest.pixels()
+                .iter()
+                .zip(layered.pixels())
+                .all(|(a, b)| near(a.alpha(), b.alpha())
+                    && near(a.red(), b.red())
+                    && near(a.green(), b.green())
+                    && near(a.blue(), b.blue())),
+            "the box or its shadow was cut"
+        );
+        // Coming in, it's smaller about its centre, and fainter.
+        painter.entrance = Entrance {
+            scale: 0.9,
+            opacity: 0.5,
+        };
+        let mut coming = Pixmap::new(800, 600).unwrap();
+        painter.paint(&mut coming, &frame);
+        let [l, t, r, b] = bounds(&rest, |p| p.alpha() > 0x40);
+        let [cl, ct, cr, cb] = bounds(&coming, |p| p.alpha() > 0x20);
+        assert!(
+            cl > l && cr < r && ct > t && cb < b,
+            "{:?} in {:?}",
+            [cl, ct, cr, cb],
+            [l, t, r, b]
+        );
+        assert!((cl - l).abs_diff(r - cr) <= 2, "grown about its centre");
     }
 
     #[test]

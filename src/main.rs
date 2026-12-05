@@ -115,12 +115,16 @@ fn dispatch(cli: &Cli) -> Result<()> {
                 text: !cli.hints,
                 holding: false,
             };
-            // A run reopens when the settings change, reading them again.
+            // A run reopens when the settings change, reading them again,
+            // its input box already up.
+            let mut reopened = false;
             while let Some(socket) = toggle::start_or_stop(start.text)? {
                 let (once, fixed) = (cli.once, cli.static_mode);
-                match run::run(config()?, once, fixed, start, socket, settings.as_deref())? {
+                let settings = settings.as_deref();
+                match run::run(config()?, once, fixed, start, socket, settings, reopened)? {
                     run::Ended::Done => break,
                     run::Ended::Reopen { text } => {
+                        reopened = true;
                         start = pick::Start {
                             verb: None,
                             text,
@@ -159,7 +163,7 @@ fn dispatch(cli: &Cli) -> Result<()> {
 struct Saved;
 
 impl pick::Source for Saved {
-    fn rescan(&mut self, _: &mut dyn FnMut()) -> Result<Option<Snapshot>> {
+    fn rescan(&mut self, _: &mut pick::Waiting<'_>) -> Result<Option<Snapshot>> {
         Ok(None)
     }
 

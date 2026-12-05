@@ -164,6 +164,10 @@ pub struct Overlay {
     shake: motion::Shake,
     /// The current match's mark growing when the match moves.
     pop: motion::Pop,
+    /// The input box coming in, the first time it shows.
+    intro: motion::Intro,
+    /// The input box's blinking insertion point.
+    caret: motion::Caret,
     /// When the frame on screen was drawn: motion draws one a [`motion::FRAME`].
     drawn: Instant,
     /// The help key, named in the box's placeholder between rounds too.
@@ -303,6 +307,8 @@ impl Overlay {
             fade: motion::Fade::new(Instant::now()),
             shake: motion::Shake::default(),
             pop: motion::Pop::default(),
+            intro: motion::Intro::default(),
+            caret: motion::Caret::new(Instant::now()),
             drawn: Instant::now(),
             help: None,
         };
@@ -672,8 +678,23 @@ impl Overlay {
         let current = local.highlights.iter().find(|h| h.current);
         self.pop
             .watch(current.map(|h| h.rect.origin()), Instant::now());
-        self.frame = local;
+        self.set_frame(local);
         self.present_frame()
+    }
+
+    /// Puts up `frame`, to draw next. A new first line in the box is
+    /// typing: the caret stays on.
+    fn set_frame(&mut self, frame: Frame) {
+        if frame.status.segments != self.frame.status.segments {
+            self.caret.typed(Instant::now());
+        }
+        self.frame = frame;
+    }
+
+    /// The box shows as it is when the run starts, without coming in:
+    /// a run reopened for new settings is the same run to the user.
+    pub fn skip_intro(&mut self) {
+        self.intro.skip();
     }
 
     /// Draws the current frame, shaken or faded as it stands now.
@@ -683,6 +704,11 @@ impl Overlay {
         self.painter.pop = self.pop.grow(now).unwrap_or(0.0);
         self.fade.toward(self.state.peek.faded(now), now);
         self.painter.opacity = self.fade.at(now);
+        if !self.frame.status.segments.is_empty() {
+            self.intro.start(now);
+        }
+        self.painter.entrance = self.intro.at(now);
+        self.painter.caret = self.blinking() && self.caret.shows(now);
         self.painter.paint(&mut self.pixmap, &self.frame);
         self.drawn = now;
         self.state.present(&self.pixmap)?;
@@ -698,10 +724,43 @@ impl Overlay {
         if moving { Ok(()) } else { self.present_frame() }
     }
 
-    /// When the next frame of motion is due, while something moves.
+    /// When the next frame is due: one a [`motion::FRAME`] while something
+    /// moves, else when the caret next shows or hides.
     fn next_frame(&self, now: Instant) -> Option<Instant> {
-        let moving = self.shake.moving() || self.pop.moving() || self.fade.moving(now);
-        moving.then(|| self.drawn + motion::FRAME)
+        let moving = self.shake.moving()
+            || self.pop.moving()
+            || self.fade.moving(now)
+            || self.intro.moving();
+        let motion = moving.then(|| self.drawn + motion::FRAME);
+        let blink = self.blinking().then(|| self.caret.flips(self.drawn));
+        motion.into_iter().chain(blink).min()
+    }
+
+    /// Draws the frame that's due, if one is, while a scan keeps the run
+    /// from [`Self::next_event`]: motion goes on, and the caret blinks.
+    /// Reads what the compositor sent first, without waiting, so the
+    /// buffers it's done with come back. Says when the next frame is due;
+    /// `None` once drawing fails, and the run hears why after the scan.
+    pub fn animate(&mut self) -> Option<Instant> {
+        self.event_loop
+            .dispatch(Some(Duration::ZERO), &mut self.state)
+            .ok()?;
+        if self.redraw_due(Instant::now()) {
+            self.present_frame().ok()?;
+        }
+        self.next_frame(Instant::now())
+    }
+
+    /// Whether the frame on screen is out of date at `now`: the peek key
+    /// changed what it fades, or a frame of motion or the blink is due.
+    fn redraw_due(&self, now: Instant) -> bool {
+        self.state.peek.faded(now) != self.fade.target()
+            || self.next_frame(now).is_some_and(|due| due <= now)
+    }
+
+    /// Whether the caret blinks: the box has a line, and keys come to it.
+    fn blinking(&self) -> bool {
+        self.frame.status.line().is_some() && !matches!(self.state.grab, Grab::Released)
     }
 
     /// The input box with nothing typed, in the run's mode, saying a
@@ -737,10 +796,10 @@ impl Overlay {
         if let Some(feed) = &mut self.feed {
             feed.send(status);
         }
-        self.frame = Frame {
+        self.set_frame(Frame {
             status: status.visible(self.visible.0, self.visible.1),
             ..Frame::default()
-        };
+        });
         self.present_frame()?;
         self.new_tags();
         self.conn.flush()?;
@@ -770,9 +829,7 @@ impl Overlay {
             .dispatch(Some(Duration::ZERO), &mut self.state)?;
         loop {
             let now = Instant::now();
-            // The frame on screen is drawn again when the peek changes it.
-            let peeked = self.state.peek.faded(now) != self.fade.target();
-            if peeked || self.next_frame(now).is_some_and(|due| due <= now) {
+            if self.redraw_due(now) {
                 self.present_frame()?;
             }
             if let Some(event) = self.state.events.pop_front() {

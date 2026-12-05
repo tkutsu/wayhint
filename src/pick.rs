@@ -110,12 +110,25 @@ struct Scene<'a> {
     holding: bool,
 }
 
+/// What the drawing thread is asked to do while a scan runs on another.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Busy {
+    /// Draw the frame that's due, if one is: motion, or the caret's blink.
+    Frame,
+    /// The scan has taken long enough to say so.
+    Slow,
+}
+
+/// The drawing thread's part while a scan runs: for [`Busy::Frame`], it
+/// answers when the next frame is due.
+pub type Waiting<'a> = dyn FnMut(Busy) -> Option<Instant> + 'a;
+
 /// Where a pick's targets come from, asked again while the tags are up.
 pub trait Source {
     /// The targets as they are now, or `None` when they can't change (a
-    /// saved snapshot). A run scans its windows again, and calls `slow` if
-    /// that takes long enough to say so.
-    fn rescan(&mut self, slow: &mut dyn FnMut()) -> Result<Option<Snapshot>>;
+    /// saved snapshot). A run scans its windows again, with `busy` keeping
+    /// the overlay drawn meanwhile.
+    fn rescan(&mut self, busy: &mut Waiting<'_>) -> Result<Option<Snapshot>>;
     /// Drops the lines of an opened block that another window covers or
     /// the monitor cuts off.
     fn keep(&self, opened: &mut Snapshot);
@@ -290,12 +303,16 @@ pub fn pick(
                 busy
             });
             let mut slowed = false;
-            let mut slow = || {
-                if let Some(busy) = &busy {
-                    slowed = overlay.update(busy).is_ok();
+            let mut waiting = |now: Busy| match now {
+                Busy::Frame => overlay.animate(),
+                Busy::Slow => {
+                    if let Some(busy) = &busy {
+                        slowed = overlay.update(busy).is_ok();
+                    }
+                    None
                 }
             };
-            let refresh = rescan(config, shown, &mut selector, source, &mut slow)?;
+            let refresh = rescan(config, shown, &mut selector, source, &mut waiting)?;
             // A source that can't change has nothing to scroll.
             let Some(refresh) = refresh else {
                 continue;
@@ -476,9 +493,9 @@ fn rescan(
     shown: &mut Snapshot,
     selector: &mut Selector,
     source: &mut dyn Source,
-    slow: &mut dyn FnMut(),
+    busy: &mut Waiting<'_>,
 ) -> Result<Option<Refresh>> {
-    let Some(mut fresh) = source.rescan(slow)? else {
+    let Some(mut fresh) = source.rescan(busy)? else {
         return Ok(None);
     };
     if config.hint_skip_findable {
@@ -722,8 +739,13 @@ pub fn moved(at: Point, by: Point, screens: &[Rect]) -> Point {
 mod tests {
     use super::*;
 
+    /// Nothing to draw while a test scans.
+    fn waiting(_: Busy) -> Option<Instant> {
+        None
+    }
+
     impl Source for Snapshot {
-        fn rescan(&mut self, _: &mut dyn FnMut()) -> Result<Option<Snapshot>> {
+        fn rescan(&mut self, _: &mut Waiting<'_>) -> Result<Option<Snapshot>> {
             Ok(Some(self.clone()))
         }
 
@@ -809,7 +831,7 @@ mod tests {
         fresh.targets[1].visible.x += 1;
         fresh.targets[1].hit.x += 1;
         assert_eq!(
-            rescan(&config, &mut shown, &mut selector, &mut fresh, &mut || {}).unwrap(),
+            rescan(&config, &mut shown, &mut selector, &mut fresh, &mut waiting).unwrap(),
             Some(Refresh::Redraw),
             "a redraw must keep queued keys and presses awaiting release"
         );
@@ -824,12 +846,12 @@ mod tests {
         let mut fresh = shown.clone();
         fresh.obstacles.push(Rect::new(200, 200, 20, 20));
         assert_eq!(
-            rescan(&config, &mut shown, &mut selector, &mut fresh, &mut || {}).unwrap(),
+            rescan(&config, &mut shown, &mut selector, &mut fresh, &mut waiting).unwrap(),
             Some(Refresh::Redraw)
         );
         fresh.targets.reverse();
         assert_eq!(
-            rescan(&config, &mut shown, &mut selector, &mut fresh, &mut || {}).unwrap(),
+            rescan(&config, &mut shown, &mut selector, &mut fresh, &mut waiting).unwrap(),
             Some(Refresh::Redraw)
         );
         assert_eq!(selector.typed(), [0]);
@@ -838,7 +860,7 @@ mod tests {
             Step::Picked { index: 1, .. }
         ));
         assert_eq!(
-            rescan(&config, &mut shown, &mut selector, &mut fresh, &mut || {}).unwrap(),
+            rescan(&config, &mut shown, &mut selector, &mut fresh, &mut waiting).unwrap(),
             Some(Refresh::Unchanged)
         );
     }
@@ -862,7 +884,7 @@ mod tests {
         late.object.as_mut().unwrap().path = "/late".into();
         fresh.targets.push(late);
         assert_eq!(
-            rescan(&config, &mut shown, &mut selector, &mut fresh, &mut || {}).unwrap(),
+            rescan(&config, &mut shown, &mut selector, &mut fresh, &mut waiting).unwrap(),
             Some(Refresh::Redraw),
             "a gate reset here drops every key pressed during the scan"
         );
@@ -875,7 +897,7 @@ mod tests {
             let mut fresh = shown.clone();
             change(&mut fresh);
             assert_eq!(
-                rescan(&config, &mut shown, &mut selector, &mut fresh, &mut || {}).unwrap(),
+                rescan(&config, &mut shown, &mut selector, &mut fresh, &mut waiting).unwrap(),
                 Some(Refresh::Retag)
             );
         };
@@ -903,12 +925,12 @@ mod tests {
             target.hit = target.hit.offset(by);
         }
         assert_eq!(
-            rescan(&config, &mut shown, &mut selector, &mut fresh, &mut || {}).unwrap(),
+            rescan(&config, &mut shown, &mut selector, &mut fresh, &mut waiting).unwrap(),
             Some(Refresh::Redraw)
         );
         fresh.windows[0].window.address = "0x2".into();
         assert_eq!(
-            rescan(&config, &mut shown, &mut selector, &mut fresh, &mut || {}).unwrap(),
+            rescan(&config, &mut shown, &mut selector, &mut fresh, &mut waiting).unwrap(),
             Some(Refresh::Retag)
         );
     }

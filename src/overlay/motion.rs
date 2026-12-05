@@ -1,14 +1,15 @@
-//! The overlay's motion: the input box's shake, the peek's fade and the
-//! current match's pop. Each is a pure function of time that settles
-//! within a fraction of a second, so the overlay is never busy drawing
-//! for long, and each holds still once it's at rest.
+//! The overlay's motion: the input box's entrance and shake, the peek's
+//! fade, the current match's pop and the caret's blink. Each is a pure
+//! function of time. All but the caret settle within a fraction of a
+//! second; the caret changes twice a second, so the overlay is never busy
+//! drawing for long, and holds still once all is at rest.
 
 use std::{
     f32::consts::{PI, TAU},
     time::{Duration, Instant},
 };
 
-use super::draw::{Faded, Opacity};
+use super::draw::{Entrance, Faded, Opacity};
 use crate::geometry::Point;
 
 /// The time between a motion's frames: about one a refresh.
@@ -222,12 +223,161 @@ impl Pop {
     }
 }
 
+/// How long the input box takes to come in, and to become opaque: it
+/// reads before it has finished growing.
+const INTRO: Duration = Duration::from_millis(320);
+const INTRO_FADE: Duration = Duration::from_millis(180);
+/// How big the box starts, of its size.
+const INTRO_SCALE: f32 = 0.95;
+/// The spring it grows on, in the terms SwiftUI gives one: how long a
+/// swing takes, in s, and how much of the bounce is damped away. This one
+/// lands without a bounce you can see.
+const INTRO_RESPONSE: f32 = 0.3;
+const INTRO_DAMPING: f32 = 0.75;
+
+/// The input box coming in as a run starts:
+/// fading in while it grows the last few percent to its size. Once only:
+/// the box stays up between rounds, and a run reopened for new settings
+/// skips it.
+#[derive(Debug, Default)]
+pub struct Intro {
+    since: Option<Instant>,
+    over: bool,
+}
+
+impl Intro {
+    /// No entrance: the box shows as it is.
+    pub fn skip(&mut self) {
+        self.over = true;
+    }
+
+    /// The box shows for the first time.
+    pub fn start(&mut self, now: Instant) {
+        if !self.over {
+            self.over = true;
+            self.since = Some(now);
+        }
+    }
+
+    /// How far in the box has come at `now`.
+    pub fn at(&mut self, now: Instant) -> Entrance {
+        let Some(since) = self.since else {
+            return Entrance::REST;
+        };
+        let elapsed = now.saturating_duration_since(since);
+        if elapsed >= INTRO {
+            self.since = None;
+            return Entrance::REST;
+        }
+        let t = elapsed.as_secs_f32();
+        let faded = (t / INTRO_FADE.as_secs_f32()).min(1.0);
+        Entrance {
+            scale: INTRO_SCALE + (1.0 - INTRO_SCALE) * settle(t),
+            opacity: 1.0 - (1.0 - faded).powi(3),
+        }
+    }
+
+    pub fn moving(&self) -> bool {
+        self.since.is_some()
+    }
+}
+
+/// A damped spring's way from 0 to 1, `t` s after it's let go.
+fn settle(t: f32) -> f32 {
+    let natural = TAU / INTRO_RESPONSE;
+    let decay = INTRO_DAMPING * natural;
+    let damped = natural * (1.0 - INTRO_DAMPING * INTRO_DAMPING).sqrt();
+    1.0 - (-decay * t).exp() * ((damped * t).cos() + decay / damped * (damped * t).sin())
+}
+
+/// How long the caret shows, and then hides, as it blinks: half a
+/// second each way.
+const BLINK: Duration = Duration::from_millis(500);
+
+/// The input box's insertion point, which says the keys come here: solid
+/// while typing, blinking once the keys stop, on and off with no fade
+/// between.
+#[derive(Debug)]
+pub struct Caret {
+    /// The last key typed: the blink starts over, shown, from there.
+    since: Instant,
+}
+
+impl Caret {
+    pub fn new(now: Instant) -> Self {
+        Self { since: now }
+    }
+
+    /// Something was typed: solid again for a while.
+    pub fn typed(&mut self, now: Instant) {
+        self.since = now;
+    }
+
+    /// Whether it shows at `now`.
+    pub fn shows(&self, now: Instant) -> bool {
+        self.blinks(now).is_multiple_of(2)
+    }
+
+    /// When it next shows or hides.
+    pub fn flips(&self, now: Instant) -> Instant {
+        self.since + BLINK * (self.blinks(now) + 1)
+    }
+
+    /// How many half-blinks have gone by at `now`.
+    fn blinks(&self, now: Instant) -> u32 {
+        let elapsed = now.saturating_duration_since(self.since);
+        u32::try_from(elapsed.as_millis() / BLINK.as_millis()).unwrap_or(u32::MAX - 1)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
 
     fn ms(n: u64) -> Duration {
         Duration::from_millis(n)
+    }
+
+    #[test]
+    fn the_box_comes_in_once_growing_and_fading_in() {
+        let start = Instant::now();
+        let mut intro = Intro::default();
+        intro.start(start);
+        let first = intro.at(start);
+        assert!((first.scale - INTRO_SCALE).abs() < 1e-3 && first.opacity == 0.0);
+        let mid = intro.at(start + ms(90));
+        assert!(mid.scale > 0.97 && mid.scale < 1.0, "{mid:?}");
+        assert!(mid.opacity > 0.5 && mid.opacity < 1.0, "{mid:?}");
+        let late = intro.at(start + ms(300));
+        assert!(
+            (late.scale - 1.0).abs() < 0.002 && (late.opacity - 1.0).abs() < 1e-6,
+            "{late:?}"
+        );
+        assert_eq!(intro.at(start + ms(320)), Entrance::REST);
+        assert!(!intro.moving());
+        intro.start(start + ms(400));
+        assert!(!intro.moving(), "once only");
+    }
+
+    #[test]
+    fn a_skipped_intro_never_starts() {
+        let mut intro = Intro::default();
+        intro.skip();
+        intro.start(Instant::now());
+        assert!(!intro.moving());
+        assert_eq!(intro.at(Instant::now()), Entrance::REST);
+    }
+
+    #[test]
+    fn the_caret_stays_on_while_typing_and_blinks_after() {
+        let start = Instant::now();
+        let mut caret = Caret::new(start);
+        assert!(caret.shows(start + ms(499)));
+        assert!(!caret.shows(start + ms(500)));
+        assert!(caret.shows(start + ms(1000)));
+        assert_eq!(caret.flips(start + ms(700)), start + ms(1000));
+        caret.typed(start + ms(700));
+        assert!(caret.shows(start + ms(1100)), "a key starts it over, shown");
     }
 
     #[test]

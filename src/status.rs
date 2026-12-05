@@ -277,6 +277,13 @@ impl Status {
         Some((text, dimmed))
     }
 
+    /// Whether the first line is the placeholder: nothing typed or armed.
+    pub fn placeholder(&self) -> bool {
+        self.segments
+            .iter()
+            .any(|s| matches!(s.role, Role::Placeholder))
+    }
+
     /// How many of the first line's leading characters name the armed
     /// verb, or [`RELEASE`] while a hold is down: drawn as a token.
     pub fn verb_len(&self) -> usize {

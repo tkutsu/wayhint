@@ -69,7 +69,7 @@ use crate::{
     geometry::{Point, Rect},
     keyboard::Keyboard,
     overlay::{Frame, Overlay},
-    pick::{self, Pick, Start, moved},
+    pick::{self, Busy, Pick, Start, Waiting, moved},
     pointer::Pointer,
     search::Chosen,
     settings,
@@ -147,7 +147,8 @@ enum Done {
 }
 
 /// The run: `start` says how its picks start (`--verb` the first, text
-/// mode or `--hints` every one); static mode never scans again.
+/// mode or `--hints` every one); static mode never scans again. A run
+/// `reopened` for new settings shows its input box without the entrance.
 pub fn run(
     mut config: Config,
     once: bool,
@@ -155,6 +156,7 @@ pub fn run(
     start: Start,
     toggle: std::os::unix::net::UnixDatagram,
     settings: Option<&Path>,
+    reopened: bool,
 ) -> Result<Ended> {
     let return_to = if config.restore_on_exit {
         Some(desktop::cursor().context("saving the cursor position for exit")?)
@@ -182,6 +184,9 @@ pub fn run(
         &config.info,
         monitor,
     )?;
+    if reopened {
+        overlay.skip_intro();
+    }
     overlay.set_keys(&config.verbs);
     overlay.listen_for_toggle(toggle, &config.verbs, start.text)?;
     overlay.start_feed();
@@ -284,13 +289,19 @@ impl Session {
             // A copy: the overlay is lent to the pick while blocks open.
             let monitor = &self.overlay.monitor().clone();
             let overlay = &mut self.overlay;
-            let mut slow = || say_scanning(overlay, config, holding);
+            let mut busy = |now: Busy| match now {
+                Busy::Frame => overlay.animate(),
+                Busy::Slow => {
+                    say_scanning(overlay, config, holding);
+                    None
+                }
+            };
             let mut scans = Scans::new(
                 &mut self.desktop,
                 &mut self.warned,
                 monitor,
                 config,
-                &mut slow,
+                &mut busy,
             )?;
 
             // `take` hands `--verb` to the first pick only, so later
@@ -647,18 +658,18 @@ struct Scans<'a> {
 }
 
 impl<'a> Scans<'a> {
-    /// Scans the windows `monitor` shows, calling `slow` if that takes a
-    /// while. The windows' pictures and objects are read afresh, and the
-    /// refreshes reuse them.
+    /// Scans the windows `monitor` shows, with `busy` keeping the overlay
+    /// drawn meanwhile. The windows' pictures and objects are read afresh,
+    /// and the refreshes reuse them.
     fn new(
         desktop: &'a mut Desktop,
         warned: &'a mut HashSet<String>,
         monitor: &'a Monitor,
         config: &'a Config,
-        slow: &mut dyn FnMut(),
+        busy: &mut Waiting<'_>,
     ) -> Result<Self> {
         desktop.new_round();
-        let (stack, latest) = scan(desktop, warned, monitor, config, slow)?;
+        let (stack, latest) = scan(desktop, warned, monitor, config, busy)?;
         Ok(Self {
             desktop,
             warned,
@@ -671,9 +682,9 @@ impl<'a> Scans<'a> {
 }
 
 impl pick::Source for Scans<'_> {
-    fn rescan(&mut self, slow: &mut dyn FnMut()) -> Result<Option<Snapshot>> {
+    fn rescan(&mut self, busy: &mut Waiting<'_>) -> Result<Option<Snapshot>> {
         (self.stack, self.latest) =
-            scan(self.desktop, self.warned, self.monitor, self.config, slow)?;
+            scan(self.desktop, self.warned, self.monitor, self.config, busy)?;
         Ok(Some(self.latest.clone()))
     }
 
@@ -773,7 +784,7 @@ fn scan(
     warned: &mut HashSet<String>,
     monitor: &Monitor,
     config: &Config,
-    slow: &mut dyn FnMut(),
+    busy: &mut Waiting<'_>,
 ) -> Result<(Stack, Snapshot)> {
     let started = Instant::now();
     let (stack, (scanned, unread)) = noticed(
@@ -782,7 +793,7 @@ fn scan(
             let scan = desktop.scan(&stack, monitor, &config.scan);
             anyhow::Ok((stack, scan))
         },
-        slow,
+        busy,
     )?;
     for message in report(&scanned, &unread, warned) {
         desktop::log(&message);
@@ -816,10 +827,11 @@ fn say_scanning(overlay: &mut Overlay, config: &Config, holding: bool) {
     }
 }
 
-/// Does `work` on a thread of its own and hands back what it made, calling
-/// `slow` if it's still at it after `SLOW`: the thread that draws is free
-/// to say so meanwhile. A panic in `work` goes on here.
-fn noticed<T: Send>(work: impl FnOnce() -> T + Send, slow: &mut dyn FnMut()) -> T {
+/// Does `work` on a thread of its own and hands back what it made. The
+/// thread that draws stays `busy` meanwhile: it draws each frame as it
+/// comes due, so motion and the caret go on, and says so if `work` is
+/// still at it after `SLOW`. A panic in `work` goes on here.
+fn noticed<T: Send>(work: impl FnOnce() -> T + Send, busy: &mut Waiting<'_>) -> T {
     thread::scope(|scope| {
         let (done, finished) = mpsc::channel();
         let worker = scope.spawn(move || {
@@ -827,8 +839,20 @@ fn noticed<T: Send>(work: impl FnOnce() -> T + Send, slow: &mut dyn FnMut()) -> 
             let _ = done.send(());
             made
         });
-        if finished.recv_timeout(SLOW) == Err(RecvTimeoutError::Timeout) {
-            slow();
+        let mut slow = Some(Instant::now() + SLOW);
+        loop {
+            let wake = busy(Busy::Frame).into_iter().chain(slow).min();
+            let finished = match wake {
+                Some(at) => finished.recv_timeout(at.saturating_duration_since(Instant::now())),
+                None => finished.recv().map_err(|_| RecvTimeoutError::Disconnected),
+            };
+            if finished != Err(RecvTimeoutError::Timeout) {
+                break;
+            }
+            if slow.is_some_and(|at| at <= Instant::now()) {
+                slow = None;
+                busy(Busy::Slow);
+            }
         }
         worker
             .join()
