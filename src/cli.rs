@@ -11,12 +11,12 @@ use crate::{action::Action, geometry::Point, pixels::Detector};
 /// Keyboard hints for everything clickable on a Wayland desktop.
 ///
 /// With no command: type text you see on the focused monitor and Enter
-/// clicks it, or press Tab for a tag on every control; then keep going
+/// clicks it, or press Tab for a hint on every control; then keep going
 /// until the configured close key (Esc by default).
 #[derive(Debug, Parser)]
 #[command(version, about, long_about)]
 pub struct Cli {
-    /// Exit after one click instead of tagging the windows again
+    /// Exit after one click instead of scanning the windows again
     #[arg(long)]
     pub once: bool,
 
@@ -24,11 +24,11 @@ pub struct Cli {
     #[arg(long = "static")]
     pub static_mode: bool,
 
-    /// Arm a verb for the first tag, as if its key were typed first
+    /// Arm an action for the first hint, as if its key were typed first
     #[arg(long, value_name = "ACTION")]
     pub verb: Option<Action>,
 
-    /// Start in hint mode, a tag on every control; Tab goes to find mode
+    /// Start in hint mode, a hint on every control; Tab goes to find mode
     #[arg(long)]
     pub hints: bool,
 
@@ -68,7 +68,7 @@ pub enum Command {
     },
     /// Open the settings window, or bring it forward if it's open
     Settings,
-    /// Show a saved snapshot's tags and print the one you pick; clicks nothing
+    /// Show a saved snapshot's hints and print the one you pick; clicks nothing
     #[command(hide = true)]
     Overlay {
         /// A snapshot written by `wayhint dump`
@@ -95,7 +95,7 @@ pub struct Dump {
     /// Only the focused window and its monitor, no scan
     #[arg(long, conflicts_with_all = ["raw", "explain"])]
     pub window: bool,
-    /// Every surface on the focused monitor, bottom to top, with its tags
+    /// Every surface on the focused monitor, bottom to top, with its hints
     #[arg(long, conflicts_with_all = ["window", "raw", "explain", "address"])]
     pub surfaces: bool,
     /// Every node the scan read, before filtering (the filter tests' fixtures)
@@ -104,7 +104,7 @@ pub struct Dump {
     /// Also list what was dropped, and why
     #[arg(long)]
     pub explain: bool,
-    /// Tag the window from its pixels, as if it had no accessibility tree
+    /// Find the window's targets in its pixels, as if it had no accessibility tree
     #[arg(
         long,
         value_name = "DETECTOR",
@@ -113,7 +113,7 @@ pub struct Dump {
         conflicts_with_all = ["window", "raw", "explain"]
     )]
     pub pixels: Option<Detector>,
-    /// Also read the window's text as text mode does, and where QUERY is in it
+    /// Also read the window's text as find mode does, and where QUERY is in it
     #[arg(
         long,
         value_name = "QUERY",

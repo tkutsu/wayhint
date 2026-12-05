@@ -233,7 +233,7 @@ fn overlay_from(config: &Config, path: &Path) -> Result<()> {
     )?;
     overlay.set_keys(&config.verbs);
     eprintln!(
-        "wayhint: {} tags, keys through the {}; Esc leaves",
+        "wayhint: {} hints, keys through the {}; Esc leaves",
         snapshot.targets.len(),
         overlay.keyboard_mode()
     );

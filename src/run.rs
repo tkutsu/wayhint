@@ -192,7 +192,7 @@ pub fn run(
     overlay.start_feed();
     if let Err(e) = overlay.follow_workspaces() {
         desktop::warn(&format!(
-            "wayhint: the tags won't follow workspace changes: {e:#}"
+            "wayhint: the hints won't follow workspace changes: {e:#}"
         ));
     }
     if let Some(Err(e)) = settings.map(|path| overlay.watch_config(path)) {
@@ -207,7 +207,7 @@ pub fn run(
     }
     let mut desktop = Desktop::connect()?;
     if let Err(e) = desktop.watch_menus() {
-        desktop::log(&format!("wayhint: menus won't get tags: {e:#}"));
+        desktop::log(&format!("wayhint: menus won't get hints: {e:#}"));
     }
     let mut session = Session {
         overlay,
@@ -878,7 +878,7 @@ fn report(snapshot: &Snapshot, unread: &[Unread], warned: &mut HashSet<String>) 
     });
     let unread = unread
         .iter()
-        .map(|e| (e.app.clone(), format!("no tags in {:#}", e.error)));
+        .map(|e| (e.app.clone(), format!("can't read {:#}", e.error)));
     let messages = group_warnings(unread.chain(incomplete), warned);
     for scanned in snapshot.windows.iter().filter(|s| s.pixels) {
         let class = &scanned.window.class;
@@ -890,7 +890,7 @@ fn report(snapshot: &Snapshot, unread: &[Unread], warned: &mut HashSet<String>) 
                 .map(|why| format!(": {why}"))
                 .unwrap_or_default();
             desktop::log(&format!(
-                "wayhint: tags in {class} come from its pixels ({:.0} ms){why}",
+                "wayhint: hints in {class} come from its pixels ({:.0} ms){why}",
                 scanned.stats.ms
             ));
         }
@@ -966,7 +966,7 @@ mod tests {
                 ),
                 (
                     Some("firefox".into()),
-                    "no tags in firefox: timed out".into(),
+                    "can't read firefox: timed out".into(),
                 ),
                 (
                     Some("kitty".into()),
@@ -984,7 +984,7 @@ mod tests {
             messages,
             [
                 "wayhint: no text from kitty: pid 1 has no socket\nno text from kitty: pid 2 has no socket",
-                "wayhint: no tags in firefox: timed out",
+                "wayhint: can't read firefox: timed out",
             ]
         );
         assert_eq!(
@@ -1045,7 +1045,7 @@ mod tests {
         assert_eq!(
             report(&snapshot, &unread, &mut warned),
             [
-                "wayhint: no tags in quickshell:bar: frames didn't answer\nscan of quickshell:bar incomplete (node budget); some targets may be missing",
+                "wayhint: can't read quickshell:bar: frames didn't answer\nscan of quickshell:bar incomplete (node budget); some targets may be missing",
             ]
         );
         assert_eq!(

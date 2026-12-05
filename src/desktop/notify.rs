@@ -171,11 +171,11 @@ mod tests {
             .as_nanos();
         let dir = std::env::temp_dir().join(format!("wayhint-log-{}-{id}", std::process::id()));
         let path = dir.join("wayhint.log");
-        write_log(&path, "INFO", "no tags in kitty\nscan incomplete").unwrap();
+        write_log(&path, "INFO", "can't read kitty\nscan incomplete").unwrap();
         write_log(&path, "WARN", "keyboard unavailable").unwrap();
         let text = fs::read_to_string(&path).unwrap();
         assert_eq!(text.lines().count(), 3);
-        assert!(text.contains(" INFO no tags in kitty\n"));
+        assert!(text.contains(" INFO can't read kitty\n"));
         assert!(text.contains(" INFO scan incomplete\n"));
         assert!(text.contains(" WARN keyboard unavailable\n"));
         assert_eq!(

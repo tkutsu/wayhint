@@ -59,9 +59,9 @@ const PROTOCOLS: [(&str, Mark, &str); 7] = [
     (
         "zwlr_layer_shell_v1",
         Mark::Fail,
-        "the overlay the tags are on",
+        "the overlay wayhint draws on",
     ),
-    ("xdg_wm_base", Mark::Fail, "the popup the tags are drawn on"),
+    ("xdg_wm_base", Mark::Fail, "the popup the hints are drawn on"),
     (
         "zwlr_virtual_pointer_manager_v1",
         Mark::Fail,
@@ -70,7 +70,7 @@ const PROTOCOLS: [(&str, Mark, &str); 7] = [
     (
         "zwp_input_method_manager_v2",
         Mark::Warn,
-        "reading keys without taking focus; without it an open menu closes when the tags show",
+        "reading keys without taking focus; without it an open menu closes when wayhint opens",
     ),
     (
         "zwp_virtual_keyboard_manager_v1",
@@ -80,12 +80,12 @@ const PROTOCOLS: [(&str, Mark, &str); 7] = [
     (
         PICTURES,
         Mark::Warn,
-        "pixel tags in windows with no accessibility tree",
+        "pixel hints in windows with no accessibility tree",
     ),
     (
         "wp_viewporter",
         Mark::Warn,
-        "sharp tags on a monitor with a fractional scale",
+        "sharp hints on a monitor with a fractional scale",
     ),
 ];
 

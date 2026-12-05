@@ -130,7 +130,7 @@ impl Scanner {
             anyhow::anyhow!(
                 "can't reach the accessibility bus ({e}): run \
                  `systemctl --user restart at-spi-dbus-bus.service` (from at-spi2-core), \
-                 then reopen the apps you want tagged"
+                 then reopen the apps you want hints in"
             )
         })?;
         Ok(Self {

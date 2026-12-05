@@ -147,7 +147,7 @@ impl FileInput {
         style.validate_table("input")?;
         if style.position == Position::Auto {
             bail!(
-                "[input] position: auto is for tags; give center, top, bottom, left, right or a corner"
+                "[input] position: auto is for hints; give center, top, bottom, left, right or a corner"
             );
         }
         Ok(Input {
@@ -376,7 +376,7 @@ impl Binding {
         match self {
             Self::Key(key) if !key.is_empty() => Ok(Some(key)),
             Self::Disabled(false) => Ok(None),
-            _ => bail!("[keys] {command}: give a key or false; use default_action for a bare tag"),
+            _ => bail!("[keys] {command}: give a key or false; use default_action for a hint typed alone"),
         }
     }
 }
@@ -665,7 +665,7 @@ impl Alphabet {
                 bail!("[keys.aliases] {from:?} = {to:?}: {to:?} isn't in the alphabet");
             };
             if alphabet.index_of(code).is_some() {
-                bail!("[keys.aliases] {from:?}: already a tag letter or an alias");
+                bail!("[keys.aliases] {from:?}: already a hint letter or an alias");
             }
             alphabet.aliases.push(Alias {
                 code,
@@ -775,10 +775,10 @@ impl Verbs {
         self.help.as_ref().map(|(_, label)| label.as_str())
     }
 
-    /// Hint mode's legend (see [`Self::legend_with`]): a tag picks, or a
-    /// tag and Enter without `auto_accept`.
+    /// Hint mode's legend (see [`Self::legend_with`]): a hint picks, or a
+    /// hint and Enter without `auto_accept`.
     pub fn legend(&self, auto_accept: bool) -> Message {
-        let pick = if auto_accept { "tag" } else { "tag Enter" };
+        let pick = if auto_accept { "hint" } else { "hint Enter" };
         self.legend_with(pick, &[(Icon::Move, "arrows", "Move the pointer")])
     }
 
@@ -1133,7 +1133,7 @@ fn decode_unshifted(ch: char, layout: &Layout) -> Result<KeyCode> {
     match layout.decode(ch) {
         Some(key) if !key.shift => Ok(key.code),
         Some(_) => bail!(
-            "{ch:?} needs Shift on layout {}; tag letters are unshifted keys",
+            "{ch:?} needs Shift on layout {}; hint letters are unshifted keys",
             layout.name()
         ),
         None => bail!(
@@ -1240,15 +1240,15 @@ impl Config {
         let s = &self.style;
         format!(
             "\n[hints]\n\
-             auto_accept = {}   # act as soon as a tag is complete; false waits for Enter\n\
-             window_hint = {}   # a tag to focus each window\n\
-             hide_hidden = {}   # no tags on controls the app reports fully transparent\n\
-             skip_findable = {}   # no tags on what find mode reaches by its text; fields keep theirs\n\
+             auto_accept = {}   # act as soon as a hint is complete; false waits for Enter\n\
+             window_hint = {}   # a hint to focus each window\n\
+             hide_hidden = {}   # no hints on controls the app reports fully transparent\n\
+             skip_findable = {}   # no hints on what find mode reaches by its text; fields keep theirs\n\
              font = {}   # a fontconfig pattern, as fc-match takes it\n\
              size = {}\n\
              position = \"{}\"   # on the target: auto beside it, or center, top, bottom, left, right, or a corner as top-left\n\
              offset = [{}, {}]   # px from there, right and down\n\
-             color = \"{}\"   # the tags, and the input box's dot in hint mode\n",
+             color = \"{}\"   # the hints, and the input box's dot in hint mode\n",
             self.hint_auto_accept,
             self.scan.window_hint,
             self.scan.hide_hidden,
@@ -1361,7 +1361,7 @@ impl Config {
         );
         let _ = writeln!(
             out,
-            "terminal_hint = {}   # terminal cursor/fallback tag, independent of window hints and detector",
+            "terminal_hint = {}   # terminal cursor/fallback hint, independent of window hints and detector",
             self.scan.terminal_hint
         );
         let _ = writeln!(
@@ -1377,7 +1377,7 @@ impl Config {
         let refresh = self.refresh.map_or(0, |every| every.as_millis());
         let _ = write!(
             out,
-            "\n[scan]\nrefresh_ms = {refresh}   # ms the tags stay up before a rescan, doubling up to 2 s while nothing changes; 0 for only after a click\n"
+            "\n[scan]\nrefresh_ms = {refresh}   # ms the hints stay up before a rescan, doubling up to 2 s while nothing changes; 0 for only after a click\n"
         );
         let _ = writeln!(
             out,
@@ -1417,7 +1417,7 @@ impl Config {
                 let _ = writeln!(out, "{name} = {}   # {about}", quote(label));
             } else if let Some((_, label)) = self.verbs.unbound.iter().find(|v| v.0 == action) {
                 let why = if is_verb_key(label) {
-                    "is one of your tag letters or another command's key"
+                    "is one of your hint letters or another command's key"
                 } else {
                     "is not a symbol on this layout; choose a capital, a symbol or a named key"
                 };
@@ -1438,7 +1438,7 @@ impl Config {
         out.push_str(&self.verbs.render_commands());
         let _ = writeln!(
             out,
-            "close = {}   # leave wayhint, from tags or text mode",
+            "close = {}   # leave wayhint, from hint or find mode",
             quote(&self.verbs.close.1)
         );
         if !self.alphabet.aliases.is_empty() {
@@ -2082,7 +2082,7 @@ mod tests {
             "{:#}",
             Config::parse("[input]\nposition = \"auto\"", &us()).unwrap_err()
         );
-        assert!(err.contains("[input] position: auto is for tags"), "{err}");
+        assert!(err.contains("[input] position: auto is for hints"), "{err}");
     }
 
     #[test]
@@ -2169,7 +2169,7 @@ mod tests {
             "{:#}",
             Config::parse("[input]\nposition = \"auto\"", &us()).unwrap_err()
         );
-        assert!(err.contains("auto is for tags"), "{err}");
+        assert!(err.contains("auto is for hints"), "{err}");
     }
 
     #[test]
@@ -2393,8 +2393,8 @@ mod tests {
         assert!(rendered.contains("# help has no key"), "{rendered}");
         assert_eq!(Config::parse(&rendered, &us()).unwrap().verbs, taken.verbs);
         let legend = config.verbs.legend(true).text;
-        assert!(legend.starts_with("Left click\ttag\n"), "{legend}");
-        assert!(legend.contains("Right click\tR tag"), "{legend}");
+        assert!(legend.starts_with("Left click\thint\n"), "{legend}");
+        assert!(legend.contains("Right click\tR hint"), "{legend}");
     }
 
     #[test]

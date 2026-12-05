@@ -7,9 +7,9 @@
 # Keys use their positions in your keyboard's first layout.
 # The alphabet is ordered from easiest to press to hardest.
 # alphabet = "ehatincsulodypmgfxwbvqkzj"  # Hint letters, ordered from easiest to hardest to press. Default: "ehatincsulodypmgfxwbvqkzj".
-# default_action = "left"  # Action for a bare tag or Enter with nothing typed. Default: "left".
+# default_action = "left"  # Action for a hint typed alone, or Enter with nothing typed. Default: "left".
 # Shortcut values are a key or false (disabled). Omit to use the default.
-# Verbs, repeat, help and settings accept capitals, symbols or named keys. Shift belongs to the key.
+# Actions, repeat, help and settings accept capitals, symbols or named keys. Shift belongs to the key.
 # Space is available as a named key, for example: hover = "Space".
 # left = false  # Left-click shortcut; false disables this shortcut. Default: false.
 # right = "R"  # Right-click shortcut. Default: "R".
@@ -20,28 +20,28 @@
 # forward = "F"  # Mouse forward-button shortcut. Default: "F".
 # scroll_up = "PageUp"  # Scroll the focused window up immediately by pointer.scroll_steps notches; held, it keeps scrolling. Default: "PageUp".
 # scroll_down = "PageDown"  # Scroll the focused window down immediately by pointer.scroll_steps notches; held, it keeps scrolling. Default: "PageDown".
-# hold = "H"  # Hold the mouse button; the next tag or Enter releases it on that target. Default: "H".
+# hold = "H"  # Hold the mouse button; the next hint or Enter releases it on that target. Default: "H".
 # repeat = "Space"  # Repeat the last command on its target; false disables the shortcut. Default: "Space".
 # help = "?"  # Show available keys and their actions. Default: "?".
-# peek = "P"  # Hold to fade the input box, and after a second the tags, to see what's under them; tags still work meanwhile. Default: "P".
+# peek = "P"  # Hold to fade the input box, and after a second the hints, to see what's under them; hints still work meanwhile. Default: "P".
 # settings = "/"  # Close Wayhint and open the settings window. Default: "/".
 # close = "Esc"  # Exit Wayhint; cannot be disabled and can override a built-in key. Default: "Esc".
 
-# Optional alternate keys for tag letters: "key" = "letter". Default: no aliases.
+# Optional alternate keys for hint letters: "key" = "letter". Default: no aliases.
 # [keys.aliases]
 # ";" = "c"  # Example: use ; as an alternate key for c. Default: no aliases.
 
 [hints]
-# Hint mode: a tag on every control.
-# auto_accept = true  # Act as soon as a tag is complete; false waits for Enter. Default: true.
-# window_hint = true  # Add a window-focus tag without an arrow; hide it while a verb is armed. Default: true.
+# Hint mode: a hint on every control.
+# auto_accept = true  # Act as soon as a hint is complete; false waits for Enter. Default: true.
+# window_hint = true  # Add a window-focus hint without an arrow; hide it while an action is armed. Default: true.
 # hide_hidden = true  # Omit fully transparent controls when the app reports opacity; keep unknowns. Default: true.
-# skip_findable = false  # Omit controls find mode reaches by their text; text fields keep their tags. Default: false.
-# font = "sans-serif:bold"  # Fontconfig pattern for the tags and the input box. Default: "sans-serif:bold".
-# size = 11  # Tag text size. Default: 11.
-# position = "auto"  # Place tags beside targets with auto, or at center, an edge or a corner. Default: "auto".
-# offset = [0, 0]  # Move tags from their anchor by [right, down]. Default: [0, 0].
-# color = "#ffd60aff"  # Hint mode's colour: the tags and the input box's mode dot. Default: "#ffd60aff".
+# skip_findable = false  # Omit controls find mode reaches by their text; text fields keep their hints. Default: false.
+# font = "sans-serif:bold"  # Fontconfig pattern for the hints and the input box. Default: "sans-serif:bold".
+# size = 11  # Hint text size. Default: 11.
+# position = "auto"  # Place hints beside targets with auto, or at center, an edge or a corner. Default: "auto".
+# offset = [0, 0]  # Move hints from their anchor by [right, down]. Default: [0, 0].
+# color = "#ffd60aff"  # Hint mode's colour: the hints and the input box's mode dot. Default: "#ffd60aff".
 
 [words]
 # Find mode: type text you see.
@@ -72,7 +72,7 @@
 
 [pixels]
 # detector = "full"  # Pixel detection: full, fast for slower CPUs, or off. Default: "full".
-# terminal_hint = false  # Add a terminal cursor or fallback tag, independently of window hints and detector. Default: false.
+# terminal_hint = false  # Add a terminal cursor or fallback hint, independently of window hints and detector. Default: false.
 # terminal_processes = ["kitty", "foot", "footclient", "alacritty", "ghostty", "com.mitchellh.ghostty", "wezterm", "wezterm-gui", "org.wezfurlong.wezterm", "xterm"]  # Terminal process names; replaces the built-in list, and [] disables detection. Default: ["kitty", "foot", "footclient", "alacritty", "ghostty", "com.mitchellh.ghostty", "wezterm", "wezterm-gui", "org.wezfurlong.wezterm", "xterm"].
 # Setting terminal_processes replaces the list; [] disables terminal detection.
 

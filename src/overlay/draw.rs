@@ -3261,7 +3261,7 @@ mod tests {
     fn the_legend_opens_beside_the_input_box_without_moving_it() {
         let tags = Style::default();
         let input = crate::style::Input::new(&tags).style;
-        let help = Message::new(Notice::Help, "Left click\ttag\nClose\tEsc");
+        let help = Message::new(Notice::Help, "Left click\thint\nClose\tEsc");
         for (position, above) in [(Position::Bottom, true), (Position::Top, false)] {
             let input = Style {
                 position,

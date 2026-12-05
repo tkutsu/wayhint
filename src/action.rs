@@ -83,7 +83,7 @@ impl Action {
             Self::ScrollDown => {
                 "scroll the focused window down immediately, [pointer] scroll_steps notches; held, it keeps going"
             }
-            Self::Hold => "press and keep down; the next tag or Enter lets go there",
+            Self::Hold => "press and keep down; the next hint or Enter lets go there",
         }
     }
 

@@ -135,7 +135,7 @@ fn need(place: Place) -> String {
     match place {
         Place::Env(name) => format!("{name}=1 in {}'s environment", compositor()),
         Place::Flag(file) => format!("{FLAG} in ~/.config/{file}"),
-        Place::Kitty => "remote control in kitty.conf, which text mode reads kitty through".into(),
+        Place::Kitty => "remote control in kitty.conf, which find mode reads kitty through".into(),
     }
 }
 
@@ -190,7 +190,7 @@ pub fn fix(id: &str) -> Result<String> {
             let lines = missing.join("\n");
             (
                 file,
-                format!("\n# For wayhint: text mode reads kitty through this\n{lines}"),
+                format!("\n# For wayhint: find mode reads kitty through this\n{lines}"),
             )
         }
     };
@@ -281,7 +281,7 @@ fn judge(window: &Window, bus: Option<&BusApps>, settings: &[Setting], pixels: b
     let fallback = if pixels {
         "wayhint reads its pixels"
     } else {
-        "it gets no tags"
+        "it gets no hints"
     };
     let unread = |why: &str| app(State::Pixels, &format!("{why}: {fallback}"), None);
     let done = |id| settings.iter().any(|s| s.id == id && s.done);

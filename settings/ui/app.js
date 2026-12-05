@@ -21,19 +21,19 @@ const P9_NAMES = ['Top left', 'Top', 'Top right', 'Left', 'Centre', 'Right', 'Bo
 
 // [config key, label, word under its key in the keyboard preview, default, tooltip]
 const VERBS = [
-  ['left', 'Left click', '', false, 'Press it, then type a tag, to left-click there.'],
-  ['right', 'Right click', 'right', 'R', 'Press it, then type a tag, to right-click there.'],
-  ['middle', 'Middle click', 'middle', 'M', 'Press it, then type a tag, to middle-click there.'],
-  ['double', 'Double click', 'double', 'D', 'Press it, then type a tag, to double-click there.'],
-  ['hover', 'Hover', 'hover', 'O', 'Press it, then type a tag, to move the pointer there without clicking.'],
-  ['back', 'Back', 'back', 'B', 'Press it, then type a tag, to send the mouse’s Back button there.'],
-  ['forward', 'Forward', 'fwd', 'F', 'Press it, then type a tag, to send the mouse’s Forward button there.'],
+  ['left', 'Left click', '', false, 'Press it, then type a hint, to left-click there.'],
+  ['right', 'Right click', 'right', 'R', 'Press it, then type a hint, to right-click there.'],
+  ['middle', 'Middle click', 'middle', 'M', 'Press it, then type a hint, to middle-click there.'],
+  ['double', 'Double click', 'double', 'D', 'Press it, then type a hint, to double-click there.'],
+  ['hover', 'Hover', 'hover', 'O', 'Press it, then type a hint, to move the pointer there without clicking.'],
+  ['back', 'Back', 'back', 'B', 'Press it, then type a hint, to send the mouse’s Back button there.'],
+  ['forward', 'Forward', 'fwd', 'F', 'Press it, then type a hint, to send the mouse’s Forward button there.'],
   ['scroll_up', 'Scroll up', 'scroll', 'PageUp', 'Scrolls the window under the pointer up. Hold it to keep scrolling.'],
   ['scroll_down', 'Scroll down', 'scroll', 'PageDown', 'Scrolls the window under the pointer down. Hold it to keep scrolling.'],
-  ['hold', 'Hold button', 'hold', 'H', 'Presses a button and keeps it down: the next tag releases it there. Use it to drag.'],
+  ['hold', 'Hold button', 'hold', 'H', 'Presses a button and keeps it down: the next hint releases it there. Use it to drag.'],
   ['repeat', 'Repeat last', 'repeat', 'Space', 'Does the last action again, on the same spot.'],
   ['help', 'Actions', 'actions', '?', 'Lists every action and its key while Wayhint is open.'],
-  ['peek', 'Peek', 'peek', 'P', 'Hold it to fade the input box, and after a second the tags, to see what’s under them.'],
+  ['peek', 'Peek', 'peek', 'P', 'Hold it to fade the input box, and after a second the hints, to see what’s under them.'],
   ['settings', 'Settings', 'settings', '/', 'Opens this window while Wayhint is open.'],
   ['close', 'Close', 'close', 'Esc', 'Closes Wayhint without doing anything.'],
 ];
@@ -51,36 +51,36 @@ const ICONS = {
 // The panes. Each row's `d` is a fallback: the defaults file wins; `tip`
 // is what hovering over its control explains.
 const SECTIONS = [
-{id: 'a11y', name: 'Accessibility', tile: '#007aff', desc: 'Apps that share their controls get exact tags and find mode.', groups: []},
-{id: 'keys', name: 'Keys', tile: '#8e8e93', gap: 1, desc: 'Tag letters and the shortcuts that act on a target.', groups: [
-  {title: 'Tag letters', rows: [
+{id: 'a11y', name: 'Accessibility', tile: '#007aff', desc: 'Apps that share their controls get exact hints and find mode.', groups: []},
+{id: 'keys', name: 'Keys', tile: '#8e8e93', gap: 1, desc: 'Hint letters and the shortcuts that act on a target.', groups: [
+  {title: 'Hint letters', rows: [
     {k: 'keys.alphabet', label: 'Alphabet', sub: 'Easiest to press first', t: 'text', mono: 1, wide: 1, d: 'ehatincsulodypmgfxwbvqkzj',
-     tip: 'The letters tags are made of. Put the keys under your fingers first: they make the shortest tags.'},
-    {k: 'keys.default_action', label: 'Default action', sub: 'A tag alone, or Enter', t: 'sel', d: 'left', o: [['left', 'Left click'], ['right', 'Right click'], ['middle', 'Middle click'], ['double', 'Double click'], ['hover', 'Hover']],
-     tip: 'What a tag does when you type it without a shortcut first.'}]},
+     tip: 'The letters hints are made of. Put the keys under your fingers first: they make the shortest hints.'},
+    {k: 'keys.default_action', label: 'Default action', sub: 'A hint alone, or Enter', t: 'sel', d: 'left', o: [['left', 'Left click'], ['right', 'Right click'], ['middle', 'Middle click'], ['double', 'Double click'], ['hover', 'Hover']],
+     tip: 'What a hint does when you type it without a shortcut first.'}]},
   {title: 'Shortcuts', note: 'Click a key, then press the new one. Backspace turns a shortcut off. Shift belongs to the key, so R is Shift+R.',
    rows: VERBS.map(([n, label, , d, tip]) => ({k: 'keys.' + n, label, t: 'cap', d, tip, nullable: n !== 'close'}))}]},
-{id: 'hints', name: 'Hint Mode', tile: '#f5b400', desc: 'A tag on every control. Type its letters to act.', groups: [
+{id: 'hints', name: 'Hint Mode', tile: '#f5b400', desc: 'A hint on every control. Type its letters to act.', groups: [
   {title: 'Behaviour', rows: [
-    {k: 'hints.auto_accept', label: 'Act when a tag is complete', sub: 'Off waits for Enter', t: 'sw', d: true,
-     tip: 'Acts as soon as you finish a tag. Turn it off to check the tag first, then press Enter.'},
-    {k: 'hints.window_hint', label: 'Window tag', sub: 'Focus a window by its own tag', t: 'sw', d: true,
-     tip: 'Gives each window a tag too, so you can switch windows the same way.'},
+    {k: 'hints.auto_accept', label: 'Act when a hint is complete', sub: 'Off waits for Enter', t: 'sw', d: true,
+     tip: 'Acts as soon as you finish a hint. Turn it off to check the hint first, then press Enter.'},
+    {k: 'hints.window_hint', label: 'Window hint', sub: 'Focus a window by its own hint', t: 'sw', d: true,
+     tip: 'Gives each window a hint too, so you can switch windows the same way.'},
     {k: 'hints.hide_hidden', label: 'Skip invisible controls', t: 'sw', d: true,
-     tip: 'Leaves out controls the app says are invisible, so no tag points at nothing.'},
+     tip: 'Leaves out controls the app says are invisible, so no hint points at nothing.'},
     {k: 'hints.skip_findable', label: 'Skip controls with text', sub: 'Find mode reaches them', t: 'sw', d: false,
-     tip: 'Leaves out controls you can reach by typing their text in find mode, so the rest get shorter tags. Text fields keep theirs.'}]},
+     tip: 'Leaves out controls you can reach by typing their text in find mode, so the rest get shorter hints. Text fields keep theirs.'}]},
   {title: 'Appearance', rows: [
     {k: 'hints.color', label: 'Colour', t: 'color', d: '#ffd60aff',
-     tip: 'The tags’ colour. Their letters turn dark or light to stay readable.'},
+     tip: 'The hints’ colour. Their letters turn dark or light to stay readable.'},
     {k: 'hints.font', label: 'Font', t: 'text', d: 'sans-serif:bold', list: ['sans-serif:bold', 'sans-serif', 'monospace:bold', 'Inter:bold', 'JetBrains Mono:bold'],
      tip: 'Any installed font. Add :bold for bold, as in Inter:bold.'},
     {k: 'hints.size', label: 'Size', t: 'step', d: 11, min: 7, max: 24,
-     tip: 'How big the tags’ letters are, in points.'},
+     tip: 'How big the hints’ letters are, in points.'},
     {k: 'hints.position', label: 'Position', sub: 'Auto picks a free side', t: 'anchor', auto: 1, d: 'auto',
-     tip: 'Where a tag sits on its control. Auto picks the side that hides the least.'},
+     tip: 'Where a hint sits on its control. Auto picks the side that hides the least.'},
     {k: 'hints.offset', label: 'Offset', sub: 'Right and down, in pixels', t: 'offset', d: [0, 0],
-     tip: 'Moves every tag by this many pixels. Negative moves left or up.'}]}]},
+     tip: 'Moves every hint by this many pixels. Negative moves left or up.'}]}]},
 {id: 'words', name: 'Find Mode', tile: '#30b0c7', desc: 'Type text you see. Tab switches modes with nothing typed.', groups: [
   {title: 'Matching', rows: [
     {k: 'words.match_start', label: 'Match from', t: 'seg', d: 'word', o: [['word', 'Word'], ['line', 'Line'], ['sentence', 'Sentence']],
@@ -128,17 +128,17 @@ const SECTIONS = [
     {k: 'scan.refresh_ms', label: 'Rescan every', sub: '0 scans only after actions', t: 'range', d: 500, min: 0, max: 2000, step: 50, unit: 'ms',
      tip: 'How often Wayhint looks for changes while it’s open. Off reads the screen only after you act.'},
     {k: 'pointer.settle_ms', label: 'Settle time', sub: 'Wait before reading windows again', t: 'range', d: 150, min: 0, max: 1000, step: 10, unit: 'ms',
-     tip: 'How long to wait after an action before reading the screen again. Raise it if tags land where things used to be.'},
-    {k: 'scan.merge_distance_px', label: 'Merge nearby tags', sub: '0 keeps every tag', t: 'range', d: 0, min: 0, max: 40, unit: 'px',
-     tip: 'Joins tags closer than this into one, for crowded screens.'}]},
+     tip: 'How long to wait after an action before reading the screen again. Raise it if hints land where things used to be.'},
+    {k: 'scan.merge_distance_px', label: 'Merge nearby hints', sub: '0 keeps every hint', t: 'range', d: 0, min: 0, max: 40, unit: 'px',
+     tip: 'Joins hints closer than this into one, for crowded screens.'}]},
   {title: 'Pixels', rows: [
     {k: 'pixels.detector', label: 'Pixel detection', sub: 'Fast suits slower CPUs', t: 'seg', d: 'full', o: [['full', 'Full'], ['fast', 'Fast'], ['off', 'Off']],
      tip: 'For apps that don’t share their controls, Wayhint finds buttons by looking at the screen. Fast is lighter on the CPU.'},
-    {k: 'pixels.terminal_hint', label: 'Terminal cursor tag', t: 'sw', d: false,
-     tip: 'Adds a tag at a terminal’s text cursor.'}]},
+    {k: 'pixels.terminal_hint', label: 'Terminal cursor hint', t: 'sw', d: false,
+     tip: 'Adds a hint at a terminal’s text cursor.'}]},
   {title: 'Terminals', note: 'This list replaces the built-in one. Remove every name to turn terminal detection off.', rows: [
     {k: 'pixels.terminal_processes', label: 'Process names', t: 'tokens', wide: 1, d: TERMINALS,
-     tip: 'Apps Wayhint treats as terminals: it tags their lines of text instead of guessing at buttons.'}]}]},
+     tip: 'Apps Wayhint treats as terminals: it gives their lines of text hints instead of guessing at buttons.'}]}]},
 ];
 SECTIONS.forEach(s => s.icon = ICONS[s.id]);
 const ROWS = SECTIONS.flatMap(s => s.groups.flatMap(g => g.rows.map(r => (r.sec = s, r))));
@@ -217,14 +217,14 @@ function warning(r) {
     return null;
   }
   if (r.t !== 'cap' || v === false) return null;
-  if (v.length === 1 && v === v.toLowerCase() && st['keys.alphabet'].includes(v)) return 'Types the tag letter ' + v;
+  if (v.length === 1 && v === v.toLowerCase() && st['keys.alphabet'].includes(v)) return 'Types the hint letter ' + v;
   const other = VERBS.find(([n]) => 'keys.' + n !== r.k && st['keys.' + n] === v);
   return other ? 'Also used by ' + other[1] : null;
 }
 function sub(r) {
   const w = warning(r);
   if (w) return `<small class="bad">${esc(w)}</small>`;
-  if (r.k === 'keys.alphabet') { const n = st[r.k].length; return `<small>${n} letters, ${n * n} two-letter tags</small>`; }
+  if (r.k === 'keys.alphabet') { const n = st[r.k].length; return `<small>${n} letters, ${n * n} two-letter hints</small>`; }
   return r.sub ? `<small>${r.sub}</small>` : '';
 }
 function control(r) {
@@ -275,11 +275,11 @@ keys() {
   });
   const keyboard = ['qwertyuiop', 'asdfghjkl;', 'zxcvbnm,./'].map(line => `<div class="kr">${[...line].map(c => {
     const rank = letters.indexOf(c), dark = Math.round(rank / Math.max(letters.length - 1, 1) * 12), light = 12 - dark;
-    const heat = rank < 0 ? '' : ` in" title="${c.toUpperCase()}: tag letter ${rank + 1} of ${letters.length}" style="--hl:${HEAT[light]};--hd:${HEAT[dark]};--kl:${heatInk(light)};--kd:${heatInk(dark)}`;
+    const heat = rank < 0 ? '' : ` in" title="${c.toUpperCase()}: hint letter ${rank + 1} of ${letters.length}" style="--hl:${HEAT[light]};--hd:${HEAT[dark]};--kl:${heatInk(light)};--kd:${heatInk(dark)}`;
     return `<div class="kc${heat}">${rank >= 0 ? `<i>${rank + 1}</i>` : ''}${esc(c.toUpperCase())}${under[c] ? `<em>${esc(under[c][0])}</em>` : ''}</div>`;
   }).join('')}</div>`).join('');
   const ramp = HEAT.map((_, i) => `light-dark(${HEAT[12 - i]},${HEAT[i]})`).join();
-  return `<div class="kb">${keyboard}</div><div class="heat"><span>First in tags</span><i style="background:linear-gradient(90deg,${ramp})"></i><span>Last</span></div><div class="nks">${named.map(([k, l]) => `<span><kbd>${esc(k)}</kbd>${l}</span>`).join('')}</div><p class="cap2">Shortcuts sit under the key they share with Shift.</p>`;
+  return `<div class="kb">${keyboard}</div><div class="heat"><span>First in hints</span><i style="background:linear-gradient(90deg,${ramp})"></i><span>Last</span></div><div class="nks">${named.map(([k, l]) => `<span><kbd>${esc(k)}</kbd>${l}</span>`).join('')}</div><p class="cap2">Shortcuts sit under the key they share with Shift.</p>`;
 },
 hints() {
   const c = st['hints.color'];
@@ -378,7 +378,7 @@ const ok = () => doctor && !doctor.error;
 // The compositor won't share window pictures (Sway): no pixel tags.
 const blindPixels = () => ok() && doctor.pixels === false;
 const where = () => doctor.compositor || 'your compositor';
-const stateName = st => st === 'pixels' && blindPixels() ? 'No Tags' : STATES[st][0];
+const stateName = st => st === 'pixels' && blindPixels() ? 'No Hints' : STATES[st][0];
 const unread = () => ok() ? doctor.apps.filter(a => a.state === 'fix' || a.state === 'reopen') : [];
 const missing = () => ok() ? doctor.settings.filter(s => !s.done) : [];
 const issues = () => unread().length + missing().length;
@@ -396,7 +396,7 @@ function callout() {
     : settings.length ? 'Accessibility isn’t on for every app' : `Reopen ${names(reopen)}`;
   const verb = settings.length === 1 ? 'Fix' : 'Fix All';
   const text = settings.length
-    ? `${blindPixels() ? 'Wayhint can’t tag their buttons or' : 'Wayhint guesses their buttons from pixels and can’t'} find their text. ${verb} adds the missing lines to your config files; then reopen the apps.`
+    ? `${blindPixels() ? 'Wayhint can’t put hints on their buttons or' : 'Wayhint guesses their buttons from pixels and can’t'} find their text. ${verb} adds the missing lines to your config files; then reopen the apps.`
     : `${reopen.length === 1 ? 'It' : 'They'} opened before ${reopen.length === 1 ? 'its' : 'their'} setup changed, so ${reopen.length === 1 ? 'it' : 'they'} can’t share controls until reopened.`;
   const button = settings.length ? `<button class="btn pri" data-fixall data-tip="Adds every missing line to your config files. Reopen the apps afterwards.">${verb}</button>` : '';
   return `<div class="callout">${WARN}<div><strong>${title}</strong><p>${text}</p></div>${button}</div>`;
@@ -421,7 +421,7 @@ function a11yPane(s) {
     if (same) same.count++; else apps.push({...a, count: 1});
   }
   const reads = doctor.apps.filter(a => a.state === 'reads').length;
-  const summary = `<div class="prev"><div class="sum"><b>${reads}</b><p><strong>of ${doctor.apps.length} open apps share their controls</strong>Wayhint tags their buttons and finds their text. ${blindPixels() ? `The others get no tags in ${esc(where())}.` : 'The others get tags from their pixels.'}</p></div><div class="chips">${apps.map(a => `<span class="chip" style="--c:${STATES[a.state][1]}"><i></i>${esc(appName(a.class))}${a.count > 1 ? ' ×' + a.count : ''}</span>`).join('')}</div></div>`;
+  const summary = `<div class="prev"><div class="sum"><b>${reads}</b><p><strong>of ${doctor.apps.length} open apps share their controls</strong>Wayhint puts hints on their buttons and finds their text. ${blindPixels() ? `The others get no hints in ${esc(where())}.` : 'The others get hints from their pixels.'}</p></div><div class="chips">${apps.map(a => `<span class="chip" style="--c:${STATES[a.state][1]}"><i></i>${esc(appName(a.class))}${a.count > 1 ? ' ×' + a.count : ''}</span>`).join('')}</div></div>`;
   const verdict = (state, fix) => fix ? `<button class="btn pri" data-fix="${esc(fix)}" data-tip="Turns accessibility on for it. Reopen it afterwards.">Fix</button>` : `<span class="st ${state}">${stateName(state)}</span>`;
   const appRows = apps.map(a => `<div class="row"><div class="lab">${esc(appName(a.class))}${a.count > 1 ? ` <span style="color:var(--ink2)">×${a.count}</span>` : ''}<small>${esc(a.toolkit)} · ${esc(a.detail)}</small></div><div class="ctl">${verdict(a.state, a.fix)}</div></div>`);
   const settingRows = doctor.settings.map(t => `<div class="row"><div class="lab">${esc(t.title)}<small>${esc(t.need)}${t.done && t.file && !t.need.includes(t.file.split('/').pop()) ? ' · ' + esc(home(t.file)) : ''}</small></div><div class="ctl">${t.done ? '<span class="st reads">On</span>' : `<button class="btn pri" data-fix="${esc(t.id)}" data-tip="Adds ${esc(t.need)} for you.">Fix</button>`}</div></div>`);
@@ -582,7 +582,7 @@ function render() {
     const blind = s.id === 'words' ? unread() : [];
     let notice = blind.length ? `<div class="callout">${WARN}<div><p>Find mode can’t read ${names(blind)} yet.</p></div><button class="btn" data-go="a11y">Accessibility…</button></div>` : '';
     // Pixel tags need window pictures, which only Hyprland shares.
-    if (s.id === 'pixels' && blindPixels()) notice = `<div class="callout">${WARN}<div><strong>Pixel tags aren’t available in ${esc(where())}</strong><p>${esc(where())} doesn’t let Wayhint see inside windows, so apps that hide their controls get no tags. These settings apply when you use Hyprland.</p></div><button class="btn" data-go="a11y">Accessibility…</button></div>`;
+    if (s.id === 'pixels' && blindPixels()) notice = `<div class="callout">${WARN}<div><strong>Pixel hints aren’t available in ${esc(where())}</strong><p>${esc(where())} doesn’t let Wayhint see inside windows, so apps that hide their controls get no hints. These settings apply when you use Hyprland.</p></div><button class="btn" data-go="a11y">Accessibility…</button></div>`;
     html = head(s) + notice + (PREVIEW[s.id] ? `<div class="prev" id="preview">${PREVIEW[s.id]()}</div>` : '')
       + s.groups.map(g => group(g.title, g.rows.map(row), g.note)).join('')
       + `<div class="foot"><button class="btn" data-restore="${s.id}"${ROWS.some(r => r.sec === s && changed(r.k)) ? '' : ' disabled'}>Restore Defaults</button></div>`;
@@ -836,7 +836,7 @@ const DEMO = {
       {id: 'qt', title: 'Qt apps', need: "QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 in Hyprland's environment", file: '/home/you/.config/hypr/configs/env.lua', done: true},
       {id: 'chromium-env', title: 'Chromium and Electron apps', need: "ACCESSIBILITY_ENABLED=1 in Hyprland's environment", file: '/home/you/.config/hypr/configs/env.lua', done: true},
       {id: 'electron-flag', title: 'Electron apps', need: '--force-renderer-accessibility in ~/.config/electron-flags.conf', file: null, done: false},
-      {id: 'kitty', title: 'kitty', need: 'remote control in kitty.conf, which text mode reads kitty through', file: '/home/you/.config/kitty/kitty.conf', done: true},
+      {id: 'kitty', title: 'kitty', need: 'remote control in kitty.conf, which find mode reads kitty through', file: '/home/you/.config/kitty/kitty.conf', done: true},
     ],
     apps: [
       {pid: 1, class: 'firefox', toolkit: 'GTK', state: 'reads', detail: 'shares its controls', fix: null},

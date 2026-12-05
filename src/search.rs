@@ -324,7 +324,7 @@ pub fn search(
     config: &Config,
 ) -> Result<Pick> {
     if let Err(e) = overlay.start_typing() {
-        desktop::warn(&format!("wayhint: no text mode: {e:#}"));
+        desktop::warn(&format!("wayhint: no find mode: {e:#}"));
         return Ok(Pick::Leave);
     }
     let result = keys(overlay, shown, selector, holding, mouse, source, config);
