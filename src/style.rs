@@ -386,8 +386,6 @@ impl Input {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Notice {
-    /// The windows are being read, and it's taking a while.
-    Scanning,
     /// Nothing on the monitor has a tag.
     NoTargets,
     /// A key matched no tag, or a character no text, and was dropped.
@@ -422,8 +420,6 @@ pub struct Info {
     pub visible: bool,
     /// Message text size, independent of the typed input.
     pub size: f32,
-    /// `scanning`, once a scan takes long enough to notice.
-    pub scanning: bool,
     /// `no targets`, while nothing on the monitor has a tag.
     pub no_targets: bool,
     /// A key that matches no tag, or a character no text: the key is
@@ -437,7 +433,6 @@ impl Default for Info {
         Self {
             visible: true,
             size: 13.0,
-            scanning: true,
             no_targets: true,
             no_match: true,
         }
@@ -449,12 +444,11 @@ impl Info {
     const WRONG: Color = Color::rgba(0xff, 0x45, 0x3a, 0xff);
 
     /// A message's colour: what went wrong in red, the key list in the
-    /// input box's text colour, and `scanning` as secondary text.
+    /// input box's text colour.
     pub const fn color(notice: Notice) -> Color {
         match notice {
             Notice::NoTargets | Notice::NoMatch => Self::WRONG,
             Notice::Help => PAPER,
-            Notice::Scanning => SECONDARY,
         }
     }
 }
@@ -629,7 +623,6 @@ mod tests {
             );
         }
         assert_eq!(Info::color(Notice::NoMatch), Info::WRONG);
-        assert_eq!(Info::color(Notice::Scanning), SECONDARY);
     }
 
     #[test]

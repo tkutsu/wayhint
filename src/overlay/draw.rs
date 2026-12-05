@@ -26,7 +26,10 @@ use tiny_skia::{
 use crate::{
     action::Action,
     geometry::{Point, Rect as BoxRect},
-    overlay::{font, icon},
+    overlay::{
+        font, icon,
+        motion::{SPOKES, Spin},
+    },
     placement::{self, Label},
     space::Space,
     status::{Message, Mode, Status},
@@ -50,8 +53,14 @@ const CARET: f32 = 2.0;
 const CARET_GAP: f32 = 1.0;
 /// The least space between what's typed and the match count, in px.
 const COUNT_GAP: f32 = 12.0;
-/// The no-match mark's width, in ems of the box's text.
+/// The no-match mark's and the spinner's width, in ems of the box's text.
 const MISSED: f32 = 0.9;
+/// A spinner spoke's width, and where it starts out from the centre, both
+/// of the spinner's width, and how much fainter each spoke behind the
+/// brightest is.
+const SPOKE_WIDTH: f32 = 0.13;
+const SPOKE_INNER: f32 = 0.25;
+const SPOKE_FADE: f32 = 0.1;
 /// The space between the input box and the legend's own box, in px.
 const LEGEND_GAP: f32 = 8.0;
 /// The space between an icon and the words after it, in px.
@@ -235,6 +244,8 @@ pub struct Painter {
     /// Whether the caret shows in the input box: keys come there, and the
     /// blink has it on.
     pub caret: bool,
+    /// The spinner where the count goes, while the windows are read.
+    pub spin: Option<Spin>,
     /// The input box at rest in each mode, as it shows: the box keeps the
     /// widest one's width. Empty, it fits what it shows.
     pub resting: Vec<Status>,
@@ -480,6 +491,7 @@ impl Painter {
             opacity: Opacity::FULL,
             entrance: Entrance::REST,
             caret: false,
+            spin: None,
             pop: 0.0,
             resting: Vec::new(),
             count: true,
@@ -1086,8 +1098,10 @@ impl Painter {
     }
 
     /// The input box: the dot, the armed verb as a token, what's typed in
-    /// `line`, and right-aligned the match count, the no-match mark or the
-    /// placeholder's keys, with room for a `message` box beside it. It
+    /// `line`, and right-aligned the spinner, the no-match mark, the match
+    /// count or the placeholder's keys, with room for a `message` box
+    /// beside it. While the spinner turns, the placeholder fades: the keys
+    /// wait. It
     /// keeps its resting width: a longer line scrolls, its start giving
     /// way, as a text field's does. Says where it went, before the shake.
     fn paint_input_box(
@@ -1102,13 +1116,17 @@ impl Painter {
         let [pad_y, pad_x] = style.padding;
         let count = frame.status.count().filter(|_| self.count);
         let count_width = count.as_deref().map_or(0.0, |c| self.input.width(c));
-        let missed = frame.status.missed().then_some(style.size * MISSED);
+        let mark = style.size * MISSED;
+        let missed = frame.status.missed();
         let keys = &frame.status.keys;
-        let reserved = match (missed, &count) {
-            (Some(mark), _) => mark + COUNT_GAP,
-            (None, Some(_)) => count_width + COUNT_GAP,
-            (None, None) if !keys.is_empty() => self.caps_width(keys) + COUNT_GAP,
-            (None, None) => 0.0,
+        let reserved = if self.spin.is_some() || missed {
+            mark + COUNT_GAP
+        } else if count.is_some() {
+            count_width + COUNT_GAP
+        } else if !keys.is_empty() {
+            self.caps_width(keys) + COUNT_GAP
+        } else {
+            0.0
         };
         let (content, height) = self.input.size_of(line);
         let token = line.first().map_or(0, |row| row.verb);
@@ -1150,7 +1168,11 @@ impl Painter {
                 x += used;
                 room -= used;
             }
-            let shown = self.input.scrolled(&row.skip(row.verb), room.max(0.0));
+            let mut typed = row.skip(row.verb);
+            if self.spin.is_some() && frame.status.placeholder() {
+                typed.faint = Some(0);
+            }
+            let shown = self.input.scrolled(&typed, room.max(0.0));
             // Just before the placeholder, as the field is empty; else
             // just after what's typed.
             let end = if frame.status.placeholder() {
@@ -1164,7 +1186,10 @@ impl Painter {
             }
         }
         let right = rect.right() - pad_x;
-        if let Some(mark) = missed {
+        if let Some(spin) = self.spin {
+            let ink = self.input.style.dimmed;
+            self.paint_spinner(pixmap, (right - mark, middle), mark, spin, ink);
+        } else if missed {
             self.paint_missed(pixmap, (right - mark, middle), mark);
         } else if let Some(count) = count {
             let row = self.input.row(&count, 0, count.chars().count());
@@ -1310,6 +1335,44 @@ impl Painter {
             })
             .collect();
         paint_layer(pixmap, &parts, self.scale);
+    }
+
+    /// The spinner, `size` px across, its left edge at `x` and its centre
+    /// at `y`: rounded spokes in `color`, the lit one brightest and each
+    /// behind it fainter, all as far in as `spin` has faded.
+    #[allow(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss
+    )] // eight spokes; an alpha within 0-255
+    fn paint_spinner(
+        &self,
+        pixmap: &mut Pixmap,
+        (x, y): (f32, f32),
+        size: f32,
+        spin: Spin,
+        color: Color,
+    ) {
+        let (radius, width) = (size / 2.0, size * SPOKE_WIDTH);
+        let centre = x + radius;
+        let bar = Rect::from_ltrb(
+            centre - width / 2.0,
+            y - radius,
+            centre + width / 2.0,
+            y - size * SPOKE_INNER,
+        );
+        let Some(spoke) = bar.and_then(|bar| rounded_rect(bar, width / 2.0)) else {
+            return;
+        };
+        let scaled = Transform::from_scale(self.scale, self.scale);
+        for i in 0..SPOKES {
+            let behind = (spin.lit + SPOKES - i) % SPOKES;
+            let strength = (1.0 - behind as f32 * SPOKE_FADE) * spin.shown;
+            let ink = color.alpha((f32::from(color.a) * strength).round() as u8);
+            let turn = i as f32 * 360.0 / SPOKES as f32;
+            let at = Transform::from_rotate_at(turn, centre, y).post_concat(scaled);
+            pixmap.fill_path(&spoke, &paint(ink), FillRule::Winding, at, None);
+        }
     }
 
     /// The widest of the input box's first lines at rest, its keys and
@@ -2673,7 +2736,7 @@ mod tests {
             for message in [false, true] {
                 let frame = Frame {
                     status: Status {
-                        info: message.then(|| Message::new(Notice::Scanning, "scanning")),
+                        info: message.then(|| Message::new(Notice::NoTargets, "no targets")),
                         ..Status::text(None, false, query, None)
                     },
                     ..Frame::default()
@@ -2938,6 +3001,82 @@ mod tests {
             ..tags.clone()
         };
         Painter::new(&tags, &Marks::new(&tags), &input, &Info::default(), 1.0).unwrap()
+    }
+
+    #[test]
+    #[allow(
+        clippy::cast_precision_loss,
+        clippy::cast_possible_truncation,
+        clippy::cast_possible_wrap
+    )] // a small test pixmap
+    fn a_slow_scan_spins_where_the_keys_go_and_fades_the_placeholder() {
+        let mut painter = boxed([10, 10]);
+        let idle = Status::idle(false, false).offering_help(Some("?"));
+        painter.resting = vec![idle.clone()];
+        let paint = |painter: &mut Painter, status: &Status| {
+            let mut pixmap = Pixmap::new(800, 200).unwrap();
+            let frame = Frame {
+                status: status.clone(),
+                ..Frame::default()
+            };
+            painter.paint(&mut pixmap, &frame);
+            pixmap
+        };
+        // How much ink is on the box between `from` and `to`, of its
+        // width: how far its pixels are from the box's grey.
+        let ink = |pixmap: &Pixmap, (from, to): (f32, f32)| -> u32 {
+            let [left, top, right, bottom] = bounds(pixmap, |p| p.alpha() > 0);
+            let span = (right - left) as f32;
+            let width = pixmap.width() as usize;
+            pixmap
+                .pixels()
+                .iter()
+                .enumerate()
+                .filter(|&(i, _)| {
+                    let (x, y) = ((i % width) as i32, (i / width) as i32);
+                    (top..bottom).contains(&y)
+                        && (left as f32 + span * from..left as f32 + span * to)
+                            .contains(&(x as f32))
+                })
+                .map(|(_, p)| u32::from(p.red().abs_diff(60)))
+                .sum()
+        };
+        let before = paint(&mut painter, &idle);
+        let loading = Status {
+            loading: true,
+            ..idle.clone()
+        };
+        painter.spin = Some(Spin { lit: 0, shown: 1.0 });
+        let spinning = paint(&mut painter, &loading);
+        let ([left, _, right, bottom], [was_left, _, was_right, was_bottom]) = (
+            bounds(&spinning, |p| p.alpha() > 0),
+            bounds(&before, |p| p.alpha() > 0),
+        );
+        assert_eq!(
+            (left, right),
+            (was_left, was_right),
+            "the box keeps its width"
+        );
+        assert!(
+            bottom <= was_bottom,
+            "and the spinner gets no box of its own"
+        );
+        let placeholder = (0.0, 0.5);
+        assert!(
+            ink(&spinning, placeholder) < ink(&before, placeholder),
+            "the placeholder fades while keys wait"
+        );
+        painter.spin = Some(Spin { lit: 0, shown: 0.0 });
+        let coming = paint(&mut painter, &loading);
+        let slot = (0.85, 1.0);
+        assert!(
+            ink(&coming, slot) < ink(&spinning, slot),
+            "the spinner fades in"
+        );
+        assert!(
+            ink(&coming, slot) < ink(&before, slot),
+            "and the keys are gone"
+        );
     }
 
     #[test]

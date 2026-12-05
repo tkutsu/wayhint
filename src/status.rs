@@ -45,6 +45,9 @@ pub struct Status {
     pub keys: Vec<String>,
     /// Text mode's position among its matches, once something is typed.
     pub matches: Option<Matches>,
+    /// The windows are being read, and it's taking a while: keys wait,
+    /// and the box shows a spinner where the count goes.
+    pub loading: bool,
     /// The second line.
     pub info: Option<Message>,
 }
@@ -231,7 +234,7 @@ impl Status {
             segments,
             keys,
             matches,
-            info: None,
+            ..Self::default()
         }
     }
 

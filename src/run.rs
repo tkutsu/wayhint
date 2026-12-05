@@ -74,13 +74,12 @@ use crate::{
     search::Chosen,
     settings,
     snapshot::{Snapshot, Target},
-    status::Status,
     text::{Located, Span, Text},
 };
 
-/// How long a scan goes on before the input box says `scanning`: a quick
+/// How long a scan goes on before the input box shows its spinner: a quick
 /// one would only blink it. Well past the capture deadline (500 ms), or a
-/// scan that waits one out would show the message for a few milliseconds.
+/// scan that waits one out would show the spinner for a few milliseconds.
 const SLOW: Duration = Duration::from_secs(1);
 
 /// Everything one run holds on to. Owning it all in one struct makes the
@@ -288,20 +287,16 @@ impl Session {
             self.overlay.clear_tags(holding)?;
             // A copy: the overlay is lent to the pick while blocks open.
             let monitor = &self.overlay.monitor().clone();
-            let overlay = &mut self.overlay;
-            let mut busy = |now: Busy| match now {
-                Busy::Frame => overlay.animate(),
-                Busy::Slow => {
-                    say_scanning(overlay, config, holding);
-                    None
-                }
+            let idle = Frame {
+                status: self.overlay.idle(holding),
+                ..Frame::default()
             };
             let mut scans = Scans::new(
                 &mut self.desktop,
                 &mut self.warned,
                 monitor,
                 config,
-                &mut busy,
+                &mut pick::keep_drawn(&mut self.overlay, Some(idle)),
             )?;
 
             // `take` hands `--verb` to the first pick only, so later
@@ -810,21 +805,6 @@ fn scan(
         ));
     }
     Ok((stack, scanned))
-}
-
-/// Shows `scanning` alone, in the input box:
-/// a round's first scan is slow, with no tags up yet.
-fn say_scanning(overlay: &mut Overlay, config: &Config, holding: bool) {
-    if config.info.scanning {
-        let busy = Frame {
-            status: Status {
-                info: Some(pick::scanning()),
-                ..overlay.idle(holding)
-            },
-            ..Frame::default()
-        };
-        let _ = overlay.update(&busy);
-    }
 }
 
 /// Does `work` on a thread of its own and hands back what it made. The

@@ -259,24 +259,11 @@ impl Typing {
         source: &mut dyn Source,
         config: &Config,
     ) -> Result<Option<bool>> {
-        // `scanning` under the box, only while a scroll has the matches
-        // hidden: as in hint mode, a background refresh says nothing.
-        let busy = (config.info.scanning && self.scrolled).then(|| {
-            let mut busy = self.draw(config).bare();
-            busy.status.info = Some(pick::scanning());
-            busy
-        });
+        // The spinner only while a scroll has the matches hidden: as in
+        // hint mode, a background refresh says nothing.
         let scrolled = std::mem::take(&mut self.scrolled);
-        let mut slowed = false;
-        let fresh = source.rescan(&mut |now| match now {
-            pick::Busy::Frame => overlay.animate(),
-            pick::Busy::Slow => {
-                if let Some(busy) = &busy {
-                    slowed = overlay.update(busy).is_ok();
-                }
-                None
-            }
-        })?;
+        let slow = scrolled.then(|| self.draw(config).bare());
+        let fresh = source.rescan(&mut pick::keep_drawn(overlay, slow))?;
         let Some(mut fresh) = fresh else {
             return Ok(None);
         };
@@ -289,7 +276,7 @@ impl Typing {
             || fresh.texts != shown.texts
             || texts != self.search.texts();
         if !changed {
-            if slowed || scrolled {
+            if scrolled {
                 overlay.update(&self.draw(config))?;
             }
             return Ok(Some(false));
@@ -885,7 +872,7 @@ mod tests {
         let counted = frame(Some(&found), false, None).status;
         assert_eq!(counted.count().as_deref(), Some("1 of 2"));
         assert_eq!(counted.info, None, "the count goes in the box");
-        for kind in [Notice::Help, Notice::NoMatch, Notice::Scanning] {
+        for kind in [Notice::Help, Notice::NoMatch] {
             let message = Message::new(kind, "message");
             let shown = super::frame(
                 Some(&found),

@@ -169,6 +169,8 @@ pub struct Overlay {
     intro: motion::Intro,
     /// The input box's blinking insertion point.
     caret: motion::Caret,
+    /// The input box's spinner, while the windows are read.
+    spinner: motion::Spinner,
     /// When the frame on screen was drawn: motion draws one a [`motion::FRAME`].
     drawn: Instant,
     /// The help key, named in the box's placeholder between rounds too.
@@ -311,6 +313,7 @@ impl Overlay {
             pop: motion::Pop::default(),
             intro: motion::Intro::default(),
             caret: motion::Caret::new(Instant::now()),
+            spinner: motion::Spinner::default(),
             drawn: Instant::now(),
             help: None,
         };
@@ -691,9 +694,11 @@ impl Overlay {
     /// Puts up `frame`, to draw next. A new first line in the box is
     /// typing: the caret stays on.
     fn set_frame(&mut self, frame: Frame) {
+        let now = Instant::now();
         if frame.status.segments != self.frame.status.segments {
-            self.caret.typed(Instant::now());
+            self.caret.typed(now);
         }
+        self.spinner.watch(frame.status.loading, now);
         self.frame = frame;
     }
 
@@ -716,6 +721,7 @@ impl Overlay {
         }
         self.painter.entrance = self.intro.at(now);
         self.painter.caret = self.blinking() && self.caret.shows(now);
+        self.painter.spin = self.spinner.at(now);
         self.painter.paint(&mut self.pixmap, &self.frame);
         self.drawn = now;
         self.state.present(&self.pixmap)?;
@@ -733,7 +739,7 @@ impl Overlay {
     }
 
     /// When the next frame is due: one a [`motion::FRAME`] while something
-    /// moves, else when the caret next shows or hides.
+    /// moves, else when the caret next shows or hides or the spinner steps.
     fn next_frame(&self, now: Instant) -> Option<Instant> {
         let moving = self.shake.moving()
             || self.pop.moving()
@@ -741,7 +747,8 @@ impl Overlay {
             || self.intro.moving();
         let motion = moving.then(|| self.drawn + motion::FRAME);
         let blink = self.blinking().then(|| self.caret.flips(self.drawn));
-        motion.into_iter().chain(blink).min()
+        let spin = self.spinner.next(self.drawn);
+        motion.into_iter().chain(blink).chain(spin).min()
     }
 
     /// Draws the frame that's due, if one is, while a scan keeps the run
@@ -766,9 +773,12 @@ impl Overlay {
             || self.next_frame(now).is_some_and(|due| due <= now)
     }
 
-    /// Whether the caret blinks: the box has a line, and keys come to it.
+    /// Whether the caret blinks: the box has a line, and keys come to it
+    /// now, not once the windows are read.
     fn blinking(&self) -> bool {
-        self.frame.status.line().is_some() && !matches!(self.state.grab, Grab::Released)
+        self.frame.status.line().is_some()
+            && !self.frame.status.loading
+            && !matches!(self.state.grab, Grab::Released)
     }
 
     /// The input box with nothing typed, in the run's mode, saying a

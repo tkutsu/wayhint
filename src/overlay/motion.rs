@@ -1,8 +1,9 @@
 //! The overlay's motion: the input box's entrance and shake, the peek's
-//! fade, the current match's pop and the caret's blink. Each is a pure
-//! function of time. All but the caret settle within a fraction of a
-//! second; the caret changes twice a second, so the overlay is never busy
-//! drawing for long, and holds still once all is at rest.
+//! fade, the current match's pop, the caret's blink and the spinner. Each
+//! is a pure function of time. All but the caret and the spinner settle
+//! within a fraction of a second; those two step a few times a second,
+//! so the overlay is never busy drawing for long, and holds still once
+//! all is at rest.
 
 use std::{
     f32::consts::{PI, TAU},
@@ -360,9 +361,99 @@ impl Caret {
     }
 }
 
+/// How long the spinner takes to fade in, and to step on one spoke: it
+/// turns once a second.
+const SPIN_FADE: Duration = Duration::from_millis(200);
+const SPIN_STEP: Duration = Duration::from_millis(125);
+
+/// The spinner's spokes.
+pub const SPOKES: u32 = 8;
+
+/// The input box's activity indicator while the windows are read: it
+/// fades in, then its brightest spoke steps round. Nothing moves between
+/// steps, so it wants a frame a step, not one a refresh.
+#[derive(Debug, Default)]
+pub struct Spinner {
+    /// When it started; `None` while nothing loads.
+    since: Option<Instant>,
+}
+
+/// The spinner as it stands: which spoke is brightest, and how far it
+/// has faded in, from 0 to 1.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Spin {
+    pub lit: u32,
+    pub shown: f32,
+}
+
+impl Spinner {
+    /// Starts it with the first frame that's `loading`, and stops it with
+    /// the first that isn't.
+    pub fn watch(&mut self, loading: bool, now: Instant) {
+        if !loading {
+            self.since = None;
+        } else if self.since.is_none() {
+            self.since = Some(now);
+        }
+    }
+
+    /// How it stands at `now`, while it runs.
+    pub fn at(&self, now: Instant) -> Option<Spin> {
+        let elapsed = now.saturating_duration_since(self.since?);
+        Some(Spin {
+            lit: Self::steps(elapsed) % SPOKES,
+            shown: (elapsed.as_secs_f32() / SPIN_FADE.as_secs_f32()).min(1.0),
+        })
+    }
+
+    /// When it next changes after `now`: a frame a refresh while it fades
+    /// in, then the next step.
+    pub fn next(&self, now: Instant) -> Option<Instant> {
+        let since = self.since?;
+        let elapsed = now.saturating_duration_since(since);
+        Some(if elapsed < SPIN_FADE {
+            now + FRAME
+        } else {
+            since + SPIN_STEP * (Self::steps(elapsed) + 1)
+        })
+    }
+
+    /// How many steps have gone by in `elapsed`.
+    fn steps(elapsed: Duration) -> u32 {
+        u32::try_from(elapsed.as_millis() / SPIN_STEP.as_millis()).unwrap_or(u32::MAX - 1)
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn the_spinner_fades_in_then_steps_a_spoke_at_a_time() {
+        let start = Instant::now();
+        let mut spinner = Spinner::default();
+        assert_eq!((spinner.at(start), spinner.next(start)), (None, None));
+        spinner.watch(true, start);
+        let first = spinner.at(start).unwrap();
+        assert_eq!((first.lit, first.shown), (0, 0.0));
+        assert_eq!(spinner.next(start), Some(start + FRAME), "fading in");
+        spinner.watch(true, start + ms(100));
+        assert_eq!(
+            spinner.at(start + ms(100)).unwrap().shown,
+            0.5,
+            "kept going"
+        );
+        let on = start + ms(300);
+        assert_eq!(spinner.at(on), Some(Spin { lit: 2, shown: 1.0 }));
+        assert_eq!(spinner.next(on), Some(start + ms(375)), "the next step");
+        assert_eq!(
+            spinner.at(start + ms(1000)).unwrap().lit,
+            0,
+            "a turn a second"
+        );
+        spinner.watch(false, on);
+        assert_eq!((spinner.at(on), spinner.next(on)), (None, None));
+    }
 
     fn ms(n: u64) -> Duration {
         Duration::from_millis(n)

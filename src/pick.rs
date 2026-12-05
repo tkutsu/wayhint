@@ -80,11 +80,6 @@ enum Said {
     Help,
 }
 
-/// The message the second line shows while a scan is slow.
-pub fn scanning() -> Message {
-    Message::new(Notice::Scanning, "Scanning…")
-}
-
 /// A refresh can move tags without changing which targets their keys name.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 enum Refresh {
@@ -122,6 +117,29 @@ pub enum Busy {
 /// The drawing thread's part while a scan runs: for [`Busy::Frame`], it
 /// answers when the next frame is due.
 pub type Waiting<'a> = dyn FnMut(Busy) -> Option<Instant> + 'a;
+
+/// Keeps `overlay` drawn while a scan runs and, once the scan is slow,
+/// puts up `slow` with its input box loading: the keys wait, and the box
+/// shows a spinner. `None` keeps what's up: a refresh with the tags up
+/// says nothing, or one just past [`Busy::Slow`] would flash it.
+pub fn keep_drawn(
+    overlay: &mut Overlay,
+    slow: Option<Frame>,
+) -> impl FnMut(Busy) -> Option<Instant> {
+    let mut slow = slow.map(|mut frame| {
+        frame.status.loading = true;
+        frame
+    });
+    move |now| match now {
+        Busy::Frame => overlay.animate(),
+        Busy::Slow => {
+            if let Some(frame) = slow.take() {
+                let _ = overlay.update(&frame);
+            }
+            None
+        }
+    }
+}
 
 /// Where a pick's targets come from, asked again while the tags are up.
 pub trait Source {
@@ -294,31 +312,21 @@ pub fn pick(
             }
             // A source that can't change is asked once.
             due = None;
-            // `scanning` under what's typed, only while a scroll has the
-            // tags hidden: with them up, a refresh just past `SLOW` would
-            // flash the message for a few milliseconds, and keys wait.
-            let busy = (config.info.scanning && scrolled).then(|| {
-                let mut busy = tags(&selector, shown, &said).bare();
-                busy.status.info = Some(scanning());
-                busy
-            });
-            let mut slowed = false;
-            let mut waiting = |now: Busy| match now {
-                Busy::Frame => overlay.animate(),
-                Busy::Slow => {
-                    if let Some(busy) = &busy {
-                        slowed = overlay.update(busy).is_ok();
-                    }
-                    None
-                }
-            };
-            let refresh = rescan(config, shown, &mut selector, source, &mut waiting)?;
+            // The spinner only while a scroll has the tags hidden.
+            let slow = scrolled.then(|| tags(&selector, shown, &said).bare());
+            let refresh = rescan(
+                config,
+                shown,
+                &mut selector,
+                source,
+                &mut keep_drawn(overlay, slow),
+            )?;
             // A source that can't change has nothing to scroll.
             let Some(refresh) = refresh else {
                 continue;
             };
             let hidden = std::mem::take(&mut scrolled);
-            if refresh != Refresh::Unchanged || slowed || hidden {
+            if refresh != Refresh::Unchanged || hidden {
                 overlay.set_layout(shown);
                 let frame = tags(&selector, shown, &said);
                 if refresh == Refresh::Retag {
