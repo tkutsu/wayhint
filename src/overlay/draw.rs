@@ -2340,7 +2340,7 @@ mod tests {
     #[test]
     fn the_match_count_sits_right_in_a_box_that_keeps_its_width() {
         let mut painter = boxed([10, 10]);
-        painter.resting = vec![Status::idle(true).offering_help(Some("?"))];
+        painter.resting = vec![Status::idle(true, false).offering_help(Some("?"))];
         let white = |p: PremultipliedColorU8| {
             (p.red(), p.green(), p.blue(), p.alpha()) == (255, 255, 255, 255)
         };
@@ -2392,7 +2392,7 @@ mod tests {
         };
         let mut painter =
             Painter::new(&tags, &Marks::new(&tags), &input, &Info::default(), 1.0).unwrap();
-        painter.resting = vec![Status::idle(true)];
+        painter.resting = vec![Status::idle(true, false)];
         let typed = Status::text(None, false, Some("sxyz"), Some((0, 0)));
         let missed = Status {
             info: Some(Message::new(Notice::NoMatch, "No match")),
@@ -3000,7 +3000,7 @@ mod tests {
         let box_at = |painter: &mut Painter| {
             let mut pixmap = Pixmap::new(800, 600).unwrap();
             let frame = Frame {
-                status: Status::idle(true),
+                status: Status::idle(true, false),
                 ..Frame::default()
             };
             painter.paint(&mut pixmap, &frame);
@@ -3028,7 +3028,7 @@ mod tests {
             };
             let mut painter =
                 Painter::new(&tags, &Marks::new(&tags), &input, &Info::default(), 1.0).unwrap();
-            let idle = Status::idle(false).offering_help(Some("/"));
+            let idle = Status::idle(false, false).offering_help(Some("/"));
             let paint = |painter: &mut Painter, status: Status| {
                 let mut pixmap = Pixmap::new(800, 600).unwrap();
                 let frame = Frame {

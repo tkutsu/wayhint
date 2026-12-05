@@ -138,12 +138,12 @@ impl Segment {
 
 impl Status {
     /// Nothing typed or armed, in find mode if `text`, else in hint mode:
-    /// the box between rounds.
-    pub fn idle(text: bool) -> Self {
+    /// the box between rounds. [`RELEASE`] stays in it while `holding`.
+    pub fn idle(text: bool, holding: bool) -> Self {
         if text {
-            Self::text(None, false, Some(""), None)
+            Self::text(None, holding, Some(""), None)
         } else {
-            Self::tags(String::new(), None, false, true)
+            Self::tags(String::new(), None, holding, true)
         }
     }
 
@@ -361,24 +361,30 @@ mod tests {
 
     #[test]
     fn between_rounds_the_box_keeps_the_runs_mode_and_its_prompt() {
-        let find = Status::idle(true);
+        let find = Status::idle(true, false);
         assert_eq!(find.mode, Some(Mode::Text));
         assert_eq!(roles(&find), [(Role::Placeholder, FIND, true)]);
         assert_eq!((find.matches, find.info), (None, None));
-        let hints = Status::idle(false);
+        let hints = Status::idle(false, false);
         assert_eq!(hints.mode, Some(Mode::Tags));
         assert_eq!(roles(&hints), [(Role::Placeholder, HINTS, true)]);
+        // A hold's Release stays between rounds, so it doesn't blink.
+        for text in [true, false] {
+            let held = Status::idle(text, true);
+            assert_eq!(held.segments[0].role, Role::Drop);
+            assert!(held.segments[0].text.starts_with(RELEASE));
+        }
     }
 
     #[test]
     fn the_placeholder_offers_the_switch_and_help_keys_and_nothing_else_does() {
-        let hints = Status::idle(false).offering_help(Some("?"));
+        let hints = Status::idle(false, false).offering_help(Some("?"));
         assert_eq!(hints.line().unwrap().0, HINTS);
         assert_eq!(hints.keys, ["Tab", "?"]);
-        let find = Status::idle(true).offering_help(Some("?"));
+        let find = Status::idle(true, false).offering_help(Some("?"));
         assert_eq!(find.line().unwrap().0, FIND);
         assert_eq!(find.keys, ["Tab", "?"]);
-        assert_eq!(Status::idle(false).offering_help(None).keys, ["Tab"]);
+        assert_eq!(Status::idle(false, false).offering_help(None).keys, ["Tab"]);
         let typed = Status::tags("A".into(), None, false, true);
         assert_eq!(typed.clone().offering_help(Some("?")), typed);
         assert_eq!(typed.keys, [] as [std::string::String; 0]);
@@ -477,7 +483,7 @@ mod tests {
         assert_eq!(plain.count(), None, "no match: the message says so");
         let single = Status::text(None, false, Some("x"), Some((1, 1)));
         assert_eq!(single.count().as_deref(), Some("1 of 1"));
-        assert_eq!(Status::idle(true).count(), None);
+        assert_eq!(Status::idle(true, false).count(), None);
         let json = serde_json::to_value(&found).unwrap();
         assert_eq!(json["matches"]["total"], 2);
         for status in [reading, empty, found, finding, plain] {

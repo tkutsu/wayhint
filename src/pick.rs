@@ -244,8 +244,6 @@ pub fn pick(
         frame(selector, config, &scene, said)
     };
     if start.text {
-        // An empty frame opens the keys, with no tag to flash first.
-        overlay.show(&Frame::default())?;
         return search::search(
             overlay,
             shown,
@@ -280,13 +278,11 @@ pub fn pick(
             }
             // A source that can't change is asked once.
             due = None;
-            // What shows while a slow scan goes on: the tags as they are
-            // (none after a scroll), and `scanning` under what's typed.
-            let busy = config.info.scanning.then(|| {
-                let mut busy = tags(&selector, shown, &said);
-                if scrolled {
-                    busy = busy.bare();
-                }
+            // `scanning` under what's typed, only while a scroll has the
+            // tags hidden: with them up, a refresh just past `SLOW` would
+            // flash the message for a few milliseconds, and keys wait.
+            let busy = (config.info.scanning && scrolled).then(|| {
+                let mut busy = tags(&selector, shown, &said).bare();
                 busy.status.info = Some(scanning());
                 busy
             });

@@ -484,7 +484,7 @@ impl Overlay {
         self.painter.resting = [true, false]
             .into_iter()
             .map(|text| {
-                let idle = Status::idle(text).offering_help(self.help.as_deref());
+                let idle = Status::idle(text, false).offering_help(self.help.as_deref());
                 idle.visible(self.visible.0, false)
             })
             .filter(|idle| idle.line().is_some())
@@ -703,17 +703,19 @@ impl Overlay {
         self.present_frame()
     }
 
-    /// The input box with nothing typed, in the run's mode.
-    pub fn idle(&self) -> Status {
-        Status::idle(self.state.text_run).offering_help(self.help.as_deref())
+    /// The input box with nothing typed, in the run's mode, saying a
+    /// button is held if `holding`.
+    pub fn idle(&self, holding: bool) -> Status {
+        Status::idle(self.state.text_run, holding).offering_help(self.help.as_deref())
     }
 
     /// Takes the tags down between rounds, while the windows are read
     /// again or a command is done, and leaves the input box up with
-    /// nothing typed: a workspace switch or a click doesn't make it blink.
+    /// nothing typed: a workspace switch or a click doesn't make it blink,
+    /// nor a hold's `Release` (`holding`) drop out of it.
     /// Keys are refused until the next `show`, as with [`Self::clear`].
-    pub fn clear_tags(&mut self) -> Result<()> {
-        let idle = self.idle();
+    pub fn clear_tags(&mut self, holding: bool) -> Result<()> {
+        let idle = self.idle(holding);
         self.blank(&idle)
     }
 

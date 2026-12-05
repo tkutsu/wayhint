@@ -78,8 +78,9 @@ use crate::{
 };
 
 /// How long a scan goes on before the input box says `scanning`: a quick
-/// one would only blink it.
-const SLOW: Duration = Duration::from_millis(500);
+/// one would only blink it. Well past the capture deadline (500 ms), or a
+/// scan that waits one out would show the message for a few milliseconds.
+const SLOW: Duration = Duration::from_secs(1);
 
 /// Everything one run holds on to. Owning it all in one struct makes the
 /// cleanup one function, whichever way the run ends.
@@ -277,11 +278,12 @@ impl Session {
         loop {
             // No tags while scanning: nothing stale can be typed. The box
             // stays, so a workspace switch doesn't make it blink.
-            self.overlay.clear_tags()?;
+            let holding = self.held.is_some();
+            self.overlay.clear_tags(holding)?;
             // A copy: the overlay is lent to the pick while blocks open.
             let monitor = &self.overlay.monitor().clone();
             let overlay = &mut self.overlay;
-            let mut slow = || say_scanning(overlay, config);
+            let mut slow = || say_scanning(overlay, config, holding);
             let mut scans = Scans::new(
                 &mut self.desktop,
                 &mut self.warned,
@@ -461,7 +463,7 @@ impl Session {
             .recheck(snapshot, target, config.scan.hide_hidden)?
         {
             Verdict::Click { .. } if target.role == "window" => {
-                self.overlay.clear_tags()?;
+                self.overlay.clear_tags(self.held.is_some())?;
                 if !self.overlay.grabs_without_focus() {
                     self.overlay.release_keyboard()?;
                 }
@@ -516,7 +518,7 @@ impl Session {
     fn act(&mut self, action: Action, mods: Mods, at: Point, restore: bool) -> Result<()> {
         let home = self.home.take();
         if let Some(held) = self.held.take() {
-            self.overlay.clear_tags()?;
+            self.overlay.clear_tags(false)?;
             let from = desktop::cursor().unwrap_or(held.at);
             self.pointer.drag(from, at)?;
             return match held.back {
@@ -529,7 +531,7 @@ impl Session {
         } else {
             Mods::NONE
         };
-        self.overlay.clear_tags()?;
+        self.overlay.clear_tags(action == Action::Hold)?;
         if !mods.is_empty() || !self.overlay.grabs_without_focus() {
             self.overlay.release_keyboard()?;
         }
@@ -800,12 +802,12 @@ fn scan(
 
 /// Shows `scanning` alone, in the input box:
 /// a round's first scan is slow, with no tags up yet.
-fn say_scanning(overlay: &mut Overlay, config: &Config) {
+fn say_scanning(overlay: &mut Overlay, config: &Config, holding: bool) {
     if config.info.scanning {
         let busy = Frame {
             status: Status {
                 info: Some(pick::scanning()),
-                ..overlay.idle()
+                ..overlay.idle(holding)
             },
             ..Frame::default()
         };

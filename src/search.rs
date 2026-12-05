@@ -259,12 +259,10 @@ impl Typing {
         source: &mut dyn Source,
         config: &Config,
     ) -> Result<Option<bool>> {
-        // What shows while a slow scan goes on: `scanning` under the box.
-        let busy = config.info.scanning.then(|| {
-            let mut busy = self.draw(config);
-            if self.scrolled {
-                busy = busy.bare();
-            }
+        // `scanning` under the box, only while a scroll has the matches
+        // hidden: as in hint mode, a background refresh says nothing.
+        let busy = (config.info.scanning && self.scrolled).then(|| {
+            let mut busy = self.draw(config).bare();
             busy.status.info = Some(pick::scanning());
             busy
         });
@@ -342,9 +340,11 @@ fn keys(
     config: &Config,
 ) -> Result<Pick> {
     let cursor = config.text_cursor;
-    // Nothing shows while the text is read: no tag to type yet.
+    // Only the box shows while the text is read, and it opens the keys.
+    // Never an empty frame first: the box would blink on each Tab or
+    // workspace switch.
     let verb = selector.armed().map(Action::name);
-    overlay.update(&frame(
+    overlay.show(&frame(
         None,
         false,
         verb,
