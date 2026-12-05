@@ -545,6 +545,7 @@ impl Marks {
             starts: Starts {
                 mark,
                 thickness: 1.0,
+                diameter: 4.0,
                 look: Mark {
                     background: accent,
                     border: accent,
@@ -568,9 +569,12 @@ impl Marks {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Starts {
     pub mark: StartMark,
-    /// Underline height or dot diameter, in logical px.
+    /// Underline height, in logical px.
     pub thickness: f32,
-    /// Shared fill; border, radius and padding apply only to boxes.
+    /// Dot diameter, in logical px.
+    pub diameter: f32,
+    /// The underline's and dot's fill; radius and padding shape boxes,
+    /// which take every match's soft fill so the letter shows through.
     pub look: Mark,
 }
 

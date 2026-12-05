@@ -1129,7 +1129,8 @@ impl Painter {
     }
 
     /// A word's first letter, at `letter`, as `[words.first_character]` marks it: a
-    /// line along the bottom of its box, a box over it, or a dot below it.
+    /// line along the bottom of its box, a translucent box over it, or a dot
+    /// centred on its box's bottom edge.
     #[allow(clippy::cast_precision_loss)] // screen coordinates are far below 2^24
     fn paint_start(
         &self,
@@ -1151,11 +1152,17 @@ impl Painter {
                 let y = letter.bottom() as f32 - starts.thickness;
                 (Rect::from_xywh(x, y, w, starts.thickness), line)
             }
-            StartMark::Box => (padded(letter, starts.look.padding), starts.look),
+            StartMark::Box => {
+                let tint = Mark {
+                    background: self.marks.all.background,
+                    ..starts.look
+                };
+                (padded(letter, starts.look.padding), tint)
+            }
             StartMark::Dot => {
-                let diameter = starts.thickness;
+                let diameter = starts.diameter;
                 let x = letter.x as f32 + (letter.w as f32 - diameter) / 2.0;
-                let y = letter.bottom() as f32 + 1.0;
+                let y = letter.bottom() as f32 - 1.0;
                 let dot = Mark {
                     border_width: 0.0,
                     radius: diameter / 2.0,
@@ -3684,20 +3691,20 @@ mod collision_tests {
     }
 
     #[test]
-    fn first_characters_share_the_fill_for_underlines_boxes_and_dots() {
+    fn first_characters_draw_solid_lines_and_dots_and_see_through_boxes() {
         let style = Style::default();
         let letter = BoxRect::new(20, 20, 10, 16);
-        let blue = Color::rgba(0, 0, 255, 255);
-        for (mark, middle, bottom, below) in [
+        let (solid, soft) = (Some(0xff), Some(0x4d));
+        for (mark, middle, lower, dot) in [
             (StartMark::Off, None, None, None),
-            (StartMark::Underline, None, Some(blue), None),
-            (StartMark::Box, Some(blue), Some(blue), None),
-            (StartMark::Dot, None, None, Some(blue)),
+            (StartMark::Underline, None, solid, None),
+            (StartMark::Box, soft, soft, None),
+            (StartMark::Dot, None, None, solid),
         ] {
             let mut marks = Marks::new(&style);
             marks.starts.mark = mark;
             marks.starts.thickness = 6.0;
-            marks.starts.look.background = blue;
+            marks.starts.diameter = 6.0;
             marks.starts.look.border_width = 0.0;
             let mut painter = Painter::new(&style, &marks, &style, &Info::default(), 1.0).unwrap();
             let mut pixmap = Pixmap::new(60, 60).unwrap();
@@ -3706,14 +3713,12 @@ mod collision_tests {
                 ..Frame::default()
             };
             painter.paint(&mut pixmap, &frame);
-            let at = |x, y| {
-                let p = pixmap.pixel(x, y).unwrap();
-                (p.alpha() > 0).then(|| Color::rgba(p.red(), p.green(), p.blue(), p.alpha()))
-            };
+            let at = |x, y| Some(pixmap.pixel(x, y).unwrap().alpha()).filter(|&a| a > 0);
             assert_eq!(at(25, 26), middle, "{mark:?}: the letter's middle");
-            assert_eq!(at(25, 35), bottom, "{mark:?}: its bottom row");
-            assert_eq!(at(25, 40), below, "{mark:?}: centered below the character");
-            assert_eq!(at(21, 40), None, "{mark:?}: outside the dot diameter");
+            assert_eq!(at(25, 33), lower, "{mark:?}: its lower part");
+            // The dot's top sits 1 px above the box's bottom edge (36).
+            assert_eq!(at(25, 38), dot, "{mark:?}: the dot's centre");
+            assert_eq!(at(21, 38), None, "{mark:?}: outside the dot diameter");
         }
     }
 
