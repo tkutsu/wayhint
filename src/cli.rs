@@ -55,7 +55,7 @@ pub enum Command {
         #[arg(long, conflicts_with = "default")]
         check: bool,
     },
-    /// Check the setup: config, Hyprland, Wayland protocols, accessibility,
+    /// Check the setup: config, the compositor, Wayland protocols, accessibility,
     /// fonts, and whether each open app shares its controls
     Doctor {
         /// Print the report as JSON
@@ -122,7 +122,7 @@ pub struct Dump {
         conflicts_with_all = ["window", "surfaces", "raw", "explain", "pixels"]
     )]
     pub text: Option<String>,
-    /// Scan this window (a Hyprland address, `0x...`) instead of the focused one
+    /// Scan this window (its compositor address: Hyprland `0x...`, Sway a number) instead of the focused one
     #[arg(long, hide = true)]
     pub address: Option<String>,
 }

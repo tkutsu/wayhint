@@ -4,9 +4,8 @@
 //!
 //! The protocol is one request per connection: connect to
 //! `$XDG_RUNTIME_DIR/hypr/$HYPRLAND_INSTANCE_SIGNATURE/.socket.sock`, write
-//! `j/<command>` (`j/` asks for JSON), read until Hyprland closes it. Plain
-//! functions, no trait: there is one compositor until a second one exists to
-//! show what's actually shared.
+//! `j/<command>` (`j/` asks for JSON), read until Hyprland closes it.
+//! `compositor` picks this module or `sway` for each call.
 //!
 //! Hyprland's JSON goes into private `Wire*` structs shaped exactly like it,
 //! then into wayhint's own [`Window`] and [`Monitor`]. If Hyprland renames a
@@ -21,10 +20,13 @@ use std::{
 };
 
 use anyhow::{Context as _, Result, bail};
-use serde::{Deserialize, Serialize, de::DeserializeOwned};
+use serde::{Deserialize, de::DeserializeOwned};
 
 use crate::{
-    desktop::{surfaces::Stack, tree::ObjectId},
+    desktop::{
+        compositor::{Kind, Monitor, Shown, Window},
+        surfaces::Stack,
+    },
     geometry::{Point, Rect},
 };
 
@@ -38,68 +40,6 @@ const TIMEOUT: Duration = Duration::from_secs(1);
 const MAPPED: &str = "repl local t = {} for _, l in ipairs(hl.get_layers()) do \
     if l.mapped then t[#t + 1] = l.address end end \
     return \"mapped \" .. table.concat(t, \" \")";
-
-/// A surface that can get tags, in global logical pixels: a toplevel
-/// window, a layer surface (a bar, a launcher), a layer's popup or an
-/// app's open menu.
-#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
-pub struct Window {
-    /// Hyprland's handle (`0x55...`), stable while the surface lives. A
-    /// popup has none, so it gets one made from its frame (see
-    /// `surfaces::popup`).
-    pub address: String,
-    pub pid: u32,
-    /// The app's class; a layer's namespace (`quickshell:bar`).
-    pub class: String,
-    /// Empty for layers and popups: they have none.
-    pub title: String,
-    pub rect: Rect,
-    /// Id of the monitor it's on, as in [`Monitor::id`].
-    pub monitor: i64,
-    /// Whether it has focus. The scan trusts the app's "active" frame only
-    /// for the focused window (see `atspi::pick_frame`).
-    pub focused: bool,
-    /// `#[serde(default)]`: snapshots saved before layers came in are all
-    /// of clients.
-    #[serde(default)]
-    pub kind: Kind,
-    /// For a layer or popup: the frames in the accessibility tree that may
-    /// be its own (see `surfaces::place`). Empty for a client, whose frame
-    /// is found by title, and for a layer no frame could be matched to: it
-    /// covers its box, but gets no tags.
-    #[serde(default, skip_serializing_if = "Vec::is_empty")]
-    pub frames: Vec<ObjectId>,
-}
-
-/// What a [`Window`] is. Hyprland knows the first two; popups and menus are
-/// known only from the accessibility bus.
-#[derive(Debug, Clone, Copy, Default, PartialEq, Eq, Serialize, Deserialize)]
-#[serde(rename_all = "kebab-case")]
-pub enum Kind {
-    /// A toplevel window.
-    #[default]
-    Client,
-    /// A layer surface, at one of layer shell's levels: 0 background,
-    /// 1 bottom, 2 top, 3 overlay.
-    Layer { level: u8 },
-    /// A popup of a layer surface: a bar's menu, a settings dropdown.
-    Popup,
-    /// An app's open menu, a popup of its window, right above that window
-    /// (see `surfaces::add_menus`).
-    Menu,
-}
-
-/// A monitor's place in the global layout, in logical pixels.
-#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
-pub struct Monitor {
-    pub id: i64,
-    /// The output name (`HDMI-A-1`), which is also the `wl_output` name.
-    pub name: String,
-    pub rect: Rect,
-    pub scale: f64,
-    /// Whether it has the keyboard focus: a run starts on this one.
-    pub focused: bool,
-}
 
 #[derive(Deserialize)]
 #[allow(clippy::struct_excessive_bools)] // shaped like Hyprland's JSON, flags and all
@@ -383,25 +323,6 @@ fn ensure_address(address: &str) -> Result<()> {
     Ok(())
 }
 
-/// What a monitor shows as far as Hyprland knows: everything but popups.
-pub struct Shown {
-    /// The monitor's clients and mapped layers, stacked (see [`shown_of`]),
-    /// with no frames matched to the layers yet.
-    pub stack: Stack,
-    /// The monitor's box.
-    pub screen: Rect,
-    /// Every mapped layer on every monitor, bottom to top within each, for
-    /// telling a layer's frame from a popup's.
-    pub layers: Vec<Window>,
-    /// Every monitor's top-left corner, by id: where Qt reports a layer.
-    pub corners: HashMap<i64, Point>,
-    /// Every process with a client, on any workspace.
-    pub client_pids: BTreeSet<u32>,
-    /// The clients run through Xwayland, by address. An X11 app's menu is
-    /// a client of its own, and boxes it in global coordinates.
-    pub xwayland: BTreeSet<String>,
-}
-
 /// What `monitor` shows, bottom to top: the order Hyprland's own hit test
 /// reads it in, so the last surface holding a point is the one a click
 /// there reaches. Wayhint's own layer (its tags) is left out.
@@ -626,6 +547,17 @@ pub fn events() -> Result<UnixStream> {
     Ok(socket)
 }
 
+/// Takes the whole lines in `pending`: whether any means the monitor named
+/// `monitor` may now show another workspace (see [`changes_workspace`]).
+pub fn heard(pending: &mut Vec<u8>, monitor: &str) -> bool {
+    let mut changed = false;
+    while let Some(end) = pending.iter().position(|&b| b == b'\n') {
+        let line: Vec<u8> = pending.drain(..=end).collect();
+        changed |= changes_workspace(String::from_utf8_lossy(&line).trim_end(), monitor);
+    }
+    changed
+}
+
 /// Whether the event `line` means the monitor named `monitor` may now show
 /// another workspace.
 ///
@@ -633,7 +565,7 @@ pub fn events() -> Result<UnixStream> {
 /// where a run puts its tags. A special workspace opening or closing does,
 /// last: `activespecialv2>>ID,NAME,MONITOR`. Each change sends a v1 event
 /// too, so only the v2 one counts: one change, one rescan.
-pub fn changes_workspace(line: &str, monitor: &str) -> bool {
+fn changes_workspace(line: &str, monitor: &str) -> bool {
     match line.split_once(">>") {
         Some(("workspacev2", _)) => true,
         Some(("activespecialv2", data)) => data.rsplit(',').next() == Some(monitor),

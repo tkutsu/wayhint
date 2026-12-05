@@ -17,7 +17,7 @@ use std::{
 use anyhow::{Context as _, Result};
 use zbus::zvariant::Value;
 
-use crate::desktop::hyprland;
+use crate::desktop::compositor;
 
 /// How long a notification stays: long enough to read one sentence. The
 /// server may keep it longer, as a shell does while the pointer is on it.
@@ -100,7 +100,7 @@ pub fn warn(message: &str) {
     record("WARN", message);
     eprintln!("{message}");
     if !std::io::stderr().is_terminal() && notify(message).is_err() {
-        let _ = hyprland::notify(message, NOTIFY_MS);
+        let _ = compositor::notify(message, NOTIFY_MS);
     }
 }
 

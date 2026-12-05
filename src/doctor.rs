@@ -116,7 +116,7 @@ pub fn run(config: Result<Config>, explicit: Option<&Path>, json: bool) -> Resul
             None
         }
     };
-    let monitors = hyprland(&mut checks);
+    let monitors = compositor(&mut checks);
     wayland(&mut checks, &monitors);
     let bus = match Desktop::connect().and_then(|desktop| desktop.bus_apps()) {
         Ok(bus) => {
@@ -193,8 +193,9 @@ pub fn run(config: Result<Config>, explicit: Option<&Path>, json: bool) -> Resul
     Ok(())
 }
 
-/// Hyprland's socket, and the monitors it reports.
-fn hyprland(checks: &mut Vec<Check>) -> Vec<Monitor> {
+/// The compositor's socket, and the monitors it reports.
+fn compositor(checks: &mut Vec<Check>) -> Vec<Monitor> {
+    let name = desktop::Compositor::get().map_or("compositor", desktop::Compositor::name);
     match desktop::monitors() {
         Ok(monitors) => {
             let list: Vec<String> = monitors
@@ -204,11 +205,11 @@ fn hyprland(checks: &mut Vec<Check>) -> Vec<Monitor> {
                     format!("{} at scale {}{focused}", m.name, m.scale)
                 })
                 .collect();
-            checks.push(Check::new(Mark::Ok, "Hyprland", list.join("; ")));
+            checks.push(Check::new(Mark::Ok, name, list.join("; ")));
             monitors
         }
         Err(e) => {
-            checks.push(Check::new(Mark::Fail, "Hyprland", format!("{e:#}")));
+            checks.push(Check::new(Mark::Fail, name, format!("{e:#}")));
             Vec::new()
         }
     }

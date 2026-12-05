@@ -34,7 +34,7 @@ pub fn start_or_stop(text: bool) -> Result<Option<UnixDatagram>> {
     let runtime = env::var_os("XDG_RUNTIME_DIR")
         .context("XDG_RUNTIME_DIR is not set: run wayhint inside your desktop session")?;
     let display = env::var_os("WAYLAND_DISPLAY")
-        .context("WAYLAND_DISPLAY is not set: run wayhint inside your Hyprland session")?;
+        .context("WAYLAND_DISPLAY is not set: run wayhint inside your Wayland session")?;
     let mut name = b"wayhint:".to_vec();
     name.extend_from_slice(runtime.as_encoded_bytes());
     name.push(b':');

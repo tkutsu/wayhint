@@ -231,12 +231,12 @@ impl Camera {
 /// Dispatches `queue`'s events into `heard` until `done` or `until`,
 /// waiting on the socket in between: a compositor that never answers costs
 /// the deadline, not the run.
-fn wait(
+pub(super) fn wait<S>(
     conn: &Connection,
-    queue: &mut EventQueue<Heard>,
-    heard: &mut Heard,
+    queue: &mut EventQueue<S>,
+    heard: &mut S,
     until: Instant,
-    done: impl Fn(&Heard) -> bool,
+    done: impl Fn(&S) -> bool,
 ) -> Result<()> {
     loop {
         queue.dispatch_pending(heard)?;

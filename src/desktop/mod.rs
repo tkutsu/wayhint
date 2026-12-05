@@ -1,7 +1,7 @@
 //! Everything about the world outside wayhint: the compositor and the
 //! accessibility tree, behind a few calls on [`Desktop`] (what a monitor
 //! shows and how it stacks, scan it, re-check a target) plus a few plain
-//! Hyprland queries. The rest of the program sees plain data (`Window`,
+//! compositor queries (Hyprland or Sway, see `compositor`). The rest of the program sees plain data (`Window`,
 //! `Monitor`, `Snapshot`, `Verdict`), never a socket, a D-Bus proxy or a
 //! future.
 //!
@@ -16,6 +16,8 @@
 
 mod atspi;
 mod capture;
+mod compositor;
+mod cursor_probe;
 pub mod filter;
 mod hyprland;
 mod kitty;
@@ -23,6 +25,7 @@ mod menus;
 mod notify;
 pub mod recheck;
 pub mod surfaces;
+mod sway;
 pub mod tree;
 
 use std::{
@@ -46,9 +49,9 @@ use self::{
 };
 pub use self::{
     atspi::{BusApps, Stats},
-    hyprland::{
-        CursorVisibility, Kind, Monitor, Window, changes_workspace, clients, cursor, events,
-        focus_window, focused_window, monitors, window_by_address,
+    compositor::{
+        Compositor, CursorVisibility, Kind, Monitor, Window, clients, cursor, events, focus_window,
+        focused_window, monitors, window_by_address,
     },
     kitty::{is_kitty, listen_on},
     notify::{log, warn},
@@ -214,8 +217,8 @@ impl Desktop {
             .block_on(self.scanner.scan(window, self.bounds))
     }
 
-    /// What `monitor` shows, bottom to top: Hyprland's clients and layers
-    /// (see `hyprland::shown`), each layer with the frames that may be its
+    /// What `monitor` shows, bottom to top: the compositor's clients and
+    /// layers (see `compositor::shown`), each layer with the frames that may be its
     /// own, then the popups, and each open menu right above its window
     /// (once [`Desktop::watch_menus`] is on). Frames are read only for the
     /// apps that have a layer and no client.
@@ -223,7 +226,7 @@ impl Desktop {
     /// covers the whole monitor (`surfaces::unknown`), whichever monitor its
     /// layers are on: a popup can reach past its layer's output.
     pub fn stack(&self, monitor: i64) -> Result<Stack> {
-        let shown = hyprland::shown(monitor)?;
+        let shown = compositor::shown(monitor)?;
         let pids: BTreeSet<u32> = shown
             .layers
             .iter()
@@ -908,7 +911,7 @@ fn placed(snapshot: &Snapshot, text: &Text, span: &Span, parts: Vec<Rect>) -> Ve
 pub fn wayland() -> Result<Connection> {
     Connection::connect_to_env().map_err(|e| {
         anyhow!(
-            "can't reach the Wayland compositor ({e}): run wayhint inside your Hyprland \
+            "can't reach the Wayland compositor ({e}): run wayhint inside your Wayland \
              session, where WAYLAND_DISPLAY is set"
         )
     })

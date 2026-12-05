@@ -361,41 +361,36 @@ impl Overlay {
         self.state.text_run = text;
     }
 
-    /// Listens to Hyprland for this monitor showing another workspace,
+    /// Listens to the compositor for this monitor showing another workspace,
     /// which comes as [`Event::Workspace`]. Changes heard while one is
     /// still waiting to be taken make no second one.
     pub fn follow_workspaces(&mut self) -> Result<()> {
-        let socket = desktop::events()?;
-        let monitor = self.monitor.name.clone();
-        // A read can end mid-line: the rest comes with the next one.
-        let mut pending = Vec::new();
+        let (socket, mut workspaces) = desktop::events(&self.monitor.name)?;
         let source = Generic::new(socket, Interest::READ, Mode::Level);
         self.event_loop
             .handle()
             .insert_source(source, move |_, socket, state: &mut State| {
                 let mut buffer = [0; 4096];
+                let mut changed = false;
                 loop {
                     match (&**socket).read(&mut buffer) {
-                        Ok(n) if n > 0 => pending.extend_from_slice(&buffer[..n]),
+                        Ok(n) if n > 0 => changed |= workspaces.heard(&buffer[..n]),
                         Err(e) if e.kind() == ErrorKind::WouldBlock => break,
-                        // Hyprland hung up: the tags stop following, and
-                        // the run goes on.
+                        // The compositor hung up: the tags stop following,
+                        // and the run goes on.
                         _ => return Ok(PostAction::Remove),
                     }
                 }
-                while let Some(end) = pending.iter().position(|&b| b == b'\n') {
-                    let line: Vec<u8> = pending.drain(..=end).collect();
-                    let line = String::from_utf8_lossy(&line);
-                    if desktop::changes_workspace(line.trim_end(), &monitor)
-                        && !state.events.contains(&Event::Workspace)
-                    {
-                        state.events.push_back(Event::Workspace);
-                    }
+                if changed && !state.events.contains(&Event::Workspace) {
+                    state.events.push_back(Event::Workspace);
                 }
                 Ok(PostAction::Continue)
             })
             .map_err(|e| {
-                anyhow::anyhow!("adding Hyprland's events to the event loop: {}", e.error)
+                anyhow::anyhow!(
+                    "adding the compositor's events to the event loop: {}",
+                    e.error
+                )
             })?;
         Ok(())
     }
