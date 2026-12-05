@@ -105,6 +105,23 @@ impl Text {
         self.content.chars().skip(skip).take(take).collect()
     }
 
+    /// The line characters `start..end` sit on: from the line break before
+    /// them to the one after.
+    fn line(&self, start: u32, end: u32) -> String {
+        let chars: Vec<char> = self.content.chars().collect();
+        let start = (start.saturating_sub(self.start) as usize).min(chars.len());
+        let end = (end.saturating_sub(self.start) as usize).clamp(start, chars.len());
+        let from = chars[..start]
+            .iter()
+            .rposition(|&c| c == '\n')
+            .map_or(0, |at| at + 1);
+        let to = chars[end..]
+            .iter()
+            .position(|&c| c == '\n')
+            .map_or(chars.len(), |at| end + at);
+        chars[from..to].iter().collect()
+    }
+
     /// Clips a character box to the object's box and its containing area.
     /// An empty object box is unknown, so only the area clips it then.
     fn clip(&self, part: Rect) -> Option<Rect> {
@@ -358,6 +375,13 @@ impl Folded {
 /// of time to say.
 pub type Located = Option<Vec<Rect>>;
 
+/// The current match as the eye knows it, to find it again in text read
+/// afresh: the line it's on, and where it showed.
+pub struct Anchor {
+    line: String,
+    at: Point,
+}
+
 /// One text mode: the texts it searches, what's typed, the matches and the
 /// current one.
 pub struct Search {
@@ -426,6 +450,43 @@ impl Search {
             &self.query[self.query.chars().next().map_or(0, char::len_utf8)..]
         } else {
             &self.query
+        }
+    }
+
+    /// Types what `before` had typed, its leading verb symbol too: the
+    /// same query over text read again.
+    pub fn retype(&mut self, before: &Self) {
+        self.query.clone_from(&before.query);
+        self.verb_prefix = before.verb_prefix;
+    }
+
+    /// The current match's [`Anchor`], if there's one.
+    pub fn anchor(&self) -> Option<Anchor> {
+        let found = self.current()?;
+        let text = &self.texts[found.span.text];
+        Some(Anchor {
+            line: text.line(found.span.start, found.span.end),
+            at: found.point(),
+        })
+    }
+
+    /// Makes the match `anchor` names current again: one on the same line,
+    /// so a line that scrolled keeps it, else the nearest to where it was.
+    pub fn keep(&mut self, anchor: &Anchor) {
+        let distance = |at: Point| {
+            let (dx, dy) = (
+                i64::from(at.x) - i64::from(anchor.at.x),
+                i64::from(at.y) - i64::from(anchor.at.y),
+            );
+            dx * dx + dy * dy
+        };
+        let nearest = self.matches.iter().enumerate().min_by_key(|(_, found)| {
+            let text = &self.texts[found.span.text];
+            let moved = text.line(found.span.start, found.span.end) != anchor.line;
+            (moved, distance(found.point()))
+        });
+        if let Some((index, _)) = nearest {
+            self.current = index;
         }
     }
 
@@ -944,6 +1005,56 @@ mod tests {
         assert_eq!(search.position(), (3, 3), "back from the first is the last");
         search.next();
         assert_eq!(search.position(), (1, 3), "on from the last is the first");
+    }
+
+    #[test]
+    fn a_reread_keeps_the_query_and_the_current_line_through_a_scroll() {
+        let mut before = Search::new(vec![
+            text("cargo build", Rect::new(0, 0, 200, 10)),
+            text("cargo test", Rect::new(0, 10, 200, 10)),
+        ]);
+        "cargo".chars().for_each(|c| before.push(c));
+        locate(&mut before);
+        before.update(&everywhere);
+        before.next();
+        let anchor = before.anchor().expect("a current match");
+
+        // One line up, and a new match where the current one was.
+        let mut after = Search::new(vec![
+            text("cargo build", Rect::new(0, -10, 200, 10)),
+            text("cargo test", Rect::new(0, 0, 200, 10)),
+            text("cargo run", Rect::new(0, 10, 200, 10)),
+        ]);
+        after.retype(&before);
+        locate(&mut after);
+        after.update(&everywhere);
+        after.keep(&anchor);
+        assert_eq!(after.query(), "cargo");
+        assert_eq!(
+            after.current().map(|m| m.span.text),
+            Some(1),
+            "its line, moved"
+        );
+        assert_eq!(after.current().map(|m| m.parts[0].y), Some(0));
+
+        // Its line gone: the nearest match to where it was.
+        let mut gone = Search::new(vec![text("cargo run", Rect::new(0, 20, 200, 10))]);
+        gone.retype(&before);
+        locate(&mut gone);
+        gone.update(&everywhere);
+        gone.keep(&anchor);
+        assert_eq!(gone.position(), (1, 1));
+    }
+
+    #[test]
+    fn a_line_runs_between_breaks() {
+        let read = Text {
+            start: 4,
+            ..text("one\ntwo three\nfour", Rect::new(0, 0, 10, 10))
+        };
+        assert_eq!(read.line(8, 11), "two three");
+        assert_eq!(read.line(4, 5), "one");
+        assert_eq!(read.line(20, 22), "four");
     }
 
     fn spatial_search(points: &[(i32, i32)]) -> Search {

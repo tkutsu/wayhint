@@ -61,7 +61,11 @@ const PROTOCOLS: [(&str, Mark, &str); 7] = [
         Mark::Fail,
         "the overlay wayhint draws on",
     ),
-    ("xdg_wm_base", Mark::Fail, "the popup the hints are drawn on"),
+    (
+        "xdg_wm_base",
+        Mark::Fail,
+        "the popup the hints are drawn on",
+    ),
     (
         "zwlr_virtual_pointer_manager_v1",
         Mark::Fail,

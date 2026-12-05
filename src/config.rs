@@ -376,7 +376,9 @@ impl Binding {
         match self {
             Self::Key(key) if !key.is_empty() => Ok(Some(key)),
             Self::Disabled(false) => Ok(None),
-            _ => bail!("[keys] {command}: give a key or false; use default_action for a hint typed alone"),
+            _ => bail!(
+                "[keys] {command}: give a key or false; use default_action for a hint typed alone"
+            ),
         }
     }
 }

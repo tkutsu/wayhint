@@ -250,7 +250,7 @@ impl Typing {
     }
 
     /// Scans the windows and reads their text again, and if either
-    /// changed, draws them, a target found again keeping its tag. Whether
+    /// changed, finds what's typed in it again and draws that. Whether
     /// they changed; `None` from a source that never does.
     fn refresh(
         &mut self,
@@ -296,7 +296,29 @@ impl Typing {
         }
         *shown = fresh;
         overlay.set_layout(shown);
-        self.search = read(texts, shown, source, config);
+        // The query goes on over the new text, and the match that was
+        // current stays so where it still shows, even moved: the pointer
+        // waits for the next key, not chasing a terminal's output.
+        let was = self
+            .search
+            .current()
+            .map(|found| (found.span.text, found.span.start));
+        let anchor = self.search.anchor();
+        let mut search = read(texts, shown, source, config);
+        search.retype(&self.search);
+        if !search.query().is_empty() {
+            find(&mut search, shown, source);
+            if let Some(anchor) = &anchor {
+                search.keep(anchor);
+            }
+        }
+        self.search = search;
+        self.stale = false;
+        if let Some(((id, at), found)) = self.jumped.zip(self.search.current())
+            && Some(id) == was
+        {
+            self.jumped = Some(((found.span.text, found.span.start), at));
+        }
         overlay.update(&self.draw(config))?;
         Ok(Some(true))
     }
@@ -376,11 +398,9 @@ fn keys(
     let next = |every: Option<Duration>| every.map(|every| Instant::now() + every);
     let mut due = next(every);
     loop {
-        // Only while nothing is typed: a key freezes what was read.
-        let refresh = due.filter(|_| now.idle());
-        let Some(event) = overlay.next_event(refresh)? else {
+        let Some(event) = overlay.next_event(due)? else {
             let at = Instant::now();
-            if refresh.is_some_and(|due| due <= at) {
+            if due.is_some_and(|due| due <= at) {
                 // A scan holds up the keys, so none while an arrow or a
                 // scroll key is held: the pointer would freeze mid-move.
                 // It goes ahead once the key is let go.
