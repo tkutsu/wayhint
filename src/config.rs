@@ -50,7 +50,6 @@ struct File {
     scan: FileScan,
     words: FileWords,
     input: FileInput,
-    messages: FileInfo,
 }
 
 impl File {
@@ -156,13 +155,6 @@ impl FileInput {
             style,
         })
     }
-}
-
-/// `[messages]`: whether the input box's second line is drawn.
-#[derive(Debug, Default, Deserialize)]
-#[serde(default)]
-struct FileInfo {
-    visible: Option<bool>,
 }
 
 #[derive(Debug, Default, Deserialize)]
@@ -499,7 +491,7 @@ pub struct Config {
     pub marks: Marks,
     /// The box for an armed verb, `drop` and text mode's query: `[input]`.
     pub input: Input,
-    /// The box for what wayhint has to say: `[messages]`.
+    /// The box for what wayhint has to say beside the input box.
     pub info: Info,
     /// Where an action lands within a text match: `[words] cursor`.
     pub text_cursor: TextCursor,
@@ -1186,10 +1178,6 @@ impl Config {
         let find_color = file.words.color.unwrap_or(style::FIND);
         let marks = Marks::tinted(find_color, style.radius, file.words.first_character);
         let input = file.input.resolve(&style)?;
-        let info = Info {
-            visible: file.messages.visible.unwrap_or(true),
-            ..Info::default()
-        };
         let nudge = file.pointer.nudge.unwrap_or(NUDGE);
         if nudge == 0 {
             bail!("[pointer] nudge_px = 0: an arrow press must move at least 1 px");
@@ -1213,7 +1201,7 @@ impl Config {
             find_color,
             marks,
             input,
-            info,
+            info: Info::default(),
             text_cursor: file.words.cursor,
             text_auto_accept: file.words.auto_accept,
             text_drop_no_match: file.words.drop_no_match,
@@ -1299,7 +1287,7 @@ impl Config {
         )
     }
 
-    /// `[input]` and `[messages]`, for `render`.
+    /// `[input]`, for `render`.
     fn render_box(&self) -> String {
         let style = &self.input.style;
         format!(
@@ -1307,15 +1295,12 @@ impl Config {
              visible = {}   # false: not drawn, still sent to a listener such as a bar\n\
              count = {}   # find mode's match count, right-aligned in the box\n\
              position = \"{}\"   # on the screen: center, top, bottom, left, right, or a corner as top-left\n\
-             offset = [{}, {}]   # px from there, right and down\n\
-             \n[messages]\n\
-             visible = {}   # the box over or under the input box; false still sends it to a listener\n",
+             offset = [{}, {}]   # px from there, right and down\n",
             self.input.visible,
             self.input.count,
             style.position.name(),
             style.offset[0],
             style.offset[1],
-            self.info.visible,
         )
     }
 
@@ -2154,6 +2139,7 @@ mod tests {
             "[input]\nprefix = \"find: \"",
             "[messages]\nno_match_color = \"#f00\"",
             "[messages]\nduration_ms = 2000",
+            "[messages]\nvisible = false",
         ] {
             let ignored = Config::parse(gone, &us()).map_or(true, |c| !c.skipped.is_empty());
             assert!(ignored, "{gone}");
@@ -2468,22 +2454,14 @@ mod tests {
     }
 
     #[test]
-    fn each_line_of_the_input_box_can_be_hidden_on_its_own() {
-        let both = Config::parse("", &us()).unwrap();
-        assert!(both.input.visible && both.info.visible, "drawn by default");
-        for (file, input, info) in [
-            ("[input]\nvisible = false", false, true),
-            ("[messages]\nvisible = false", true, false),
-            (
-                "[input]\nvisible = false\n[messages]\nvisible = false",
-                false,
-                false,
-            ),
-        ] {
-            let config = Config::parse(file, &us()).unwrap();
-            assert_eq!((config.input.visible, config.info.visible), (input, info));
-            let again = Config::parse(&config.render(), &us()).unwrap();
-            assert_eq!((again.input.visible, again.info.visible), (input, info));
-        }
+    fn the_input_box_can_be_hidden() {
+        assert!(
+            Config::parse("", &us()).unwrap().input.visible,
+            "drawn by default"
+        );
+        let hidden = Config::parse("[input]\nvisible = false", &us()).unwrap();
+        assert!(!hidden.input.visible);
+        let again = Config::parse(&hidden.render(), &us()).unwrap();
+        assert!(!again.input.visible);
     }
 }

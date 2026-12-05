@@ -151,9 +151,8 @@ pub struct Overlay {
     monitor: Monitor,
     /// Where the input box goes besides the screen, once the run asks.
     feed: Option<Feed>,
-    /// `[input] visible` and `[messages] visible`: which of the input box's
-    /// lines the overlay draws.
-    visible: (bool, bool),
+    /// `[input] visible`: whether the overlay draws the input box.
+    visible: bool,
     /// The current local frame, kept to redraw it alone (a peek, a shake).
     frame: Frame,
     /// Only while taking keys: keyboard-driven motion must stay visible.
@@ -305,7 +304,7 @@ impl Overlay {
             pixmap,
             monitor: monitor.clone(),
             feed: None,
-            visible: (input.visible, info.visible),
+            visible: input.visible,
             frame: Frame::default(),
             cursor_visibility: None,
             fade: motion::Fade::new(Instant::now()),
@@ -494,7 +493,7 @@ impl Overlay {
             .into_iter()
             .map(|text| {
                 let idle = Status::idle(text, false).offering_help(self.help.as_deref());
-                idle.visible(self.visible.0, false)
+                idle.visible(self.visible)
             })
             .filter(|idle| idle.line().is_some())
             .collect();
@@ -682,7 +681,7 @@ impl Overlay {
                 })
                 .collect(),
             starts: frame.starts.iter().map(|r| r.offset(shift)).collect(),
-            status: frame.status.visible(self.visible.0, self.visible.1),
+            status: frame.status.visible(self.visible),
         };
         let current = local.highlights.iter().find(|h| h.current);
         self.pop
@@ -815,7 +814,7 @@ impl Overlay {
             feed.send(status);
         }
         self.set_frame(Frame {
-            status: status.visible(self.visible.0, self.visible.1),
+            status: status.visible(self.visible),
             ..Frame::default()
         });
         self.present_frame()?;

@@ -103,7 +103,7 @@ const SECTIONS = [
      sub: 'Marks where each word starts while nothing is typed, so you can see what to type.'},
     {k: 'words.cursor', label: 'Pointer lands at', t: 'seg', d: 'center', o: [['start', 'Start'], ['center', 'Center'], ['end', 'End']],
      sub: 'Where on a match the pointer goes when you act on it.'}]}]},
-{id: 'input', name: 'Input Box', tile: '#5e5ce6', desc: 'What you type, the mode dot, the match count and messages.', groups: [
+{id: 'input', name: 'Input Box', tile: '#5e5ce6', desc: 'What you type, the mode dot and the match count.', groups: [
   {title: 'Input box', rows: [
     {k: 'input.visible', label: 'Show input box', t: 'sw', d: true,
      sub: 'Shows the mode and what you type. Turn it off if your bar shows them instead.'},
@@ -112,9 +112,7 @@ const SECTIONS = [
     {k: 'input.position', label: 'Position', t: 'anchor', d: 'bottom',
      sub: 'Where on the screen the box sits. It moves aside while it covers a match.'},
     {k: 'input.offset', label: 'Offset', t: 'offset', d: [0, 0],
-     sub: 'Moves the box right and down by this many pixels. Negative values move it left and up.'},
-    {k: 'messages.visible', label: 'Show messages', t: 'sw', d: true,
-     sub: 'Notes in a small box by the input box: “No matching hint”, the list of actions, and “Scanning…” when a scan is slow.'}]}]},
+     sub: 'Moves the box right and down by this many pixels. Negative values move it left and up.'}]}]},
 {id: 'pointer', name: 'Pointer', tile: '#af52de', desc: 'Where the pointer goes during and after a run.', groups: [
   {title: 'Return', rows: [
     {k: 'pointer.restore_on_action', label: 'Return after each action', t: 'sw', d: false,
@@ -300,11 +298,7 @@ input() {
   const side = ['start', 'center', 'end'];
   const keys = ['Tab', st['keys.help']].filter(Boolean).map(k => `<kbd>${esc(k)}</kbd>`).join('');
   const box = st['input.visible'] ? `<div class="ib2"><span class="dot" style="background:${st['hints.color']}"></span>Type a hint<span class="kc2">${keys}</span></div>` : '';
-  // What a slow first scan says. The message box sits over the input box
-  // in the screen's lower half and under it otherwise, as wayhint draws it.
-  const line = st['messages.visible'] ? '<div class="msg">Scanning…</div>' : '';
-  const both = v === 2 ? line + box : box + line;
-  return `<div class="scr"><div class="win" style="left:6%;top:8%;width:52%;height:58%"></div><div class="win" style="left:48%;top:30%;width:46%;height:56%;opacity:.85"></div><div class="ibl"><div class="ibw" style="justify-self:${side[h]};align-self:${side[v]};left:${cq(ox)};top:${cq(oy)}">${both || '<div class="hid">Hidden · your bar can still show it</div>'}</div></div></div>`;
+  return `<div class="scr"><div class="win" style="left:6%;top:8%;width:52%;height:58%"></div><div class="win" style="left:48%;top:30%;width:46%;height:56%;opacity:.85"></div><div class="ibl"><div class="ibw" style="justify-self:${side[h]};align-self:${side[v]};left:${cq(ox)};top:${cq(oy)}">${box || '<div class="hid">Hidden · your bar can still show it</div>'}</div></div></div>`;
 },
 advanced() {
   const every = st['scan.refresh_ms'];

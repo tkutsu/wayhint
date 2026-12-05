@@ -38,11 +38,6 @@ use crate::{
 
 /// Gap kept between a tag and the monitor's edge, in px.
 const EDGE: f32 = 2.0;
-/// The most lines a message takes; the rest is cut, ending in `…`.
-const MESSAGE_LINES: usize = 2;
-/// The narrowest a message wraps at, in ems of the box's text: a terse
-/// message keeps to one line, however little is typed above it.
-const MESSAGE_WIDTH: f32 = 16.0;
 /// The input box's distance from the screen's edges, in px: clear of a bar.
 const MARGIN: i32 = 40;
 /// The mode's dot in front of what's typed, and the gap after it, in px.
@@ -1069,7 +1064,7 @@ impl Painter {
         frame: &Frame,
         area: (f32, f32),
     ) -> Option<Rect> {
-        let rows = self.rows(frame, area.0);
+        let rows = self.rows(frame);
         if rows.is_empty() {
             return None;
         }
@@ -1432,14 +1427,10 @@ impl Painter {
         }
     }
 
-    /// The input box's lines: what's typed, then the message, wrapped
-    /// within a screen `width` wide.
-    fn rows(&self, frame: &Frame, width: f32) -> Vec<Row> {
-        let text = &self.messages;
+    /// The input box's lines: what's typed, then the message's lines.
+    fn rows(&self, frame: &Frame) -> Vec<Row> {
         let mut rows = Vec::new();
-        let mut typed = 0.0;
         if let Some((line, dimmed)) = frame.status.line() {
-            typed = self.input.width(&line);
             rows.push(self.input.row(&line, frame.status.verb_len(), dimmed));
         }
         // A miss is marked in the box itself, when there's a box.
@@ -1451,16 +1442,9 @@ impl Painter {
         }) = frame.status.info.as_ref().filter(|_| !marked)
         {
             let color = Info::color(*kind);
-            let screen = width - 2.0 * (EDGE + text.style.padding[1]);
-            let room = screen.min(typed.max(MESSAGE_WIDTH * text.style.size));
             let keys = message.contains('\t');
-            let lines = if keys {
-                message.split('\n').map(str::to_owned).collect()
-            } else {
-                wrap(message, room, MESSAGE_LINES, |c| text.advance(c))
-            };
-            rows.extend(lines.into_iter().enumerate().map(|(i, line)| Row {
-                text: line,
+            rows.extend(message.split('\n').enumerate().map(|(i, line)| Row {
+                text: line.to_owned(),
                 verb: 0,
                 dimmed: 0,
                 faint: None,
@@ -1858,49 +1842,6 @@ impl TextPainter {
             }
         })
     }
-}
-
-/// `text` in at most `most` lines no wider than `room`, broken at spaces,
-/// or inside a word too wide for a line. What doesn't fit is cut, and the
-/// last line ends in `…`.
-fn wrap(text: &str, room: f32, most: usize, advance: impl Fn(char) -> f32) -> Vec<String> {
-    let width = |s: &str| s.chars().map(&advance).sum::<f32>();
-    let mut lines = Vec::new();
-    let mut line = String::new();
-    for word in text.split_whitespace() {
-        let joined = if line.is_empty() {
-            word.to_owned()
-        } else {
-            format!("{line} {word}")
-        };
-        if width(&joined) <= room {
-            line = joined;
-            continue;
-        }
-        if !line.is_empty() {
-            lines.push(std::mem::take(&mut line));
-        }
-        for letter in word.chars() {
-            if !line.is_empty() && width(&line) + advance(letter) > room {
-                lines.push(std::mem::take(&mut line));
-            }
-            line.push(letter);
-        }
-    }
-    if !line.is_empty() {
-        lines.push(line);
-    }
-    if lines.len() > most {
-        lines.truncate(most);
-        if let Some(last) = lines.last_mut() {
-            while !last.is_empty() && width(last.trim_end()) + advance('…') > room {
-                last.pop();
-            }
-            last.truncate(last.trim_end().len());
-            last.push('…');
-        }
-    }
-    lines
 }
 
 /// Where a tag of `size` goes with its `position` point on `at`, nudged to
@@ -2657,7 +2598,7 @@ mod tests {
     }
 
     #[test]
-    fn a_miss_is_marked_where_the_count_goes_and_said_without_a_box() {
+    fn a_miss_is_marked_where_the_count_goes() {
         let tags = Style::default();
         let input = Style {
             size: 30.0,
@@ -2709,10 +2650,6 @@ mod tests {
             (60, 60, 60),
             "the exclamation mark shows the box"
         );
-
-        let alone = paint(&mut painter, missed.visible(false, true));
-        let said = bounds(&alone, is_red);
-        assert!(said[2] - said[0] > mark[2] - mark[0], "said in words");
     }
 
     #[test]
@@ -2736,12 +2673,12 @@ mod tests {
             for message in [false, true] {
                 let frame = Frame {
                     status: Status {
-                        info: message.then(|| Message::new(Notice::NoTargets, "no targets")),
+                        info: message.then(|| Message::new(Notice::Help, "Close\tEsc")),
                         ..Status::text(None, false, query, None)
                     },
                     ..Frame::default()
                 };
-                let rows = painter.rows(&frame, 800.0);
+                let rows = painter.rows(&frame);
                 assert_eq!(rows.len(), 1 + usize::from(message), "{query:?} {message}");
                 assert!(drawn(&mut painter, &frame), "{query:?} {message}");
             }
@@ -2750,7 +2687,7 @@ mod tests {
             status: Status::tags(String::new(), None, false),
             ..Frame::default()
         };
-        assert_eq!(painter.rows(&hints, 800.0)[0].text, crate::status::HINTS);
+        assert_eq!(painter.rows(&hints)[0].text, crate::status::HINTS);
         assert!(
             !drawn(&mut painter, &Frame::default()),
             "nothing between rounds"
@@ -2970,23 +2907,6 @@ mod tests {
         }
     }
 
-    #[test]
-    fn messages_wrap_to_two_lines_and_say_when_cut() {
-        let wrap = |text, room| wrap(text, room, 2, |_| 10.0);
-        assert_eq!(wrap("scanning", 100.0), ["scanning"]);
-        assert_eq!(wrap("no tag starts with x", 100.0), ["no tag", "starts…"]);
-        assert_eq!(
-            wrap("abcdefghijklmno", 100.0),
-            ["abcdefghij", "klmno"],
-            "a word wider than a line breaks inside"
-        );
-        assert_eq!(
-            wrap("aaaaaaaaaa bbbbbbbbbb cc", 100.0),
-            ["aaaaaaaaaa", "bbbbbbbbb…"],
-            "the cut mark fits in the line"
-        );
-    }
-
     /// A painter whose input box sits `offset` from the top-left corner,
     /// white on opaque grey.
     fn boxed(offset: [i32; 2]) -> Painter {
@@ -3178,6 +3098,7 @@ mod tests {
             padding: [12.0, 18.0],
             position: Position::TopLeft,
             offset: [10, 10],
+            text: Color::rgba(255, 200, 0, 255),
             ..crate::style::Input::new(&tags).style
         };
         let info = Info {
@@ -3187,7 +3108,7 @@ mod tests {
         let mut painter = Painter::new(&tags, &Marks::new(&tags), &input, &info, 1.0).unwrap();
         let mut pixmap = Pixmap::new(800, 200).unwrap();
         let status = Status {
-            info: Some(Message::new(Notice::NoTargets, "MMMM")),
+            info: Some(Message::new(Notice::Help, "MMMM")),
             ..Status::plain("MMMM")
         };
         painter.paint(
@@ -3206,7 +3127,7 @@ mod tests {
             })
         };
         let typed = ink(input.text);
-        let message = ink(Info::color(Notice::NoTargets));
+        let message = ink(Info::color(Notice::Help));
         assert!(message[1] > typed[3], "message follows the large query");
         assert!(
             message[3] - message[1] < typed[3] - typed[1],
@@ -3215,7 +3136,7 @@ mod tests {
         painter.paint(
             &mut pixmap,
             &Frame {
-                status: status.visible(false, true),
+                status: status.visible(false),
                 ..Frame::default()
             },
         );
@@ -3230,7 +3151,7 @@ mod tests {
     #[test]
     fn the_message_gets_its_own_box_centred_under_the_input_box() {
         let mut painter = boxed([200, 10]);
-        let red = Info::color(Notice::NoTargets);
+        let paper = Info::color(Notice::Help);
         let is = |c: Color| {
             move |p: PremultipliedColorU8| {
                 (p.red(), p.green(), p.blue(), p.alpha()) == (c.r, c.g, c.b, 255)
@@ -3250,16 +3171,13 @@ mod tests {
         let alone = bounds(&pixmap, |p| p.alpha() > 0x80);
         let frame = Frame {
             status: Status {
-                info: Some(Message::new(
-                    Notice::NoTargets,
-                    "no targets on this monitor",
-                )),
+                info: Some(Message::new(Notice::Help, "a plain line")),
                 ..Status::plain("abc")
             },
             ..Frame::default()
         };
         painter.paint(&mut pixmap, &frame);
-        let message = bounds(&pixmap, is(red));
+        let message = bounds(&pixmap, is(paper));
         assert!(message[1] > alone[3], "the message is under the box");
         let centre = i32::midpoint(alone[0], alone[2]);
         let middle = i32::midpoint(message[0], message[2]);
@@ -3269,20 +3187,17 @@ mod tests {
         let shown = bounds(&pixmap, |p| p.alpha() > 0);
         assert!(shown[0] >= 10 && shown[1] >= 10, "where [input] puts it");
 
-        // A long message on a narrow screen: two lines, inside the screen.
+        // Shown alone, one row a line, inside the screen.
         let mut narrow = Pixmap::new(160, 200).unwrap();
         let long = Frame {
-            status: Status::saying(
-                Notice::NoTargets,
-                "no text on this monitor matches what you typed, so the key was dropped",
-            ),
+            status: Status::saying(Notice::Help, "Close\tEsc\nMove\tArrows"),
             ..Frame::default()
         };
         painter.paint(&mut narrow, &long);
         let shown = bounds(&narrow, |p| p.alpha() > 0);
         assert!(shown[2] <= 160 - 2, "inside the screen: {shown:?}");
-        let (_, two) = painter.messages.size_of(&painter.rows(&long, 160.0));
-        assert_eq!(painter.rows(&long, 160.0).len(), 2);
+        let (_, two) = painter.messages.size_of(&painter.rows(&long));
+        assert_eq!(painter.rows(&long).len(), 2);
         #[allow(clippy::cast_possible_truncation)]
         let height = two as i32;
         assert_eq!(shown[3] - shown[1], height);
@@ -3415,7 +3330,7 @@ mod tests {
                     status,
                     ..Frame::default()
                 };
-                let rows = painter.rows(&frame, 800.0);
+                let rows = painter.rows(&frame);
                 painter.paint(&mut pixmap, &frame);
                 (pixmap, rows)
             };
@@ -3502,11 +3417,7 @@ mod tests {
             status: Status::saying(Notice::Help, legend),
             ..Frame::default()
         };
-        assert_eq!(
-            painter.rows(&frame, 400.0).len(),
-            2,
-            "shown whole, unwrapped"
-        );
+        assert_eq!(painter.rows(&frame).len(), 2, "shown whole, unwrapped");
         let mut pixmap = Pixmap::new(400, 200).unwrap();
         painter.paint(&mut pixmap, &frame);
         let pad = painter.messages.style.padding[0];
@@ -3560,7 +3471,7 @@ mod tests {
                 },
                 ..Frame::default()
             };
-            let rows = painter.rows(&frame(legend.clone()), 800.0);
+            let rows = painter.rows(&frame(legend.clone()));
             for row in &rows {
                 assert_eq!(
                     row.icon.is_some(),
@@ -3571,7 +3482,7 @@ mod tests {
             }
             // The icons take a column of their own: a line-high square
             // and a gap, the words unmoved past it.
-            let plain = painter.rows(&frame(words), 800.0);
+            let plain = painter.rows(&frame(words));
             let (with, without) = (
                 painter.messages.size_of(&rows),
                 painter.messages.size_of(&plain),

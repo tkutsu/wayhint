@@ -68,8 +68,7 @@ pub enum Pick {
     Settings,
 }
 
-/// What the input box's second line says, besides `no targets` while
-/// nothing has a tag.
+/// What the box beside the input box says.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 enum Said {
     #[default]
@@ -240,9 +239,10 @@ pub fn after_scroll(config: &Config) -> Instant {
 /// While a hold keeps a button down (`start.holding`), whatever is picked
 /// is where it's let go, and the close key lets go where it is.
 ///
-/// The input box's second line says `no targets` while nothing has a tag,
-/// names a letter no tag goes on with until the next meaningful input, and shows
-/// every key while the help key has it up (see [`Said`]).
+/// The input box says [`NO_HINTS`](crate::status::NO_HINTS) while nothing
+/// has a hint, marks a letter no tag goes on with until the next meaningful
+/// input, and every key shows beside it while the help key has it up (see
+/// [`Said`]).
 #[allow(clippy::too_many_lines)] // one loop over the keys: its arms read best together
 pub fn pick(
     overlay: &mut Overlay,
@@ -562,8 +562,8 @@ fn input_of(key: Key, mods: Mods, config: &Config) -> Option<Input> {
 /// uses no tag, show nowhere else. The letters typed follow it there, and
 /// the tags keep only the letters still to type.
 ///
-/// Under what's typed, the box says what `said` holds, or `no targets`
-/// while nothing has a tag.
+/// Beside the input box, a box says what `said` holds; with nothing to
+/// hint, the input box's placeholder says so.
 ///
 /// A tag sits at `[hints] position` on its target's visible box, moved by
 /// `[hints] offset`.
@@ -597,17 +597,15 @@ fn frame(selector: &Selector, config: &Config, scene: &Scene, said: &Said) -> Fr
     let info = match said {
         Said::Help => Some(config.verbs.legend(config.hint_auto_accept)),
         Said::Missed(message) => Some(Message::new(Notice::NoMatch, message.clone())),
-        Said::Nothing if scene.targets.is_empty() && config.info.no_targets => {
-            Some(Message::new(Notice::NoTargets, "No targets"))
-        }
         Said::Nothing => None,
     };
+    let mut status = status(selector, config, scene.holding);
+    if scene.targets.is_empty() {
+        status = status.nothing_to_hint();
+    }
     Frame {
         tags,
-        status: Status {
-            info,
-            ..status(selector, config, scene.holding)
-        },
+        status: Status { info, ..status },
         ..Frame::default()
     }
 }
@@ -1275,7 +1273,7 @@ mod tests {
     }
 
     #[test]
-    fn the_second_line_says_no_targets_a_miss_or_every_key() {
+    fn the_box_says_no_hints_and_the_second_line_a_miss_or_every_key() {
         let config = Config::parse("", &crate::keys::Layout::named("us", "")).unwrap();
         let selector = Selector::new(0, config.alphabet.len(), Action::Left);
         let targets = three_buttons();
@@ -1283,25 +1281,23 @@ mod tests {
             targets,
             holding: false,
         };
-        let info =
-            |targets, said: &Said| frame(&selector, &config, &scene(targets), said).status.info;
+        let status = |targets, said: &Said| frame(&selector, &config, &scene(targets), said).status;
+        let info = |targets, said: &Said| status(targets, said).info;
+        let empty = status(&[], &Said::Nothing);
+        assert_eq!(empty.line().unwrap().0, crate::status::NO_HINTS);
+        assert_eq!(empty.info, None, "said in the box, not beside it");
         assert_eq!(
-            info(&[], &Said::Nothing),
-            Some(Message::new(Notice::NoTargets, "No targets"))
+            status(&targets, &Said::Nothing).line().unwrap().0,
+            crate::status::HINTS
         );
         assert_eq!(info(&targets, &Said::Nothing), None);
         let missed = Said::Missed("No matching hint".into());
         assert_eq!(
             info(&[], &missed),
             Some(Message::new(Notice::NoMatch, "No matching hint")),
-            "a miss beats no targets"
         );
         let help = info(&targets, &Said::Help).unwrap();
         assert_eq!(help.kind, Notice::Help);
         assert!(help.text.contains("Close\tEsc"), "{}", help.text);
-        let mut quiet = Config::parse("", &crate::keys::Layout::named("us", "")).unwrap();
-        quiet.info.no_targets = false;
-        let frame = frame(&selector, &quiet, &scene(&[]), &Said::Nothing);
-        assert_eq!(frame.status.info, None, "turned off");
     }
 }

@@ -18,6 +18,10 @@ pub const FIND: &str = "Type to find";
 /// The same in hint mode.
 pub const HINTS: &str = "Type a hint";
 
+/// Hint mode's placeholder while nothing on the monitor has a hint: said
+/// in the box, as a search field says it found nothing.
+pub const NO_HINTS: &str = "No hints here";
+
 /// The key that switches modes with nothing typed, offered beside the
 /// placeholder.
 pub const SWITCH: &str = "Tab";
@@ -263,6 +267,17 @@ impl Status {
         self
     }
 
+    /// [`NO_HINTS`] in place of the placeholder: nothing on the monitor
+    /// has a hint. What's typed or armed stays.
+    pub fn nothing_to_hint(mut self) -> Self {
+        for segment in &mut self.segments {
+            if matches!(segment.role, Role::Placeholder) {
+                NO_HINTS.clone_into(&mut segment.text);
+            }
+        }
+        self
+    }
+
     /// Whether the last key or query matched nothing: the box shows a red
     /// mark where the count goes.
     pub fn missed(&self) -> bool {
@@ -309,11 +324,10 @@ impl Status {
             .sum()
     }
 
-    /// What the overlay draws of it: the first line only if `input`
-    /// (`[input] visible`), the message only if `info` (`[messages]
-    /// visible`), but a miss with the first line, as its mark is drawn in
-    /// the box. The feed always gets the whole.
-    pub fn visible(&self, input: bool, info: bool) -> Self {
+    /// What the overlay draws of it with the input box shown or not
+    /// (`[input] visible`). Hidden, only the legend stays, as it was asked
+    /// for: a bar has no room for it. The feed always gets the whole.
+    pub fn visible(&self, input: bool) -> Self {
         Self {
             segments: if input {
                 self.segments.clone()
@@ -321,10 +335,7 @@ impl Status {
                 Vec::new()
             },
             keys: if input { self.keys.clone() } else { Vec::new() },
-            info: self
-                .info
-                .clone()
-                .filter(|_| info || (input && self.missed())),
+            info: self.info.clone().filter(|_| input || self.showing_help()),
             ..self.clone()
         }
     }
@@ -390,6 +401,10 @@ mod tests {
         let hints = Status::idle(false, false);
         assert_eq!(hints.mode, Some(Mode::Tags));
         assert_eq!(roles(&hints), [(Role::Placeholder, HINTS, true)]);
+        let empty = hints.nothing_to_hint();
+        assert_eq!(roles(&empty), [(Role::Placeholder, NO_HINTS, true)]);
+        let typed = Status::tags("A".into(), None, false);
+        assert_eq!(typed.clone().nothing_to_hint(), typed);
         // A hold's Release stays between rounds, so it doesn't blink.
         for text in [true, false] {
             let held = Status::idle(text, true);
@@ -415,10 +430,7 @@ mod tests {
             armed.offering_help(Some("?")).keys.is_empty(),
             "a verb is input"
         );
-        assert_eq!(
-            hints.visible(false, true).keys,
-            [] as [std::string::String; 0]
-        );
+        assert_eq!(hints.visible(false).keys, [] as [std::string::String; 0]);
         assert!(dimmed_first(&hints));
     }
 
@@ -506,38 +518,26 @@ mod tests {
     }
 
     #[test]
-    fn hiding_a_line_keeps_the_rest() {
+    fn hiding_the_box_keeps_only_the_legend() {
         let status = Status {
-            info: Some(Message::new(Notice::NoTargets, "No targets")),
+            info: Some(Message::new(Notice::NoMatch, "No matching hint")),
             ..Status::tags("A".into(), Some("right"), false)
         };
-        assert_eq!(status.visible(true, true), status);
-        let no_input = status.visible(false, true);
-        assert_eq!(no_input.line(), None);
-        assert_eq!(no_input.info, status.info);
-        let no_info = status.visible(true, false);
-        assert_eq!(no_info.segments, status.segments);
-        assert_eq!(no_info.info, None);
-        let neither = status.visible(false, false);
-        assert_eq!((neither.line(), neither.info), (None, None));
-        assert_eq!(neither.input, "A", "the raw values stay");
-        let missed = Status {
-            info: Some(Message::new(Notice::NoMatch, "No matching hint")),
+        assert_eq!(status.visible(true), status);
+        let hidden = status.visible(false);
+        assert_eq!((hidden.line(), hidden.info), (None, None));
+        assert_eq!(hidden.input, "A", "the raw values stay");
+        let legend = Status {
+            info: Some(Message::legend([(None, "Click\tEnter".to_owned())])),
             ..status.clone()
         };
-        assert!(missed.missed() && !status.missed());
-        assert_eq!(
-            missed.visible(true, false).info,
-            missed.info,
-            "a miss is marked in the box"
-        );
-        assert_eq!(missed.visible(false, false).info, None);
+        assert_eq!(legend.visible(false).info, legend.info, "asked for");
     }
 
     #[test]
     fn it_reads_as_json_a_bar_can_use() {
         let status = Status {
-            info: Some(Message::new(Notice::NoTargets, "No targets")),
+            info: Some(Message::new(Notice::NoMatch, "No matching hint")),
             ..Status::tags("AB".into(), Some("right"), false)
         };
         let json = serde_json::to_value(&status).unwrap();
@@ -545,7 +545,7 @@ mod tests {
         assert_eq!(json["segments"][0]["role"], "verb");
         assert_eq!(json["segments"][1]["role"], "tag_input");
         assert_eq!(json["matches"], serde_json::Value::Null);
-        assert_eq!(json["info"]["kind"], "no_targets");
+        assert_eq!(json["info"]["kind"], "no_match");
         assert_eq!(
             serde_json::to_value(Status::default()).unwrap()["mode"],
             serde_json::Value::Null

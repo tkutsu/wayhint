@@ -343,7 +343,7 @@ impl Style {
 /// The input box, resolved from `[input]`: what's typed. An armed verb's
 /// name, or `Release` while a hold is down, as a token, the tag letters typed so far, and
 /// text mode's query with its decorations, and its match count on the
-/// right. `[messages]`'s messages get a box of their own beside it.
+/// right. Messages get a box of their own beside it.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Input {
     /// Whether the overlay draws the box's first line. Hidden, it's still
@@ -386,8 +386,6 @@ impl Input {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Notice {
-    /// Nothing on the monitor has a tag.
-    NoTargets,
     /// A key matched no tag, or a character no text, and was dropped.
     NoMatch,
     /// Every key and what it does.
@@ -411,17 +409,11 @@ pub enum Icon {
     Close,
 }
 
-/// `[messages]`: which messages the input box's second line shows and in which colours.
+/// The messages in a box beside the input box: which are said, and how large.
 #[derive(Debug, Clone, PartialEq)]
-#[allow(clippy::struct_excessive_bools)] // independent switches, as the file has them
 pub struct Info {
-    /// Whether the overlay draws the messages. Hidden, they're still
-    /// sent to a listener (`feed.rs`).
-    pub visible: bool,
     /// Message text size, independent of the typed input.
     pub size: f32,
-    /// `no targets`, while nothing on the monitor has a tag.
-    pub no_targets: bool,
     /// A key that matches no tag, or a character no text: the key is
     /// dropped, and the input box shows a red mark.
     pub no_match: bool,
@@ -431,9 +423,7 @@ impl Default for Info {
     /// Every message on.
     fn default() -> Self {
         Self {
-            visible: true,
             size: 13.0,
-            no_targets: true,
             no_match: true,
         }
     }
@@ -447,7 +437,7 @@ impl Info {
     /// input box's text colour.
     pub const fn color(notice: Notice) -> Color {
         match notice {
-            Notice::NoTargets | Notice::NoMatch => Self::WRONG,
+            Notice::NoMatch => Self::WRONG,
             Notice::Help => PAPER,
         }
     }

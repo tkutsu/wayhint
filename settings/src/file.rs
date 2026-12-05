@@ -124,7 +124,7 @@ mod tests {
         let found = defaults(include_str!("../../config.default.toml"));
         assert_eq!(found["keys.alphabet"], json!("ehatincsulodypmgfxwbvqkzj"));
         assert_eq!(found["scan.refresh_ms"], json!(500));
-        assert_eq!(found["messages.visible"], json!(true));
+        assert_eq!(found["input.visible"], json!(true));
         assert!(found.len() >= 40, "{}", found.len());
     }
 

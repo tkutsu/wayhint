@@ -59,9 +59,6 @@
 # position = "bottom"  # Screen anchor, 40 px in: center, an edge or a corner; it moves to the other half while it would cover the current match. Default: "bottom".
 # offset = [0, 0]  # Move the input box from its anchor by [right, down]. Default: [0, 0].
 
-[messages]
-# visible = true  # Draw messages in their own box over or under the input box; false still sends them to a listening bar. Default: true.
-
 [pointer]
 # restore_on_action = false  # Return to the pre-command position after an action, except hover; a hold restores after release. Default: false.
 # restore_on_exit = false  # Return the pointer to its launch position when Wayhint exits. Default: false.

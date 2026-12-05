@@ -185,9 +185,8 @@ footer .sp{flex:1}
 /* The input box's layer: a grid inset 40 screen px, the box aligned in it,
    so it sits on whole pixels, never on a transform's half. */
 .ibl{position:absolute;inset:0;display:grid;padding:calc(40cqw / 19.2)}
-.ibw{position:relative;display:grid;justify-items:center;gap:6px}
+.ibw{position:relative;display:grid;justify-items:center}
 .ib2{display:flex;align-items:center;gap:7px;height:30px;padding:0 12px;border-radius:10px;background:linear-gradient(180deg,rgba(255,255,255,.07),rgba(255,255,255,0) 60%),rgba(28,28,30,.85);backdrop-filter:blur(14px) saturate(1.6);box-shadow:inset 0 .5px 0 rgba(255,255,255,.2),0 0 0 .5px rgba(0,0,0,.5),0 6px 18px rgba(0,0,0,.35);color:rgba(235,235,245,.6);font-size:12px;white-space:nowrap}
-.msg{height:24px;display:flex;align-items:center;padding:0 10px;border-radius:8px;background:rgba(28,28,30,.85);backdrop-filter:blur(14px) saturate(1.6);box-shadow:inset 0 .5px 0 rgba(255,255,255,.2),0 0 0 .5px rgba(0,0,0,.5),0 6px 18px rgba(0,0,0,.35);color:rgba(235,235,245,.6);font-size:11.5px;white-space:nowrap}
 .hid{border:1.5px dashed rgba(255,255,255,.6);border-radius:10px;padding:6px 10px;color:#fff;font-size:12px}
 .kb{display:grid;gap:5px}
 .kr{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:5px}
