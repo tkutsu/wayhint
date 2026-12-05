@@ -65,7 +65,7 @@ pub fn run(args: &Dump, config: Option<&std::path::Path>) -> Result<()> {
         };
         let snapshot = Snapshot::build(1, window.monitor, [read]);
         return text(
-            &desktop,
+            &mut desktop,
             &snapshot,
             query,
             crate::config::match_start(config)?,
@@ -102,7 +102,7 @@ pub fn run(args: &Dump, config: Option<&std::path::Path>) -> Result<()> {
     }
     if let Some(query) = &args.text {
         return text(
-            &desktop,
+            &mut desktop,
             &snapshot,
             query,
             crate::config::match_start(config)?,
@@ -259,7 +259,12 @@ struct MatchRow<'a> {
 /// `dump --text`: the text text mode would search in the scanned window,
 /// and where `query` is in it, in the order text mode goes through them.
 /// Nothing over the window is checked: that's a run's job.
-fn text(desktop: &Desktop, snapshot: &Snapshot, query: &str, boundary: MatchStart) -> Result<()> {
+fn text(
+    desktop: &mut Desktop,
+    snapshot: &Snapshot,
+    query: &str,
+    boundary: MatchStart,
+) -> Result<()> {
     let ms = |since: Instant| since.elapsed().as_secs_f64() * 1000.0;
     let started = Instant::now();
     let reading = desktop.read_text(snapshot);

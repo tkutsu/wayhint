@@ -15,7 +15,7 @@ use std::{
         unix::net::{SocketAddr, UnixStream},
     },
     path::PathBuf,
-    time::{Duration, Instant},
+    time::Instant,
 };
 
 use anyhow::{Context as _, Result, bail};
@@ -49,9 +49,9 @@ pub fn is_kitty(window: &Window) -> bool {
         || exe.is_some_and(|p| p.file_name().is_some_and(|n| n == "kitty"))
 }
 
-/// The panes `window` shows, each with its text, within `timeout`.
-pub fn read(window: &Window, timeout: Duration) -> Result<Vec<Pane>> {
-    let windows = request(window, timeout, &[])?;
+/// The panes `window` shows, each with its text, by `until`.
+pub fn read(window: &Window, until: Instant) -> Result<Vec<Pane>> {
+    let windows = request(window, until, &[])?;
     let os_window = pick(&windows, window)?;
     // Logical px per physical px: kitty's own, so a size Hyprland rounded
     // doesn't skew the cells.
@@ -78,15 +78,15 @@ pub fn read(window: &Window, timeout: Duration) -> Result<Vec<Pane>> {
         .collect())
 }
 
-/// The active pane's cursor cell, in logical pixels within `window`.
-pub fn cursor(window: &Window, timeout: Duration) -> Result<Rect> {
-    let windows = request(window, timeout, &["cursor"])?;
+/// The active pane's cursor cell, in logical pixels within `window`, by
+/// `until`.
+pub fn cursor(window: &Window, until: Instant) -> Result<Rect> {
+    let windows = request(window, until, &["cursor"])?;
     pick(&windows, window)?.cursor_cell()
 }
 
 /// Ask only for cursor geometry when text is not needed.
-fn request(window: &Window, timeout: Duration, args: &[&str]) -> Result<Vec<OsWindow>> {
-    let until = Instant::now() + timeout;
+fn request(window: &Window, until: Instant, args: &[&str]) -> Result<Vec<OsWindow>> {
     let address = listen_on(window.pid)?;
     let answer = ask(&address, &kitten()?, args, until)
         .with_context(|| format!("kitty's remote control at {address}"))?;

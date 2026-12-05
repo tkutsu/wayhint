@@ -73,9 +73,10 @@ const RECHECK_TIMEOUT: Duration = Duration::from_millis(300);
 /// frame, and a shell has a handful.
 const FRAMES_TIMEOUT: Duration = Duration::from_millis(300);
 
-/// How long a scan's pictures may take, all of them and connecting
-/// included: the spike's took 6 to 12 ms each. Shared, so windows with no
-/// tree can't each add their own wait before `Esc` is read.
+/// How long a scan's pictures and kitty cursors may take, all of them and
+/// connecting included: the spike's pictures took 6 to 12 ms each. Shared,
+/// so windows can't each add their own wait before `Esc` is read. The
+/// pictures that place labels share another (`layout`).
 const CAPTURE_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// How long reading text for text mode may take, every window together.
@@ -84,8 +85,8 @@ const TEXT_TIMEOUT: Duration = Duration::from_secs(1);
 /// How long finding where a query's new matches are may take.
 const LOCATE_TIMEOUT: Duration = Duration::from_millis(500);
 
-/// How long kitty may take to say what one window shows: one request,
-/// answered in a few ms.
+/// How long kitty may take to say what its windows show, all of them
+/// together: one request each, answered in a few ms.
 const KITTY_TIMEOUT: Duration = Duration::from_millis(500);
 
 /// The patch a document body's tag sits on, as a terminal's, in logical px.
@@ -103,8 +104,43 @@ pub struct Desktop {
     /// Each client's picture for placing labels, by address, until
     /// [`Desktop::new_round`].
     pictures: HashMap<String, Picture>,
+    /// The windows that gave no picture or kitty answer, until
+    /// [`Desktop::new_round`].
+    unanswered: Unanswered,
     /// The apps' open menus, once a run starts following them.
     menus: Option<Menus>,
+}
+
+/// Why each window, by address, gave no picture or kitty answer in time
+/// this round. It isn't asked again until the next one: a window that
+/// never answers costs one wait a round instead of one each refresh.
+#[derive(Default)]
+struct Unanswered(HashMap<String, String>);
+
+impl Unanswered {
+    /// What `ask` gets from `window` by `until`, or the error it gave when
+    /// it ran out of time earlier this round, word for word, so it's
+    /// reported once. Running out is logged, naming the window; a quick
+    /// error is asked again, as it cost no wait.
+    fn ask<T>(
+        &mut self,
+        window: &Window,
+        until: Instant,
+        ask: impl FnOnce() -> Result<T>,
+    ) -> Result<T> {
+        if let Some(why) = self.0.get(&window.address) {
+            bail!("{why}");
+        }
+        ask().inspect_err(|e| {
+            if Instant::now() >= until {
+                log(&format!(
+                    "wayhint: {} didn't answer in time, and isn't asked again this round: {e:#}",
+                    window.class
+                ));
+                self.0.insert(window.address.clone(), format!("{e:#}"));
+            }
+        })
+    }
 }
 
 /// A client's picture as `layout` reads it, and what it read there. A
@@ -193,6 +229,7 @@ impl Desktop {
             scans: 0,
             camera: None,
             pictures: HashMap::new(),
+            unanswered: Unanswered::default(),
             menus: None,
         })
     }
@@ -340,7 +377,7 @@ impl Desktop {
         for (window, read) in readable.into_iter().zip(reads) {
             if is_terminal(window, terminals) {
                 if options.terminal_hint {
-                    seen.push(read_terminal(window));
+                    seen.push(read_terminal(window, until, &mut self.unanswered));
                 }
                 continue;
             }
@@ -354,7 +391,8 @@ impl Desktop {
                 }
                 (Err(e), None) => failed.push(Unread::new(window, e)),
                 (Err(no_tree), Some(detector)) => {
-                    match look(&mut self.camera, window, detector, false, until) {
+                    let shot = || look(&mut self.camera, window, detector, false, until);
+                    match self.unanswered.ask(window, until, shot) {
                         Ok((found, picture, mut stats)) => {
                             stats.no_tree = Some(format!("{no_tree:#}"));
                             seen.push(Seen::Pixels(window.clone(), found, Some(picture), stats));
@@ -485,9 +523,9 @@ impl Desktop {
     /// unreadable window stays fully protected instead of guessing it is blank.
     /// The same picture puts each document body's tag in its clearest spot
     /// that no surface in `stack` may cover. A client's picture is taken
-    /// once a round ([`Desktop::new_round`]), or again if it resized;
-    /// one in `unpictured` (by address) gets none, as a terminal cursor or
-    /// fixed fallback hint needs none.
+    /// once a round ([`Desktop::new_round`]), or again if it resized, all
+    /// within one `CAPTURE_TIMEOUT`; one in `unpictured` (by address) gets
+    /// none, as a terminal cursor or fixed fallback hint needs none.
     pub fn layout(
         &mut self,
         snapshot: &mut Snapshot,
@@ -496,6 +534,7 @@ impl Desktop {
         unpictured: &[String],
         icon_names: bool,
     ) {
+        let until = Instant::now() + CAPTURE_TIMEOUT;
         let mut obstacles = Vec::new();
         let mut keep: Vec<bool> = snapshot
             .texts
@@ -516,7 +555,7 @@ impl Desktop {
             let bodies = snapshot.targets.iter().any(is_body);
             // Hyprland's window export only takes pictures of clients.
             let picture = match window.kind {
-                Kind::Client => self.picture(window).ok(),
+                Kind::Client => self.picture(window, until).ok(),
                 _ => None,
             };
             if !icon_names && let Some(picture) = &picture {
@@ -684,13 +723,15 @@ impl Desktop {
 
     /// The text of every object in `snapshot.texts` that shows some, and
     /// of every kitty window's panes, from kitty, for text mode.
-    pub fn read_text(&self, snapshot: &Snapshot) -> Reading {
+    pub fn read_text(&mut self, snapshot: &Snapshot) -> Reading {
         let mut others = Vec::new();
         let mut unread = Vec::new();
+        let until = Instant::now() + KITTY_TIMEOUT;
         let windows = snapshot.windows.iter().enumerate();
         for (index, scanned) in windows.filter(|(_, s)| is_kitty(&s.window)) {
             let window = &scanned.window;
-            match kitty::read(window, KITTY_TIMEOUT) {
+            let read = || kitty::read(window, until);
+            match self.unanswered.ask(window, until, read) {
                 Ok(panes) => others.extend(panes.into_iter().map(|pane| Text {
                     rect: pane.cells.whole(),
                     place: Place::Cells(pane.cells),
@@ -712,25 +753,22 @@ impl Desktop {
         }
     }
 
-    /// A picture of the client at `address`, connecting first the first
-    /// time.
-    fn shoot(&mut self, address: &str) -> Result<Frame> {
-        let until = Instant::now() + CAPTURE_TIMEOUT;
-        let camera = match &mut self.camera {
-            Some(camera) => camera,
-            empty => empty.insert(Camera::connect(until)?),
-        };
-        camera.shoot(address, until)
-    }
-
     /// `window`'s picture for placing labels: the one kept, unless the
-    /// window resized since, else a new one.
-    fn picture(&mut self, window: &Window) -> Result<&mut Picture> {
+    /// window resized since, else a new one by `until`, connecting first
+    /// the first time.
+    fn picture(&mut self, window: &Window, until: Instant) -> Result<&mut Picture> {
         let picture = match self.pictures.remove(&window.address) {
             Some(kept) if kept.size == (window.rect.w, window.rect.h) => kept,
             _ => {
-                let shot = pixels::shrink(self.shoot(&window.address)?, window.rect.w);
-                Picture::new(shot, window)
+                let camera = &mut self.camera;
+                let shot = self.unanswered.ask(window, until, || {
+                    let camera = match camera {
+                        Some(camera) => camera,
+                        empty => empty.insert(Camera::connect(until)?),
+                    };
+                    camera.shoot(&window.address, until)
+                })?;
+                Picture::new(pixels::shrink(shot, window.rect.w), window)
             }
         };
         Ok(self
@@ -739,11 +777,12 @@ impl Desktop {
             .or_insert(picture))
     }
 
-    /// Lets go of what the last round's scans kept, the windows' pictures
-    /// and what each object is, so the next scan reads them afresh: a
-    /// round's first scan does, its refreshes don't.
+    /// Lets go of what the last round's scans kept, the windows' pictures,
+    /// which didn't answer, and what each object is, so the next scan reads
+    /// them afresh: a round's first scan does, its refreshes don't.
     pub fn new_round(&mut self) {
         self.pictures.clear();
+        self.unanswered = Unanswered::default();
         self.scanner.forget();
     }
 
@@ -861,7 +900,8 @@ impl Desktop {
                 return Ok(());
             }
             Place::Cells(cells) => {
-                let panes = kitty::read(&snapshot.windows[window].window, KITTY_TIMEOUT)?;
+                let until = Instant::now() + KITTY_TIMEOUT;
+                let panes = kitty::read(&snapshot.windows[window].window, until)?;
                 let pane = panes
                     .into_iter()
                     .find(|p| p.cells.pane == cells.pane)
@@ -1125,10 +1165,16 @@ pub struct ScanOptions {
     pub terminals: Vec<String>,
 }
 
-/// One focus target on Kitty's active cursor cell, without capturing pixels.
-fn terminal_cursor(window: &Window) -> Result<(Rect, Stats)> {
+/// One focus target on Kitty's active cursor cell, by `until`, without
+/// capturing pixels.
+fn terminal_cursor(
+    window: &Window,
+    until: Instant,
+    unanswered: &mut Unanswered,
+) -> Result<(Rect, Stats)> {
     let start = Instant::now();
-    let cell = kitty::cursor(window, KITTY_TIMEOUT)?
+    let cell = unanswered
+        .ask(window, until, || kitty::cursor(window, until))?
         .intersect(Rect::new(0, 0, window.rect.w, window.rect.h))
         .context("kitty's cursor is outside its window")?;
     Ok((
@@ -1140,10 +1186,11 @@ fn terminal_cursor(window: &Window) -> Result<(Rect, Stats)> {
     ))
 }
 
-/// Use Kitty's visible cursor, or a fixed focus hint without taking a picture.
-fn read_terminal(window: &Window) -> Seen {
+/// Use Kitty's visible cursor, read by `until`, or a fixed focus hint
+/// without taking a picture.
+fn read_terminal(window: &Window, until: Instant, unanswered: &mut Unanswered) -> Seen {
     let (cursor, stats) = if is_kitty(window) {
-        terminal_cursor(window)
+        terminal_cursor(window, until, unanswered)
             .map(|(cell, stats)| (Some(cell), stats))
             .unwrap_or_default()
     } else {
@@ -1157,7 +1204,7 @@ pub fn read_pixels(window: &Window, detector: Detector, terminals: &[String]) ->
     let terminal = is_terminal(window, terminals);
     let until = Instant::now() + CAPTURE_TIMEOUT;
     let seen = if terminal {
-        read_terminal(window)
+        read_terminal(window, until, &mut Unanswered::default())
     } else {
         let (found, picture, stats) = look(&mut None, window, detector, false, until)?;
         Seen::Pixels(window.clone(), found, Some(picture), stats)
@@ -1197,6 +1244,31 @@ mod tests {
         geometry::{Point, Rect},
         pixels::Block,
     };
+
+    #[test]
+    fn a_window_that_ran_out_of_time_is_not_asked_again_this_round() {
+        let mut unanswered = Unanswered::default();
+        let [one, two, three] = ["0x1", "0x2", "0x3"].map(|a| window(a, Rect::new(0, 0, 9, 9)));
+        let past = Instant::now();
+        let asked = std::cell::Cell::new(0);
+        let fail = |why: &'static str| {
+            asked.set(asked.get() + 1);
+            Err::<(), _>(anyhow!("{why}"))
+        };
+        let quick = Instant::now() + Duration::from_secs(60);
+        assert!(unanswered.ask(&one, quick, || fail("refused")).is_err());
+        assert!(unanswered.ask(&one, quick, || fail("refused")).is_err());
+        assert_eq!(asked.get(), 2, "a quick error costs no wait: asked again");
+        let first = unanswered.ask(&two, past, || fail("no answer in time"));
+        let again = unanswered.ask(&two, quick, || fail("other"));
+        assert_eq!(asked.get(), 3, "out of time: not asked again");
+        assert_eq!(
+            format!("{:#}", first.unwrap_err()),
+            format!("{:#}", again.unwrap_err()),
+            "the same words, so it's reported once"
+        );
+        assert!(unanswered.ask(&three, past, || Ok(())).is_ok());
+    }
 
     #[test]
     fn a_match_on_its_objects_box_is_checked_by_that_box() {
@@ -1320,7 +1392,16 @@ mod tests {
                 let snapshot = if let Some(detector) = detector {
                     read_pixels(&window, detector, &[class.into()]).unwrap()
                 } else {
-                    Snapshot::build(1, 0, [read_terminal(&window).read()])
+                    Snapshot::build(
+                        1,
+                        0,
+                        [read_terminal(
+                            &window,
+                            Instant::now() + KITTY_TIMEOUT,
+                            &mut Unanswered::default(),
+                        )
+                        .read()],
+                    )
                 };
                 assert_eq!(snapshot.targets.len(), 1);
                 let target = &snapshot.targets[0];
@@ -1389,7 +1470,7 @@ mod tests {
                 if enabled {
                     let target = &snapshot.targets[0];
                     let window = &snapshot.windows[target.window].window;
-                    let cell = kitty::cursor(window, KITTY_TIMEOUT)
+                    let cell = kitty::cursor(window, Instant::now() + KITTY_TIMEOUT)
                         .unwrap()
                         .offset(window.rect.origin());
                     assert_eq!(target.rect, cell);
@@ -1402,7 +1483,9 @@ mod tests {
         }
         let window = &stack.windows[0];
         assert!(
-            !kitty::read(window, KITTY_TIMEOUT).unwrap().is_empty(),
+            !kitty::read(window, Instant::now() + KITTY_TIMEOUT)
+                .unwrap()
+                .is_empty(),
             "the shared helper must still return text panes"
         );
         let dump = read_pixels(window, Detector::Full, &["kitty".into()]).unwrap();
@@ -1410,7 +1493,7 @@ mod tests {
         assert_eq!(dump.targets[0].role, "terminal");
         assert_eq!(
             dump.targets[0].rect,
-            kitty::cursor(window, KITTY_TIMEOUT)
+            kitty::cursor(window, Instant::now() + KITTY_TIMEOUT)
                 .unwrap()
                 .offset(window.rect.origin())
         );

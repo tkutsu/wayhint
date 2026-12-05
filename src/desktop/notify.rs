@@ -47,6 +47,10 @@ fn log_path() -> Option<PathBuf> {
 
 /// Logging must not interrupt a run or create another desktop notification.
 fn record(level: &str, message: &str) {
+    // Tests write their own files (`write_log`), never the user's log.
+    if cfg!(test) {
+        return;
+    }
     let result = log_path()
         .context("neither XDG_STATE_HOME nor HOME is set")
         .and_then(|path| write_log(&path, level, message).context("writing wayhint's log"));
