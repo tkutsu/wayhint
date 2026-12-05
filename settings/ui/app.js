@@ -189,7 +189,7 @@ function control(r) {
 }
 const row = r => `<div class="row${r.wide ? ' col' : ''}"><div class="lab"><label for="${domId(r.k)}">${r.label}</label>${changed(r.k) ? `<button class="rst" data-reset="${r.k}">Reset</button>` : ''}${sub(r)}</div><div class="ctl">${control(r)}</div></div>`;
 const group = (title, rows, note) => `<h3>${title}</h3><div class="grp">${rows.join('')}</div>${note ? `<p class="note">${note}</p>` : ''}`;
-const head = s => `<div class="head"><span class="tile" style="background:${s.tile}"><svg viewBox="0 0 16 16">${s.icon}</svg></span><div><h1>${s.name}</h1><p>${s.desc}</p></div></div>`;
+const head = s => `<div class="head"><span class="tile" style="--t:${s.tile}"><svg viewBox="0 0 16 16">${s.icon}</svg></span><div><h1>${s.name}</h1><p>${s.desc}</p></div></div>`;
 
 /* ---------- previews ---------- */
 const PREVIEW = {
@@ -204,7 +204,7 @@ keys() {
   });
   const keyboard = ['qwertyuiop', 'asdfghjkl;', 'zxcvbnm,./'].map(line => `<div class="kr">${[...line].map(c => {
     const rank = letters.indexOf(c);
-    return `<div class="kc${rank >= 0 ? ' in' : ''}" style="--o:${rank >= 0 ? Math.round(100 - rank / letters.length * 80) : 0}%">${rank >= 0 ? `<i>${rank + 1}</i>` : ''}${esc(c.toUpperCase())}${under[c] ? `<em>${esc(under[c][0])}</em>` : ''}</div>`;
+    return `<div class="kc${rank >= 0 ? ' in' : ''}" style="--o:${rank >= 0 ? (1 - rank / letters.length * .8).toFixed(2) : 0}">${rank >= 0 ? `<i>${rank + 1}</i>` : ''}${esc(c.toUpperCase())}${under[c] ? `<em>${esc(under[c][0])}</em>` : ''}</div>`;
   }).join('')}</div>`).join('');
   return `<div class="kb" style="--tc:${st['hints.color'].slice(0, 7)}">${keyboard}</div><div class="nks">${named.map(([k, l]) => `<span><kbd>${esc(k)}</kbd>${l}</span>`).join('')}</div><p class="cap2">Brighter keys come first in tag labels. Shortcuts sit under the key they share with Shift.</p>`;
 },
@@ -409,22 +409,51 @@ function go(id) {
   recording = null;
   render();
   $('.pane').scrollTop = 0;
+  const p = $('#pane');
+  p.classList.remove('enter');
+  void p.offsetWidth;  // restart the fade
+  p.classList.add('enter');
 }
 function closeWindow() {
   flush().finally(() => tauri ? tauri.window.getCurrentWindow().close() : window.close());
 }
 
 /* ---------- panes ---------- */
+// Redraws patch the live tree to match the new markup instead of replacing
+// it, so a control keeps its element and its transitions play: a switch
+// slides, a segment glides. Children are matched by position.
+function patch(el, html) {
+  const next = document.createElement(el.localName);
+  next.innerHTML = html;
+  sync(el, next);
+}
+function sync(a, b) {
+  const old = [...a.childNodes], now = [...b.childNodes];
+  now.forEach((n, i) => {
+    const o = old[i];
+    if (!o) a.append(n);
+    else if (o.nodeName !== n.nodeName) o.replaceWith(n);
+    else if (n.nodeType !== 1) { if (o.nodeValue !== n.nodeValue) o.nodeValue = n.nodeValue; }
+    else {
+      for (const {name} of [...o.attributes]) if (!n.hasAttribute(name)) o.removeAttribute(name);
+      for (const {name, value} of n.attributes) if (o.getAttribute(name) !== value) o.setAttribute(name, value);
+      sync(o, n);
+      // A typed value lives in the property; leave the field being typed in.
+      if ('value' in o && o.value !== n.value && o !== document.activeElement) o.value = n.value;
+    }
+  });
+  old.slice(now.length).forEach(n => n.remove());
+}
 // The sidebar is one Tab stop: the selected pane, or the first
 // hit while searching. Arrows move inside it.
 function nav() {
   const q = search.toLowerCase(), was = $('#nav').contains(document.activeElement) && document.activeElement.dataset.nav;
-  $('#nav').innerHTML = SECTIONS.map(s => {
+  patch($('#nav'), SECTIONS.map(s => {
     const n = s.id === 'a11y' ? issues() : ROWS.filter(r => r.sec === s && changed(r.k)).length;
     const hit = !q || ROWS.some(r => r.sec === s && (r.label + ' ' + r.k).toLowerCase().includes(q));
     const badge = n ? `<span class="n${s.id === 'a11y' ? ' alert' : ''}">${n}</span>` : '';
-    return `${s.gap ? '<div class="nav-gap"></div>' : ''}<button class="nav${s.id === cur && !q ? ' on' : ''}${hit ? '' : ' dim'}" data-nav="${s.id}" tabindex="-1"><span class="tile" style="background:${s.tile}"><svg viewBox="0 0 16 16">${s.icon}</svg></span>${s.name}${badge}</button>`;
-  }).join('');
+    return `${s.gap ? '<div class="nav-gap"></div>' : ''}<button class="nav${s.id === cur && !q ? ' on' : ''}${hit ? '' : ' dim'}" data-nav="${s.id}" tabindex="-1"><span class="tile" style="--t:${s.tile}"><svg viewBox="0 0 16 16">${s.icon}</svg></span>${s.name}${badge}</button>`;
+  }).join(''));
   const stop = $('#nav .on') || $('#nav .nav:not(.dim)');
   if (stop) stop.tabIndex = 0;
   if (was) $(`#nav [data-nav="${was}"]`).focus({preventScroll: true});
@@ -448,7 +477,7 @@ function render() {
       + `<div class="foot"><button class="btn" data-restore="${s.id}">Restore Defaults</button></div>`;
   }
   const banner = loadError ? `<div class="banner"><p>Wayhint’s config file doesn’t parse, so nothing here can be saved: ${esc(loadError)}</p><button class="btn" data-edit>Edit File…</button></div>` : '';
-  $('#pane').innerHTML = banner + html;
+  patch($('#pane'), banner + html);
   $('#pane').classList.toggle('locked', !!loadError);
   nav();
   afterDraw();
@@ -456,7 +485,7 @@ function render() {
 }
 function redrawPreview() {
   const box = $('#preview'), s = SECTIONS.find(x => x.id === cur);
-  if (box && !search && PREVIEW[s.id]) { box.innerHTML = PREVIEW[s.id](); afterDraw(); }
+  if (box && !search && PREVIEW[s.id]) { patch(box, PREVIEW[s.id]()); afterDraw(); }
   nav();
 }
 function set(k, v, soon = true) {
