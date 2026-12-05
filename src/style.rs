@@ -4,7 +4,7 @@
 //! holds what you change. Opacity is each colour's alpha: a translucent
 //! background with solid text is `background = "#1e1e2ef0"`.
 
-use std::{fmt, time::Duration};
+use std::fmt;
 
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
@@ -353,8 +353,6 @@ pub struct Input {
     pub visible: bool,
     /// Whether find mode's match count shows, right-aligned in the box.
     pub count: bool,
-    /// Hide the first line after this much inactivity; zero keeps it visible.
-    pub autohide: Duration,
     /// Whether typed tag letters show here, and leave the tags.
     pub hints: bool,
     pub style: Style,
@@ -369,7 +367,6 @@ impl Input {
             visible: true,
             count: true,
             hints: true,
-            autohide: Duration::ZERO,
             style: Style {
                 size: 18.0,
                 text: PAPER,

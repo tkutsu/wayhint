@@ -19,7 +19,6 @@
 //! goes through the same cleanup, and Hyprland's events a third, for a run
 //! to follow workspace changes.
 
-mod autohide;
 mod buttons;
 mod draw;
 mod font;
@@ -160,8 +159,7 @@ pub struct Overlay {
     /// `[input] visible` and `[messages] visible`: which of the input box's
     /// lines the overlay draws.
     visible: (bool, bool),
-    autohide: autohide::Autohide,
-    /// The current local frame, retained for timeout-only redraws.
+    /// The current local frame, kept to redraw it alone (a peek, a shake).
     frame: Frame,
     /// Only while taking keys: keyboard-driven motion must stay visible.
     cursor_visibility: Option<desktop::CursorVisibility>,
@@ -302,7 +300,6 @@ impl Overlay {
             monitor: monitor.clone(),
             feed: None,
             visible: (input.visible, info.visible),
-            autohide: autohide::Autohide::new(input.autohide),
             frame: Frame::default(),
             cursor_visibility: None,
             faded: false,
@@ -638,7 +635,6 @@ impl Overlay {
         if let Some(feed) = &mut self.feed {
             feed.send(&frame.status);
         }
-        self.autohide.observe(&frame.status, Instant::now());
         let origin = self.monitor.rect.origin();
         let shift = Point::new(-origin.x, -origin.y);
         let to_local = |p: Point| p.offset(shift);
@@ -677,12 +673,8 @@ impl Overlay {
         self.present_frame()
     }
 
-    /// Apply transient visibility only to the drawing, preserving the query and feed.
+    /// Draws the current frame, shaken or faded as it stands now.
     fn present_frame(&mut self) -> Result<()> {
-        let segments = self
-            .autohide
-            .hidden
-            .then(|| std::mem::take(&mut self.frame.status.segments));
         let now = Instant::now();
         let shake = self.shaking.and_then(|start| draw::shake_at(now - start));
         if shake.is_none() {
@@ -690,9 +682,6 @@ impl Overlay {
         }
         self.painter.shake = shake.unwrap_or(0.0);
         self.painter.paint(&mut self.pixmap, &self.frame);
-        if let Some(segments) = segments {
-            self.frame.status.segments = segments;
-        }
         self.faded = self.state.peek.fades(now);
         if self.faded {
             draw::fade(&mut self.pixmap, PEEK);
@@ -741,7 +730,6 @@ impl Overlay {
         if let Some(feed) = &mut self.feed {
             feed.send(status);
         }
-        self.autohide.observe(status, Instant::now());
         self.frame = Frame {
             status: status.visible(self.visible.0, self.visible.1),
             ..Frame::default()
@@ -776,22 +764,16 @@ impl Overlay {
         loop {
             let now = Instant::now();
             let peeked = self.state.peek.fades(now) != self.faded;
-            if self.autohide.expire(now) || peeked || self.shaking.is_some() {
+            if peeked || self.shaking.is_some() {
                 self.present_frame()?;
             }
             if let Some(event) = self.state.events.pop_front() {
-                if matches!(event, Event::Key(..) | Event::Typed(..)) && self.autohide.reveal(now) {
-                    self.present_frame()?;
-                }
                 return Ok(Some(event));
             }
             if until.is_some_and(|until| until <= now) {
                 return Ok(None);
             }
             if let Some(event) = self.state.repeat_due(now) {
-                if self.autohide.reveal(now) {
-                    self.present_frame()?;
-                }
                 return Ok(Some(event));
             }
             if let Some(event) = self.state.wheel_due(now) {
@@ -808,7 +790,6 @@ impl Overlay {
                 .chain(self.state.repeat.next())
                 .chain(self.state.wheel.next())
                 .chain(self.state.settled)
-                .chain(self.autohide.until)
                 .chain(self.shaking.map(|_| now + SHAKE_FRAME))
                 // Once faded, the peek has nothing left to wait for.
                 .chain(self.state.peek.due().filter(|_| !self.faded))
