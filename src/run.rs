@@ -69,6 +69,7 @@ use crate::{
     pick::{self, Pick, Start, moved},
     pointer::Pointer,
     search::Chosen,
+    settings,
     snapshot::{Snapshot, Target},
     status::Status,
     text::{Located, Span, Text},
@@ -101,6 +102,9 @@ struct Session {
     /// What the scans have warned about so far: each rescan finds the same
     /// unreadable window again, and once a run is enough to say so.
     warned: HashSet<String>,
+    /// The settings key ended the run: the window opens once the overlay
+    /// has let go of the keyboard.
+    settings: bool,
 }
 
 /// A command on a target, as the repeat key does it again.
@@ -192,12 +196,17 @@ pub fn run(
         return_to,
         held: None,
         warned: HashSet::new(),
+        settings: false,
         conn,
     };
 
     let result = session.start(&config, once || static_mode, static_mode, start);
     let cleaned = session.clean_up();
-    result.and(cleaned)
+    result.and(cleaned)?;
+    if session.settings {
+        settings::open()?;
+    }
+    Ok(())
 }
 
 impl Session {
@@ -296,7 +305,10 @@ impl Session {
             let scanned = scans.latest;
             let done = match picked {
                 Pick::Scroll { act } => self.scroll(config, act)?,
-                Pick::Leave => return self.go_home(config),
+                leave @ (Pick::Leave | Pick::Settings) => {
+                    self.settings = leave == Pick::Settings;
+                    return self.go_home(config);
+                }
                 // The hand that clicked put the pointer where it wants it.
                 Pick::Clicked => {
                     self.return_to = None;

@@ -303,6 +303,8 @@ struct FileKeys {
     help: Option<Binding>,
     /// Held, fades the overlay to see what's under it.
     peek: Option<Binding>,
+    /// Closes wayhint and opens the settings window.
+    settings: Option<Binding>,
     /// Closing must always have a key.
     close: Option<String>,
 }
@@ -398,8 +400,10 @@ const DEFAULT_VERBS: [(Action, Option<KeyCode>, bool); 10] = [
     (Action::Hold, Some(KeyCode::from_evdev(35)), true),
 ];
 
-/// The help key is unshifted `/` on US.
+/// The help key is `?` on US: shifted, so the settings key keeps `/`.
 const HELP_KEY: KeyCode = KeyCode::from_evdev(53);
+/// The settings key is unshifted `/` on US.
+const SETTINGS_KEY: KeyCode = KeyCode::from_evdev(53);
 /// The peek key is `P` on US, for peek: shifted, so `p` stays a tag letter.
 const PEEK_KEY: KeyCode = KeyCode::from_evdev(25);
 
@@ -634,6 +638,9 @@ pub struct Verbs {
     /// The peek key, the same way. The overlay reads it, not `pick`.
     peek: Option<(Key, String)>,
     peek_unbound: Option<String>,
+    /// The settings key, the same way.
+    settings: Option<(Key, String)>,
+    settings_unbound: Option<String>,
 }
 
 impl Verbs {
@@ -651,7 +658,10 @@ impl Verbs {
         };
         self.is_close(key)
             || (!typing
-                && (self.action_of(key).is_some() || self.is_repeat(key) || self.is_help(key)))
+                && (self.action_of(key).is_some()
+                    || self.is_repeat(key)
+                    || self.is_help(key)
+                    || self.is_settings(key)))
     }
 
     /// The action a bare tag (or Enter with nothing typed) does.
@@ -687,6 +697,11 @@ impl Verbs {
 
     fn is_peek(&self, key: Key) -> bool {
         self.peek() == Some(key)
+    }
+
+    /// Whether `key` is the settings key.
+    pub fn is_settings(&self, key: Key) -> bool {
+        self.settings.as_ref().is_some_and(|(k, _)| *k == key)
     }
 
     /// The help key as `wayhint config` prints it, for the input box's
@@ -743,6 +758,9 @@ impl Verbs {
         if let Some((_, label)) = &self.peek {
             lines.push(format!("Peek underneath\thold {label}"));
         }
+        if let Some((_, label)) = &self.settings {
+            lines.push(format!("Settings\t{label}"));
+        }
         lines.push(format!("Close\t{}", self.close.1));
         lines.push(String::new());
         lines.push("Actions are uppercase letters".into());
@@ -782,6 +800,8 @@ impl Verbs {
             help_unbound: None,
             peek: None,
             peek_unbound: None,
+            settings: None,
+            settings_unbound: None,
         };
         for action in Action::ALL {
             if let Some(binding) = file.verb(action)
@@ -806,6 +826,11 @@ impl Verbs {
         {
             verbs.peek = Some(verbs.written("peek", text, layout)?);
         }
+        if let Some(binding) = &file.settings
+            && let Some(text) = binding.key("settings")?
+        {
+            verbs.settings = Some(verbs.written("settings", text, layout)?);
+        }
         for (action, default, shift) in DEFAULT_VERBS {
             if file.verb(action).is_some() || action == verbs.default {
                 continue;
@@ -827,7 +852,7 @@ impl Verbs {
         if file.help.is_none() {
             let key = Key {
                 code: HELP_KEY,
-                shift: false,
+                shift: true,
             };
             (verbs.help, verbs.help_unbound) =
                 verbs.default_command("help", key, layout, tag_keys)?;
@@ -839,6 +864,14 @@ impl Verbs {
             };
             (verbs.peek, verbs.peek_unbound) =
                 verbs.default_command("peek", key, layout, tag_keys)?;
+        }
+        if file.settings.is_none() {
+            let key = Key {
+                code: SETTINGS_KEY,
+                shift: false,
+            };
+            (verbs.settings, verbs.settings_unbound) =
+                verbs.default_command("settings", key, layout, tag_keys)?;
         }
         // In `Action::ALL`'s order, however they were bound, so the same
         // keys compare equal and print the same.
@@ -865,6 +898,7 @@ impl Verbs {
             .or_else(|| self.is_repeat(key).then_some("repeat"))
             .or_else(|| self.is_help(key).then_some("help"))
             .or_else(|| self.is_peek(key).then_some("peek"))
+            .or_else(|| self.is_settings(key).then_some("settings"))
             .or_else(|| self.is_close(key).then_some("close"));
         if let Some(other) = clash {
             bail!("[keys] {other} and {command} are both {label:?}");
@@ -884,6 +918,7 @@ impl Verbs {
             || self.is_repeat(key)
             || self.is_help(key)
             || self.is_peek(key)
+            || self.is_settings(key)
             || self.close.0 == key
     }
 
@@ -906,7 +941,7 @@ impl Verbs {
         })
     }
 
-    /// The help and peek keys' lines in `[keys]`, for `wayhint config`.
+    /// The help, peek and settings keys' lines in `[keys]`, for `wayhint config`.
     fn render_commands(&self) -> String {
         let line = |name: &str,
                     about: &str,
@@ -930,6 +965,11 @@ impl Verbs {
             "held, fades wayhint to see what's under it",
             &self.peek,
             &self.peek_unbound,
+        ) + &line(
+            "settings",
+            "closes wayhint and opens the settings window",
+            &self.settings,
+            &self.settings_unbound,
         )
     }
 
@@ -943,6 +983,7 @@ impl Verbs {
             .chain(self.repeat.iter().map(|(key, _)| (*key, "repeat")))
             .chain(self.help.iter().map(|(key, _)| (*key, "help")))
             .chain(self.peek.iter().map(|(key, _)| (*key, "peek")))
+            .chain(self.settings.iter().map(|(key, _)| (*key, "settings")))
             .chain([(self.close.0, "close")])
             .filter(|(key, _)| !key.shift)
             .map(|(key, command)| (key.code, command))
@@ -2216,34 +2257,54 @@ mod tests {
     }
 
     #[test]
-    fn help_uses_slash_unless_that_is_taken() {
+    fn help_uses_question_mark_unless_that_is_taken() {
         let config = Config::parse("", &us()).unwrap();
-        assert!(config.verbs.is_help(key(53, false)), "/");
-        assert!(!config.verbs.is_help(key(53, true)));
+        assert!(config.verbs.is_help(key(53, true)), "?");
+        assert!(!config.verbs.is_help(key(53, false)));
         assert_eq!(config.verbs.action_of(key(50, true)), Some(Action::Middle));
         assert_eq!(
             Config::parse(&config.render(), &us()).unwrap().verbs,
             config.verbs
         );
-        let written = Config::parse("[keys]\nhelp = \"?\"", &us()).unwrap();
-        assert!(written.verbs.is_help(key(53, true)));
+        let written = Config::parse("[keys]\nhelp = \"!\"", &us()).unwrap();
+        assert!(written.verbs.is_help(key(2, true)));
         let none = Config::parse("[keys]\nhelp = false", &us()).unwrap();
-        assert!(!none.verbs.is_help(key(53, false)));
-        let letter = Config::parse("[keys]\nalphabet = \"asdf/\"", &us()).unwrap();
-        assert!(!letter.verbs.is_help(key(53, false)));
-        assert_eq!(labels(&letter), "asdf/");
-        assert_eq!(
-            Config::parse(&letter.render(), &us()).unwrap().verbs,
-            letter.verbs
-        );
-        let taken = Config::parse("[keys]\nhover = \"/\"", &us()).unwrap();
-        assert!(!taken.verbs.is_help(key(53, false)));
+        assert!(!none.verbs.is_help(key(53, true)));
+        let taken = Config::parse("[keys]\nhover = \"?\"", &us()).unwrap();
+        assert!(!taken.verbs.is_help(key(53, true)));
         let rendered = taken.render();
         assert!(rendered.contains("# help has no key"), "{rendered}");
         assert_eq!(Config::parse(&rendered, &us()).unwrap().verbs, taken.verbs);
         let legend = config.verbs.legend(true);
         assert!(legend.starts_with("Left click\ttag\n"), "{legend}");
         assert!(legend.contains("Right click\tR tag"), "{legend}");
+    }
+
+    #[test]
+    fn settings_uses_slash_unless_that_is_taken() {
+        let config = Config::parse("", &us()).unwrap();
+        assert!(config.verbs.is_settings(key(53, false)), "/");
+        assert!(config.verbs.legend(true).contains("Settings\t/"));
+        // An older file that put help on `/` still loads: settings steps aside.
+        let old = Config::parse("[keys]\nhelp = \"/\"", &us()).unwrap();
+        assert!(old.verbs.is_help(key(53, false)));
+        assert!(!old.verbs.is_settings(key(53, false)));
+        assert!(old.render().contains("# settings has no key"));
+        let letter = Config::parse("[keys]\nalphabet = \"asdf/\"", &us()).unwrap();
+        assert!(!letter.verbs.is_settings(key(53, false)));
+        assert_eq!(labels(&letter), "asdf/");
+        assert_eq!(
+            Config::parse(&letter.render(), &us()).unwrap().verbs,
+            letter.verbs
+        );
+        let clash = Config::parse("[keys]\nsettings = \"R\"\nright = \"R\"", &us()).unwrap_err();
+        assert!(
+            format!("{clash:#}").contains("right and settings"),
+            "{clash:#}"
+        );
+        let off = Config::parse("[keys]\nsettings = false", &us()).unwrap();
+        assert!(!off.verbs.is_settings(key(53, false)));
+        assert!(!off.verbs.legend(true).contains("Settings"));
     }
 
     #[test]

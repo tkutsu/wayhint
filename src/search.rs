@@ -13,11 +13,14 @@
 //!                 nothing typed or armed: Enter acts at the pointer, the
 //!                   help key lists the keys, and the windows are scanned
 //!                   again every [scan] refresh_ms
-//!                 Backspace with nothing typed: takes back a verb
+//!                 Backspace: takes back the last character, or a verb
+//!                   typed after it
 //!                 close key: leave wayhint, or let go of a hold
-//!                 a verb key before any text (a capital or a symbol), or
-//!                   a named one any time: armed; a leading symbol also
+//!                 a capital or named verb key any time, or a symbol one
+//!                   before any text: armed; a leading symbol also
 //!                   matches literally, with the default action
+//!                 the settings key with nothing typed: leave, and open
+//!                   the settings window
 //!                 Enter: the armed verb (or the default) on the current match
 //!                 one match left (with [words] auto_accept): as Enter
 //!                 Tab with nothing typed: over to hint mode (`pick.rs`)
@@ -90,6 +93,9 @@ struct Typing {
     command: Selector,
     /// The command before a leading symbol: literal matches ignore that verb.
     literal: Option<Selector>,
+    /// The command and its literal reading before a verb typed after
+    /// text, while nothing was typed since: Backspace takes it back.
+    unarm: Option<(Selector, Option<Selector>)>,
     /// The query changed since the matches were found.
     stale: bool,
     /// The help key has every key listed under the input box.
@@ -108,14 +114,26 @@ struct Typing {
 impl Typing {
     /// Arms a verb, retaining both readings of a leading symbol.
     fn arm(&mut self, action: Action, mods: Mods, symbol: Option<char>) {
+        self.unarm = None;
         if let Some(symbol) = symbol {
             self.literal = Some(self.command.clone());
             self.search.push_verb(symbol);
             self.stale = true;
-        } else if let Some(literal) = &mut self.literal {
-            literal.press(selection::Input::Verb(action, mods));
+        } else {
+            if !self.search.query().is_empty() {
+                self.unarm = Some((self.command.clone(), self.literal.clone()));
+            }
+            if let Some(literal) = &mut self.literal {
+                literal.press(selection::Input::Verb(action, mods));
+            }
         }
         self.command.press(selection::Input::Verb(action, mods));
+    }
+
+    /// Adds a character to the query.
+    fn push(&mut self, c: char) {
+        self.unarm = None;
+        self.search.push(c);
     }
 
     /// The selected match decides whether the leading symbol is a verb.
@@ -127,9 +145,14 @@ impl Typing {
         }
     }
 
-    /// Removes the last character, restoring the command before a leading symbol.
+    /// Removes the last character, restoring the command before a leading
+    /// symbol, or the verb typed after it. Whether the query changed.
     fn backspace(&mut self) -> bool {
-        if self.search.pop() {
+        if let Some((command, literal)) = self.unarm.take() {
+            self.command = command;
+            self.literal = literal;
+            false
+        } else if self.search.pop() {
             if self.search.query().is_empty()
                 && let Some(literal) = self.literal.take()
             {
@@ -334,6 +357,7 @@ fn keys(
         search,
         command: selector.clone(),
         literal: None,
+        unarm: None,
         stale: false,
         help: false,
         holding,
@@ -436,7 +460,8 @@ fn keys(
         // A key that types nothing and means nothing here (a modifier on
         // its own) leaves the info line as it is.
         let built_in = matches!(key.code, KeyCode::BACKSPACE | KeyCode::ENTER | KeyCode::TAB);
-        if typed.is_none() && action.is_none() && !help && !built_in {
+        let settings = config.verbs.is_settings(key);
+        if typed.is_none() && action.is_none() && !help && !settings && !built_in {
             continue;
         }
         // The help key, with nothing typed, lists every key until the next.
@@ -445,19 +470,23 @@ fn keys(
             overlay.update(&now.draw(config))?;
             continue;
         }
+        if settings && now.idle() {
+            return Ok(Pick::Settings);
+        }
         // Backspace with nothing to take back shakes the box: no.
         if key.code == KeyCode::BACKSPACE && now.idle() {
             overlay.shake()?;
             continue;
         }
         now.help = false;
-        // Named keys and capitals arm a verb. A leading symbol also stays
+        // Named keys and capitals arm a verb anywhere in the query: case
+        // doesn't search. A symbol arms only before any text, and stays
         // searchable: the chosen match decides which reading applies.
         let mut symbol = false;
         if let Some(action) = action
             && (crate::keys::name_of(key.code).is_some()
-                || now.search.query().is_empty()
-                    && typed.is_some_and(|c| c.is_uppercase() || !c.is_alphanumeric()))
+                || typed.is_some_and(char::is_uppercase)
+                || now.search.query().is_empty() && typed.is_some_and(|c| !c.is_alphanumeric()))
         {
             let prefix = typed.filter(|c| {
                 !c.is_alphanumeric()
@@ -507,7 +536,7 @@ fn keys(
                 // Ctrl and Alt type nothing; AltGr isn't Alt.
                 _ => match typed {
                     Some(c) if !mods.ctrl && !mods.alt => {
-                        now.search.push(c);
+                        now.push(c);
                         true
                     }
                     _ => continue,
@@ -1129,6 +1158,7 @@ mod tests {
             search,
             command: Selector::new(shown.targets.len(), config.alphabet.len(), default),
             literal: None,
+            unarm: None,
             stale: false,
             help: false,
             holding: false,
@@ -1388,6 +1418,25 @@ mod tests {
         now.stale = false;
         assert_eq!(now.search.matches().len(), 1);
         assert_eq!(now.selected_command().act(Mods::NONE).action, Action::Left);
+    }
+
+    #[test]
+    fn a_verb_typed_after_text_arms_and_backspace_takes_it_back_first() {
+        let (_, mut now) = typing("hello world", Action::Left);
+        now.push('h');
+        now.push('e');
+        now.arm(Action::Right, Mods::NONE, None);
+        assert_eq!(now.search.query(), "he");
+        assert_eq!(now.command.armed(), Some(Action::Right));
+        assert!(!now.backspace(), "the verb goes, the query stays");
+        assert_eq!(now.command.armed(), None);
+        assert_eq!(now.search.query(), "he");
+        // Typed between letters, it stays: Backspace takes the letters.
+        now.arm(Action::Double, Mods::NONE, None);
+        now.push('l');
+        assert!(now.backspace());
+        assert_eq!(now.search.query(), "he");
+        assert_eq!(now.command.armed(), Some(Action::Double));
     }
 
     #[test]

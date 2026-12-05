@@ -9,7 +9,7 @@
 # alphabet = "ehatincsulodypmgfxwbvqkzj"  # Hint letters, ordered from easiest to hardest to press. Default: "ehatincsulodypmgfxwbvqkzj".
 # default_action = "left"  # Action for a bare tag or Enter with nothing typed. Default: "left".
 # Shortcut values are a key or false (disabled). Omit to use the default.
-# Verbs, repeat and help accept capitals, symbols or named keys. Shift belongs to the key.
+# Verbs, repeat, help and settings accept capitals, symbols or named keys. Shift belongs to the key.
 # Space is available as a named key, for example: hover = "Space".
 # left = false  # Left-click shortcut; false disables this shortcut. Default: false.
 # right = "R"  # Right-click shortcut. Default: "R".
@@ -22,8 +22,9 @@
 # scroll_down = "PageDown"  # Scroll the focused window down immediately by pointer.scroll_steps notches; held, it keeps scrolling. Default: "PageDown".
 # hold = "H"  # Hold the mouse button; the next tag or Enter releases it on that target. Default: "H".
 # repeat = "Space"  # Repeat the last command on its target; false disables the shortcut. Default: "Space".
-# help = "/"  # Show available keys and their actions. Default: "/".
+# help = "?"  # Show available keys and their actions. Default: "?".
 # peek = "P"  # Hold to fade Wayhint and see what's under it; tags still work meanwhile. Default: "P".
+# settings = "/"  # Close Wayhint and open the settings window. Default: "/".
 # close = "Esc"  # Exit Wayhint; cannot be disabled and can override a built-in key. Default: "Esc".
 
 # Optional alternate keys for tag letters: "key" = "letter". Default: no aliases.

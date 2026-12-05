@@ -61,6 +61,8 @@ pub enum Pick {
     /// Tab with nothing typed: the other mode, on the same scan, with the
     /// armed verb.
     Switch { verb: Option<Action> },
+    /// The settings key: leave, and open the settings window.
+    Settings,
 }
 
 /// What the input box's second line says, besides `no targets` while
@@ -347,6 +349,9 @@ pub fn pick(
             };
             overlay.update(&tags(&selector, shown, &said))?;
             continue;
+        }
+        if config.verbs.is_settings(key) {
+            return Ok(Pick::Settings);
         }
         if !config.verbs.is_close(key)
             && let Some(by) = arrow(key.code, config)

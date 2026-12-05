@@ -49,11 +49,13 @@ which open apps miss what, and `wayhint doctor --fix <setting>` adds the line.
 | `Tab` | Switch between find and hint mode; next match once you've typed |
 | Arrows | Nearest match, or move the pointer |
 | `Esc` | Close |
-| `/` | Show every key |
+| `?` | Show every key |
+| `/` | Open settings |
 | Hold `P` | Fade wayhint to see what's under it |
 
-Type a capital first to change the click: `R` right, `M` middle, `D` double,
-`O` hover, `H` drag. `wayhint --hints` starts in hint mode.
+Type a capital anywhere before `Enter` to change the click: `R` right,
+`M` middle, `D` double, `O` hover, `H` drag. `wayhint --hints` starts in hint
+mode.
 
 wayhint stays open after a click. It closes on `Esc`, on its shortcut again,
 after a click into a text field, or when you click with the mouse yourself

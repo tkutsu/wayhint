@@ -15,8 +15,8 @@ const VERBS = [
   ['left', 'Left click', '', false], ['right', 'Right click', 'right', 'R'], ['middle', 'Middle click', 'middle', 'M'],
   ['double', 'Double click', 'double', 'D'], ['hover', 'Hover', 'hover', 'O'], ['back', 'Mouse 4', 'back', 'B'],
   ['forward', 'Mouse 5', 'fwd', 'F'], ['scroll_up', 'Scroll up', 'scroll', 'PageUp'], ['scroll_down', 'Scroll down', 'scroll', 'PageDown'],
-  ['hold', 'Hold button', 'hold', 'H'], ['repeat', 'Repeat last', 'repeat', 'Space'], ['help', 'Actions', 'actions', '/'],
-  ['peek', 'Peek', 'peek', 'P'], ['close', 'Close', 'close', 'Esc'],
+  ['hold', 'Hold button', 'hold', 'H'], ['repeat', 'Repeat last', 'repeat', 'Space'], ['help', 'Actions', 'actions', '?'],
+  ['peek', 'Peek', 'peek', 'P'], ['settings', 'Settings', 'settings', '/'], ['close', 'Close', 'close', 'Esc'],
 ];
 const TERMINALS = ['kitty', 'foot', 'footclient', 'alacritty', 'ghostty', 'com.mitchellh.ghostty', 'wezterm', 'wezterm-gui', 'org.wezfurlong.wezterm', 'xterm'];
 const ICONS = {
