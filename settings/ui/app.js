@@ -373,7 +373,7 @@ function drawTags() {
 const afterDraw = () => { drawTags(); drawFind(); };
 
 /* ---------- accessibility ---------- */
-const STATES = {reads: ['Readable', '#34c759'], reopen: ['Reopen', '#ff9f0a'], fix: ['Fix', '#ff453a'], pixels: ['Pixels', '#8e8e93']};
+const STATES = {reads: ['Readable', '#34c759'], reopen: ['Reopen', '#ff9f0a'], fix: ['Fix', '#ff453a'], pixels: ['Pixel Hints', '#8e8e93']};
 // "org.telegram.desktop" reads as Telegram: the generic parts go.
 const GENERIC = new Set(['org', 'com', 'io', 'net', 'dev', 'app', 'desktop', 'gtk', 'qt']);
 const appName = cls => {
@@ -415,7 +415,7 @@ async function check() {
   if (cur === 'a11y') render();
   try { doctor = await api('doctor'); } catch (e) { doctor = {error: String(e)}; }
   checking = false;
-  if (['a11y', 'words', 'pixels'].includes(cur)) render(); else nav();
+  if (['a11y', 'words', 'advanced'].includes(cur)) render(); else nav();
 }
 function a11yPane(s) {
   const again = `<div class="foot"><button class="btn" data-check ${checking ? 'disabled' : ''}>${checking ? '<span class="busy"></span> Checking' : 'Check Again'}</button></div>`;
@@ -589,7 +589,7 @@ function render() {
     const blind = s.id === 'words' ? unread() : [];
     let notice = blind.length ? `<div class="callout">${WARN}<div><p>Find mode can’t read ${names(blind)} yet.</p></div><button class="btn" data-go="a11y">Accessibility…</button></div>` : '';
     // Pixel tags need window pictures, which only Hyprland shares.
-    if (s.id === 'pixels' && blindPixels()) notice = `<div class="callout">${WARN}<div><strong>Pixel hints aren’t available in ${esc(where())}</strong><p>${esc(where())} doesn’t let Wayhint see inside windows, so apps that hide their controls get no hints. These settings apply when you use Hyprland.</p></div><button class="btn" data-go="a11y">Accessibility…</button></div>`;
+    if (s.id === 'advanced' && blindPixels()) notice = `<div class="callout">${WARN}<div><strong>Pixel hints aren’t available in ${esc(where())}</strong><p>${esc(where())} doesn’t let Wayhint see inside windows, so apps that hide their controls get no hints. Pixel detection applies when you use Hyprland.</p></div><button class="btn" data-go="a11y">Accessibility…</button></div>`;
     html = head(s) + notice + (PREVIEW[s.id] ? `<div class="prev" id="preview">${PREVIEW[s.id]()}</div>` : '')
       + s.groups.map(g => group(g.title, g.rows.map(row), g.note)).join('')
       + `<div class="foot"><button class="btn" data-restore="${s.id}"${ROWS.some(r => r.sec === s && changed(r.k)) ? '' : ' disabled'}>Restore Defaults</button></div>`;
