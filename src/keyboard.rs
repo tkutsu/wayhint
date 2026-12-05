@@ -54,6 +54,7 @@ use smithay_client_toolkit::reexports::{
         zwp_virtual_keyboard_v1::ZwpVirtualKeyboardV1,
     },
 };
+use xkbcommon::xkb;
 
 use crate::{
     action::Mods,
@@ -205,6 +206,11 @@ impl Drop for Keyboard {
 /// gives every app. It knows what a layout name can't say, such as a keymap
 /// file. A `wl_keyboard` is sent its keymap as soon as it's made, so this
 /// needs no window and no focus, and runs before any grab.
+///
+/// A seat with no keyboard to describe sends none: Sway's, once the last
+/// keyboard used was a virtual one that has gone (wtype's, say). The last
+/// keymap sent this login stands in until a real key is pressed, else
+/// xkb's default.
 pub fn seat_keymap() -> Result<String> {
     let conn = desktop::wayland()?;
     let (globals, mut queue) = registry_queue_init::<SeatKeymap>(&conn)?;
@@ -218,9 +224,33 @@ pub fn seat_keymap() -> Result<String> {
     if keyboard.version() >= 3 {
         keyboard.release();
     }
-    state
-        .0
-        .context("the compositor sent no keymap for your keyboard")
+    let saved = saved_keymap();
+    if let Some(keymap) = state.0 {
+        if let Some(path) = &saved {
+            let _ = std::fs::write(path, &keymap);
+        }
+        return Ok(keymap);
+    }
+    match saved.and_then(|path| std::fs::read_to_string(path).ok()) {
+        Some(keymap) => Ok(keymap),
+        None => default_keymap(),
+    }
+}
+
+/// Where the last keymap sent is kept: the runtime directory, which goes
+/// at logout with the layouts it was sent for.
+fn saved_keymap() -> Option<std::path::PathBuf> {
+    let runtime = std::env::var_os("XDG_RUNTIME_DIR")?;
+    Some(std::path::Path::new(&runtime).join("wayhint-keymap.xkb"))
+}
+
+/// xkb's default keymap: empty names take `XKB_DEFAULT_LAYOUT` and the
+/// rest, else US.
+fn default_keymap() -> Result<String> {
+    let context = xkb::Context::new(xkb::CONTEXT_NO_FLAGS);
+    let keymap = xkb::Keymap::new_from_names(&context, "", "", "", "", None, xkb::COMPILE_NO_FLAGS)
+        .context("the compositor sent no keymap for your keyboard, and xkb has no default")?;
+    Ok(keymap.get_as_string(xkb::KEYMAP_FORMAT_TEXT_V1))
 }
 
 /// [`seat_keymap`]'s queue state: the keymap, once it has come.
@@ -275,9 +305,13 @@ pub fn read_keymap(fd: OwnedFd, size: u32) -> Option<String> {
 
 #[cfg(test)]
 mod tests {
-    use xkbcommon::xkb;
-
     use super::*;
+
+    #[test]
+    fn the_stand_in_keymap_compiles() {
+        let keymap = default_keymap().unwrap();
+        assert!(crate::keys::Layout::from_keymap(&keymap).is_ok());
+    }
 
     /// What the compositor reports held while the key at `code` (evdev) is
     /// down: xkb's own state for the keymap, as Hyprland keeps it.

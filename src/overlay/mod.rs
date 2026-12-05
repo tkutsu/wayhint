@@ -528,8 +528,13 @@ impl Overlay {
     /// Starts reading keys as text, for text mode: they come as
     /// [`Event::Typed`], in the layout they're typed in.
     pub fn start_typing(&mut self) -> Result<()> {
-        let keymap = self.keymap().context("the keyboard sent no keymap yet")?;
-        let mut typist = Typist::new(keymap).context("the keyboard's keymap doesn't compile")?;
+        // Sway sends the grab no keymap until a real key is pressed when the
+        // last keyboard used is gone; the one sent then replaces this.
+        let keymap = match self.keymap() {
+            Some(keymap) => keymap.to_owned(),
+            None => keyboard::seat_keymap()?,
+        };
+        let mut typist = Typist::new(&keymap).context("the keyboard's keymap doesn't compile")?;
         // Keys let go before typing started came by position: read them
         // as text too.
         for event in &mut self.state.events {

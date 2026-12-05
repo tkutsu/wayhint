@@ -172,6 +172,17 @@ impl State {
         self.seats.seats().next()
     }
 
+    /// Keeps a keymap the keyboard sent. Text mode reads keys with it from
+    /// then on: it may have started on a stand-in (see `start_typing`).
+    fn set_keymap(&mut self, keymap: Option<String>) {
+        if let (Some(typist), Some(text)) = (&mut self.typist, &keymap)
+            && let Some(new) = Typist::new(text)
+        {
+            *typist = new;
+        }
+        self.keymap = keymap;
+    }
+
     /// Starts taking keys: through an input method if there is one,
     /// otherwise by taking keyboard focus.
     pub fn take_keys(&mut self, qh: &QueueHandle<Self>) {
@@ -509,7 +520,7 @@ impl Dispatch2<ZwpInputMethodKeyboardGrabV2, State> for ImeEvents {
                 ..
             } => state.key(key, key_state == wl_keyboard::KeyState::Pressed),
             zwp_input_method_keyboard_grab_v2::Event::Keymap { fd, size, .. } => {
-                state.keymap = read_keymap(fd, size);
+                state.set_keymap(read_keymap(fd, size));
             }
             zwp_input_method_keyboard_grab_v2::Event::RepeatInfo { rate, delay } => {
                 if let (Ok(rate), Ok(delay)) = (u32::try_from(rate), u32::try_from(delay)) {
@@ -700,7 +711,7 @@ impl KeyboardHandler for State {
         _: &wl_keyboard::WlKeyboard,
         keymap: Keymap<'_>,
     ) {
-        self.keymap = Some(keymap.as_string());
+        self.set_keymap(Some(keymap.as_string()));
     }
 
     fn update_modifiers(
