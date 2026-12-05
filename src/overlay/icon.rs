@@ -27,7 +27,7 @@ fn svg(icon: Icon) -> &'static str {
             Action::Right => file!("mouse-right-click"),
             Action::Middle => file!("mouse-middle-click"),
             Action::Double => file!("hand-tap"),
-            Action::Hover => file!("cursor"),
+            Action::Hover => file!("hand-pointing"),
             Action::Back => file!("caret-left"),
             Action::Forward => file!("caret-right"),
             Action::ScrollUp => file!("arrow-up"),
