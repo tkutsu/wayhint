@@ -66,7 +66,7 @@ mod tests {
         let mut status = Status::plain("query");
         hide.observe(&status, start);
         assert_eq!(hide.until, Some(start + delay));
-        status.info = Status::saying(Notice::NoMatch, "no match").info;
+        status.info = Status::saying(Notice::NoMatch, "No match").info;
         hide.observe(&status, start + Duration::from_secs(2));
         assert!(!hide.expire(start + Duration::from_millis(2999)));
         assert!(hide.expire(start + delay));

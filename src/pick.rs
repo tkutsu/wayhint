@@ -82,7 +82,7 @@ enum Said {
 
 /// The message the second line shows while a scan is slow.
 pub fn scanning() -> Message {
-    Message::new(Notice::Scanning, "scanning")
+    Message::new(Notice::Scanning, "Scanning…")
 }
 
 /// A refresh can move tags without changing which targets their keys name.
@@ -439,7 +439,7 @@ pub fn pick(
                 if let Input::Letter(_, _) = input
                     && config.info.no_match
                 {
-                    said = Said::Missed("no matching hint".into());
+                    said = Said::Missed("No matching hint".into());
                 }
                 overlay.update(&tags(&selector, shown, &said))?;
             }
@@ -592,7 +592,7 @@ fn frame(selector: &Selector, config: &Config, scene: &Scene, said: &Said) -> Fr
         )),
         Said::Missed(message) => Some(Message::new(Notice::NoMatch, message.clone())),
         Said::Nothing if scene.targets.is_empty() && config.info.no_targets => {
-            Some(Message::new(Notice::NoTargets, "no targets"))
+            Some(Message::new(Notice::NoTargets, "No targets"))
         }
         Said::Nothing => None,
     };
@@ -1240,21 +1240,21 @@ mod tests {
         let owned = |text: &str, typed| (text.to_owned(), typed);
         let (tags, input) = shown("", false, true);
         assert_eq!(tags, [owned("A", 0), owned("B", 0)], "only what's left");
-        assert_eq!(input, Some(owned("right A", 6)), "the verb dimmed");
+        assert_eq!(input, Some(owned("Right A", 6)), "the verb dimmed");
         let (tags, input) = shown("", false, false);
         assert_eq!(
             tags,
             [owned(",AA", 2), owned(",AB", 2)],
             "the whole command, typed keys dimmed"
         );
-        assert_eq!(input, Some(owned("right", 5)));
+        assert_eq!(input, Some(owned("Right", 5)));
         let (_, input) = shown("[input]\nvisible = false", false, true);
-        assert_eq!(input, Some(owned("right A", 6)), "drawn or not");
+        assert_eq!(input, Some(owned("Right A", 6)), "drawn or not");
         let (_, input) = shown("", true, true);
         assert_eq!(
             input,
-            Some(owned("drop A", 5)),
-            "a hold's drop beats a verb"
+            Some(owned("Release A", 8)),
+            "a hold's release beats a verb"
         );
     }
 
@@ -1292,13 +1292,13 @@ mod tests {
             |targets, said: &Said| frame(&selector, &config, &scene(targets), said).status.info;
         assert_eq!(
             info(&[], &Said::Nothing),
-            Some(Message::new(Notice::NoTargets, "no targets"))
+            Some(Message::new(Notice::NoTargets, "No targets"))
         );
         assert_eq!(info(&targets, &Said::Nothing), None);
-        let missed = Said::Missed("no matching hint".into());
+        let missed = Said::Missed("No matching hint".into());
         assert_eq!(
             info(&[], &missed),
-            Some(Message::new(Notice::NoMatch, "no matching hint")),
+            Some(Message::new(Notice::NoMatch, "No matching hint")),
             "a miss beats no targets"
         );
         let help = info(&targets, &Said::Help).unwrap();

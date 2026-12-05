@@ -13,10 +13,17 @@ use crate::style::Notice;
 
 /// What the box says in find mode with nothing typed: the box is always
 /// there while a run takes keys, so the mode is never a guess.
-pub const FIND: &str = "Find · Tab for hints";
+pub const FIND: &str = "Type to find";
 
 /// The same in hint mode.
-pub const HINTS: &str = "Hints · Tab to find";
+pub const HINTS: &str = "Type a hint";
+
+/// The key that switches modes with nothing typed, offered beside the
+/// placeholder.
+pub const SWITCH: &str = "Tab";
+
+/// What a held button says it waits for: whatever is picked next lets go.
+pub const RELEASE: &str = "Release";
 
 /// The input box, whole: which mode, what's typed, its first line, the
 /// match count, the message.
@@ -33,6 +40,9 @@ pub struct Status {
     pub holding: bool,
     /// The first line as the box shows it.
     pub segments: Vec<Segment>,
+    /// Keys the placeholder offers, drawn as keycaps where the count goes:
+    /// [`SWITCH`], then the help key. Empty once something is typed.
+    pub keys: Vec<String>,
     /// Text mode's position among its matches, once something is typed.
     pub matches: Option<Matches>,
     /// The second line.
@@ -57,17 +67,16 @@ pub struct Segment {
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Serialize)]
 #[serde(rename_all = "snake_case")]
 pub enum Role {
-    /// The armed verb's name, and a space when letters follow.
+    /// The armed verb's name, capitalised, and a space when letters
+    /// follow: the box draws it as a token.
     Verb,
-    /// `drop`, while a hold keeps a button down.
+    /// [`RELEASE`], while a hold keeps a button down.
     Drop,
     /// The tag letters typed.
     TagInput,
     Query,
     /// [`FIND`] or [`HINTS`], while nothing is typed.
     Placeholder,
-    /// ` · / for actions` after the placeholder: the help key.
-    Help,
 }
 
 /// Which match is current, from 1, of how many: both `None` while the
@@ -103,6 +112,28 @@ impl Segment {
             dimmed,
         }
     }
+
+    /// The armed verb, or [`RELEASE`] while `holding`, capitalised as the
+    /// box's token, with `gap` after it.
+    fn lead(verb: Option<&str>, holding: bool, gap: &str) -> Option<Self> {
+        let (role, name) = if holding {
+            (Role::Drop, RELEASE)
+        } else {
+            (Role::Verb, verb?)
+        };
+        let mut letters = name.chars();
+        let first = letters.next()?.to_uppercase();
+        let text = format!("{first}{}{gap}", letters.as_str());
+        Some(Self::new(role, text, true))
+    }
+
+    /// The placeholder, and the switch key it offers.
+    fn placeholder(text: &str) -> (Self, Vec<String>) {
+        (
+            Self::new(Role::Placeholder, text, true),
+            vec![SWITCH.to_owned()],
+        )
+    }
 }
 
 impl Status {
@@ -117,26 +148,21 @@ impl Status {
     }
 
     /// With the tags up: `typed`, the letters typed so far, show after
-    /// `drop` while `holding`, else after the armed `verb`, both dimmed.
-    /// Without `hints` the letters stay on the tags, and the line has only
-    /// the verb. With nothing typed or armed, [`HINTS`].
+    /// [`RELEASE`] while `holding`, else after the armed `verb`, both
+    /// dimmed. Without `hints` the letters stay on the tags, and the line
+    /// has only the verb. With nothing typed or armed, [`HINTS`].
     pub fn tags(typed: String, verb: Option<&'static str>, holding: bool, hints: bool) -> Self {
-        let lead = if holding {
-            Some((Role::Drop, "drop"))
-        } else {
-            verb.map(|verb| (Role::Verb, verb))
-        };
         let shown = if hints { typed.as_str() } else { "" };
-        let mut segments = Vec::new();
-        if let Some((role, name)) = lead {
-            let gap = if shown.is_empty() { "" } else { " " };
-            segments.push(Segment::new(role, format!("{name}{gap}"), true));
-        }
+        let gap = if shown.is_empty() { "" } else { " " };
+        let mut segments: Vec<Segment> = Segment::lead(verb, holding, gap).into_iter().collect();
         if !shown.is_empty() {
             segments.push(Segment::new(Role::TagInput, shown, false));
         }
+        let mut keys = Vec::new();
         if segments.is_empty() && typed.is_empty() {
-            segments.push(Segment::new(Role::Placeholder, HINTS, true));
+            let (placeholder, offered) = Segment::placeholder(HINTS);
+            segments.push(placeholder);
+            keys = offered;
         }
         Self {
             mode: Some(Mode::Tags),
@@ -144,11 +170,12 @@ impl Status {
             verb,
             holding,
             segments,
+            keys,
             ..Self::default()
         }
     }
 
-    /// Text mode: `drop` while `holding`, else the armed `verb`, dimmed,
+    /// Text mode: [`RELEASE`] while `holding`, else the armed `verb`, dimmed,
     /// then the `query`. Its `position` is the match count ([`Self::count`]);
     /// `None` while matches are being found. With nothing typed or armed,
     /// [`FIND`], dimmed. `query` is `None` while the windows' text is being
@@ -159,12 +186,8 @@ impl Status {
         query: Option<&str>,
         position: Option<(usize, usize)>,
     ) -> Self {
-        let mut segments = Vec::new();
-        if holding {
-            segments.push(Segment::new(Role::Drop, "drop ", true));
-        } else if let Some(verb) = verb {
-            segments.push(Segment::new(Role::Verb, format!("{verb} "), true));
-        }
+        let mut segments: Vec<Segment> = Segment::lead(verb, holding, " ").into_iter().collect();
+        let mut keys = Vec::new();
         let pending = Matches {
             current: None,
             total: None,
@@ -173,7 +196,9 @@ impl Status {
         let matches = match query {
             None | Some("") => {
                 if segments.is_empty() {
-                    segments.push(Segment::new(Role::Placeholder, FIND, true));
+                    let (placeholder, offered) = Segment::placeholder(FIND);
+                    segments.push(placeholder);
+                    keys = offered;
                 }
                 query.is_none().then_some(pending)
             }
@@ -192,6 +217,7 @@ impl Status {
             verb,
             holding,
             segments,
+            keys,
             matches,
             info: None,
         }
@@ -212,25 +238,14 @@ impl Status {
         (of > 0).then(|| format!("{at} of {of}"))
     }
 
-    /// The placeholder, if it shows, is followed by the help `key`: `Hints ·
-    /// Tab to find · / for actions`.
+    /// The placeholder, if it shows, offers the help `key` too, after the
+    /// switch key.
     #[must_use]
     pub fn offering_help(mut self, key: Option<&str>) -> Self {
-        let placeholder = self.segments.iter().any(|s| s.role == Role::Placeholder);
-        if let (true, Some(key)) = (placeholder, key) {
-            let help = Segment::new(Role::Help, format!(" · {key} for actions"), true);
-            self.segments.push(help);
+        if let (false, Some(key)) = (self.keys.is_empty(), key) {
+            self.keys.push(key.to_owned());
         }
         self
-    }
-
-    /// How many of the first line's last characters name the help key.
-    pub fn help_len(&self) -> usize {
-        self.segments
-            .iter()
-            .filter(|s| s.role == Role::Help)
-            .map(|s| s.text.chars().count())
-            .sum()
     }
 
     /// Whether the last key or query matched nothing: the box shows a red
@@ -263,7 +278,7 @@ impl Status {
     }
 
     /// How many of the first line's leading characters name the armed
-    /// verb, or `drop` while a hold is down: drawn in the verb colour.
+    /// verb, or [`RELEASE`] while a hold is down: drawn as a token.
     pub fn verb_len(&self) -> usize {
         self.segments
             .iter()
@@ -283,6 +298,7 @@ impl Status {
             } else {
                 Vec::new()
             },
+            keys: if input { self.keys.clone() } else { Vec::new() },
             info: self
                 .info
                 .clone()
@@ -355,37 +371,42 @@ mod tests {
     }
 
     #[test]
-    fn the_placeholder_names_the_help_key_and_nothing_else_does() {
-        let hints = Status::idle(false).offering_help(Some("/"));
-        assert_eq!(
-            hints.line().unwrap().0,
-            "Hints · Tab to find · / for actions"
-        );
+    fn the_placeholder_offers_the_switch_and_help_keys_and_nothing_else_does() {
+        let hints = Status::idle(false).offering_help(Some("?"));
+        assert_eq!(hints.line().unwrap().0, HINTS);
+        assert_eq!(hints.keys, ["Tab", "?"]);
         let find = Status::idle(true).offering_help(Some("?"));
-        assert_eq!(
-            find.line().unwrap().0,
-            "Find · Tab for hints · ? for actions"
-        );
-        assert_eq!(Status::idle(false).offering_help(None), Status::idle(false));
+        assert_eq!(find.line().unwrap().0, FIND);
+        assert_eq!(find.keys, ["Tab", "?"]);
+        assert_eq!(Status::idle(false).offering_help(None).keys, ["Tab"]);
         let typed = Status::tags("A".into(), None, false, true);
-        assert_eq!(typed.clone().offering_help(Some("/")), typed);
-        assert_eq!(hints.help_len(), " · / for actions".chars().count());
+        assert_eq!(typed.clone().offering_help(Some("?")), typed);
+        assert_eq!(typed.keys, [] as [std::string::String; 0]);
+        let armed = Status::tags(String::new(), Some("right"), false, true);
+        assert!(
+            armed.offering_help(Some("?")).keys.is_empty(),
+            "a verb is input"
+        );
+        assert_eq!(
+            hints.visible(false, true).keys,
+            [] as [std::string::String; 0]
+        );
         assert!(dimmed_first(&hints));
     }
 
     #[test]
-    fn tag_letters_follow_the_verb_or_drop() {
+    fn tag_letters_follow_the_verb_or_release() {
         let armed = Status::tags("AB".into(), Some("right"), false, true);
         assert_eq!(
             roles(&armed),
-            [(Role::Verb, "right ", true), (Role::TagInput, "AB", false)]
+            [(Role::Verb, "Right ", true), (Role::TagInput, "AB", false)]
         );
-        assert_eq!(armed.line(), Some(("right AB".into(), 6)));
+        assert_eq!(armed.line(), Some(("Right AB".into(), 6)));
         let held = Status::tags("AB".into(), Some("right"), true, true);
         assert_eq!(
             held.line(),
-            Some(("drop AB".into(), 5)),
-            "drop beats a verb"
+            Some(("Release AB".into(), 8)),
+            "a hold beats a verb"
         );
         assert_eq!(held.verb, Some("right"), "still armed underneath");
         assert_eq!(
@@ -402,7 +423,7 @@ mod tests {
     #[test]
     fn without_hints_the_letters_stay_out_of_the_line_but_not_the_input() {
         let status = Status::tags("AB".into(), Some("right"), false, false);
-        assert_eq!(status.line(), Some(("right".into(), 5)));
+        assert_eq!(status.line(), Some(("Right".into(), 5)));
         assert_eq!(status.input, "AB");
         assert_eq!(Status::tags("AB".into(), None, false, false).line(), None);
     }
@@ -410,14 +431,14 @@ mod tests {
     #[test]
     fn text_mode_reads_then_counts() {
         let reading = Status::text(Some("double"), false, None, None);
-        assert_eq!(reading.line(), Some(("double ".into(), 7)));
+        assert_eq!(reading.line(), Some(("Double ".into(), 7)));
         assert_eq!(reading.info, None, "nothing typed yet");
         assert!(reading.matches.unwrap().pending);
         let holding = Status::text(Some("double"), true, Some(""), None);
         assert_eq!(
             holding.line(),
-            Some(("drop ".into(), 5)),
-            "drop beats a verb"
+            Some(("Release ".into(), 8)),
+            "a hold beats a verb"
         );
         assert!(holding.holding);
         let empty = Status::text(None, false, Some(""), Some((0, 0)));
@@ -426,7 +447,7 @@ mod tests {
         let found = Status::text(Some("double"), false, Some("αλλ"), Some((1, 2)));
         assert_eq!(
             roles(&found),
-            [(Role::Verb, "double ", true), (Role::Query, "αλλ", false),]
+            [(Role::Verb, "Double ", true), (Role::Query, "αλλ", false),]
         );
         assert_eq!(found.input, "αλλ");
         assert_eq!(found.info, None, "the count goes in the box");
@@ -467,7 +488,7 @@ mod tests {
     #[test]
     fn hiding_a_line_keeps_the_rest() {
         let status = Status {
-            info: Some(Message::new(Notice::NoTargets, "no targets")),
+            info: Some(Message::new(Notice::NoTargets, "No targets")),
             ..Status::tags("A".into(), Some("right"), false, true)
         };
         assert_eq!(status.visible(true, true), status);
@@ -481,7 +502,7 @@ mod tests {
         assert_eq!((neither.line(), neither.info), (None, None));
         assert_eq!(neither.input, "A", "the raw values stay");
         let missed = Status {
-            info: Some(Message::new(Notice::NoMatch, "no matching hint")),
+            info: Some(Message::new(Notice::NoMatch, "No matching hint")),
             ..status.clone()
         };
         assert!(missed.missed() && !status.missed());
@@ -496,7 +517,7 @@ mod tests {
     #[test]
     fn it_reads_as_json_a_bar_can_use() {
         let status = Status {
-            info: Some(Message::new(Notice::NoTargets, "no targets")),
+            info: Some(Message::new(Notice::NoTargets, "No targets")),
             ..Status::tags("AB".into(), Some("right"), false, true)
         };
         let json = serde_json::to_value(&status).unwrap();

@@ -179,7 +179,7 @@ mod tests {
             .iter()
             .map(|s| s["text"].as_str().unwrap())
             .collect();
-        assert_eq!(joined, "right A");
+        assert_eq!(joined, "Right A");
     }
 
     #[test]

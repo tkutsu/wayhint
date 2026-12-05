@@ -483,12 +483,11 @@ impl Overlay {
         self.help = verbs.help_label().map(str::to_owned);
         self.painter.resting = [true, false]
             .into_iter()
-            .filter_map(|text| {
+            .map(|text| {
                 let idle = Status::idle(text).offering_help(self.help.as_deref());
                 idle.visible(self.visible.0, false)
-                    .line()
-                    .map(|(line, _)| line)
             })
+            .filter(|idle| idle.line().is_some())
             .collect();
     }
 

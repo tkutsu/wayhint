@@ -96,11 +96,11 @@ impl Action {
             Self::Middle => "Middle click",
             Self::Double => "Double click",
             Self::Hover => "Hover",
-            Self::Back => "Mouse 4",
-            Self::Forward => "Mouse 5",
+            Self::Back => "Back",
+            Self::Forward => "Forward",
             Self::ScrollUp => "Scroll up",
             Self::ScrollDown => "Scroll down",
-            Self::Hold => "Hold, drop on next",
+            Self::Hold => "Hold, release on next",
         }
     }
 
