@@ -53,6 +53,20 @@ const COUNT_GAP: f32 = 12.0;
 const MISSED: f32 = 0.9;
 /// The space between the input box and the legend's own box, in px.
 const LEGEND_GAP: f32 = 8.0;
+/// The armed verb's token: its side padding, corner radius and the gap
+/// after it, in px, and how strongly the mode's colour tints it.
+const TOKEN_PAD: f32 = 6.0;
+const TOKEN_RADIUS: f32 = 6.0;
+const TOKEN_GAP: f32 = 6.0;
+const TOKEN_TINT: u8 = 0x47;
+/// The placeholder's keycaps: side and top padding, corner radius and the
+/// gap between two, in px.
+const CAP_PAD: [f32; 2] = [1.0, 5.0];
+const CAP_RADIUS: f32 = 4.0;
+const CAP_GAP: f32 = 4.0;
+/// The input box's least resting width, in ems of its text: a short
+/// placeholder still leaves room to type.
+const REST_WIDTH: f32 = 18.0;
 
 /// Everything one picture shows.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -169,6 +183,20 @@ struct Row {
     keys: bool,
 }
 
+impl Row {
+    /// The row from its `n`th character on, its colours kept in place.
+    fn skip(&self, n: usize) -> Self {
+        Self {
+            text: self.text.chars().skip(n).collect(),
+            verb: self.verb.saturating_sub(n),
+            dimmed: self.dimmed.saturating_sub(n),
+            faint: self.faint.map(|from| from.saturating_sub(n)),
+            color: self.color,
+            keys: self.keys,
+        }
+    }
+}
+
 /// Draws tags, matches and the input box, caching each font's rasterized
 /// glyphs.
 pub struct Painter {
@@ -194,9 +222,9 @@ pub struct Painter {
     shared: HashSet<PlacementKey>,
     /// How far the input box is moved sideways, in px, while it shakes.
     pub shake: f32,
-    /// The input box's first line at rest in each mode, as it shows: the
-    /// box keeps the widest one's width. Empty, it fits what it shows.
-    pub resting: Vec<String>,
+    /// The input box at rest in each mode, as it shows: the box keeps the
+    /// widest one's width. Empty, it fits what it shows.
+    pub resting: Vec<Status>,
     /// Whether find mode's match count shows in the box: `[input] count`.
     pub count: bool,
 }
@@ -904,11 +932,11 @@ impl Painter {
         }
     }
 
-    /// The input box: the dot, what's typed in `line`, and the match count
-    /// or the no-match mark right-aligned, with room for a `message` box
-    /// beside it. It keeps its resting width: a longer line scrolls, its
-    /// start giving way, as a text field's does. Says where it went, before
-    /// the shake.
+    /// The input box: the dot, the armed verb as a token, what's typed in
+    /// `line`, and right-aligned the match count, the no-match mark or the
+    /// placeholder's keys, with room for a `message` box beside it. It
+    /// keeps its resting width: a longer line scrolls, its start giving
+    /// way, as a text field's does. Says where it went, before the shake.
     fn paint_input_box(
         &mut self,
         pixmap: &mut Pixmap,
@@ -922,14 +950,23 @@ impl Painter {
         let count = frame.status.count().filter(|_| self.count);
         let count_width = count.as_deref().map_or(0.0, |c| self.input.width(c));
         let missed = frame.status.missed().then_some(style.size * MISSED);
+        let keys = &frame.status.keys;
         let reserved = match (missed, &count) {
             (Some(mark), _) => mark + COUNT_GAP,
             (None, Some(_)) => count_width + COUNT_GAP,
+            (None, None) if !keys.is_empty() => self.caps_width(keys) + COUNT_GAP,
             (None, None) => 0.0,
         };
         let (content, height) = self.input.size_of(line);
+        let token = line.first().map_or(0, |row| row.verb);
         let width = if self.resting.is_empty() {
-            content + reserved
+            content
+                + reserved
+                + if token > 0 {
+                    2.0 * TOKEN_PAD + TOKEN_GAP
+                } else {
+                    0.0
+                }
         } else {
             self.rest_width()
         };
@@ -938,27 +975,120 @@ impl Painter {
         let rect = self.shaken(spot);
         let (left, top) = (rect.left() + pad_x, rect.top() + pad_y);
         self.input.draw(pixmap, rect, &[], None);
-        self.paint_dot(
-            pixmap,
-            (left, top + self.input.line_height / 2.0),
-            self.accent(frame.status.mode),
-        );
-        let room = width - 2.0 * pad_x - reserved;
-        let shown: Vec<Row> = line
-            .iter()
-            .map(|row| self.input.scrolled(row, room))
-            .collect();
-        self.input
-            .draw_rows(pixmap, (left + DOT + DOT_GAP, top), &shown);
+        let accent = self.accent(frame.status.mode);
         let middle = top + self.input.line_height / 2.0;
+        self.paint_dot(pixmap, (left, middle), accent);
+        let mut x = left + DOT + DOT_GAP;
+        let mut room = width - 2.0 * pad_x - reserved;
+        if let Some(row) = line.first() {
+            let label: String = row.text.chars().take(row.verb).collect();
+            let label = label.trim_end();
+            if !label.is_empty() {
+                let used = self.paint_token(pixmap, (x, top), label, accent) + TOKEN_GAP;
+                x += used;
+                room -= used;
+            }
+            let shown = self.input.scrolled(&row.skip(row.verb), room.max(0.0));
+            self.input.draw_rows(pixmap, (x, top), &[shown]);
+        }
+        let right = rect.right() - pad_x;
         if let Some(mark) = missed {
-            self.paint_missed(pixmap, (rect.right() - pad_x - mark, middle), mark);
+            self.paint_missed(pixmap, (right - mark, middle), mark);
         } else if let Some(count) = count {
             let row = self.input.row(&count, 0, count.chars().count());
-            let x = rect.right() - pad_x - count_width;
-            self.input.draw_rows(pixmap, (x, top), &[row]);
+            self.input
+                .draw_rows(pixmap, (right - count_width, top), &[row]);
+        } else if !keys.is_empty() {
+            let faint = frame.status.showing_help();
+            self.paint_keys(pixmap, (right - self.caps_width(keys), middle), keys, faint);
         }
         Some(spot)
+    }
+
+    /// The armed verb, or `Release` while a hold is down, as a token
+    /// tinted in the mode's `color`, as Mail's search shows a scope: its
+    /// left edge at `x`, its top at `top`. Says how wide it is.
+    fn paint_token(
+        &mut self,
+        pixmap: &mut Pixmap,
+        (x, top): (f32, f32),
+        label: &str,
+        color: Color,
+    ) -> f32 {
+        let width = self.input.width(label) + 2.0 * TOKEN_PAD;
+        if let Some(rect) = Rect::from_xywh(x, top, width, self.input.line_height) {
+            let look = Mark {
+                background: color.alpha(TOKEN_TINT),
+                border: color.alpha(0),
+                border_width: 0.0,
+                radius: TOKEN_RADIUS,
+                padding: [0.0; 2],
+            };
+            paint_box(
+                pixmap,
+                rect,
+                &look,
+                Transform::from_scale(self.scale, self.scale),
+            );
+        }
+        let row = Row {
+            color,
+            ..self.input.row(label, 0, 0)
+        };
+        self.input.draw_rows(pixmap, (x + TOKEN_PAD, top), &[row]);
+        width
+    }
+
+    /// How wide the placeholder's `keys` are as keycaps, side by side.
+    #[allow(clippy::cast_precision_loss)] // two keys
+    fn caps_width(&self, keys: &[String]) -> f32 {
+        let caps: f32 = keys
+            .iter()
+            .map(|key| self.messages.width(key) + 2.0 * CAP_PAD[1])
+            .sum();
+        caps + keys.len().saturating_sub(1) as f32 * CAP_GAP
+    }
+
+    /// The placeholder's `keys` as dimmed keycaps in the messages' smaller
+    /// text, the first's left edge at `x`, centred on `y`: fainter while
+    /// the legend they lead to is up.
+    fn paint_keys(
+        &mut self,
+        pixmap: &mut Pixmap,
+        (mut x, y): (f32, f32),
+        keys: &[String],
+        faint: bool,
+    ) {
+        let dimmed = self.input.style.dimmed;
+        let ink = if faint {
+            dimmed.alpha(dimmed.a / 2)
+        } else {
+            dimmed
+        };
+        let [pad_y, pad_x] = CAP_PAD;
+        let height = self.messages.line_height + 2.0 * pad_y;
+        let top = y - height / 2.0;
+        let look = Mark {
+            background: ink.alpha(ink.a / 6),
+            border: ink.alpha(ink.a / 3),
+            border_width: 1.0,
+            radius: CAP_RADIUS,
+            padding: [0.0; 2],
+        };
+        let scaled = Transform::from_scale(self.scale, self.scale);
+        for key in keys {
+            let width = self.messages.width(key) + 2.0 * pad_x;
+            if let Some(rect) = Rect::from_xywh(x, top, width, height) {
+                paint_box(pixmap, rect, &look, scaled);
+            }
+            let row = Row {
+                color: ink,
+                ..self.messages.row(key, 0, 0)
+            };
+            self.messages
+                .draw_rows(pixmap, (x + pad_x, top + pad_y), &[row]);
+            x += width + CAP_GAP;
+        }
     }
 
     /// The no-match mark, `size` px across, its left edge at `x` and its
@@ -998,13 +1128,26 @@ impl Painter {
         paint_layer(pixmap, &parts, self.scale);
     }
 
-    /// The widest of the input box's first lines at rest, padding
-    /// included: typing or a mode switch never changes the box's width.
+    /// The widest of the input box's first lines at rest, its keys and
+    /// padding included, and never under [`REST_WIDTH`]: typing or a mode
+    /// switch never changes the box's width.
     fn rest_width(&self) -> f32 {
+        let pad_x = self.input.style.padding[1];
+        let least = (REST_WIDTH * self.input.style.size).ceil();
         self.resting
             .iter()
-            .map(|line| self.input.size_of(&[self.input.row(line, 0, 0)]).0)
-            .fold(0.0, f32::max)
+            .map(|status| {
+                let line = status
+                    .line()
+                    .map_or(0.0, |(line, _)| self.input.width(&line));
+                let keys = if status.keys.is_empty() {
+                    0.0
+                } else {
+                    self.caps_width(&status.keys) + COUNT_GAP
+                };
+                (line + keys + 2.0 * pad_x).ceil()
+            })
+            .fold(least, f32::max)
     }
 
     /// `rect` moved by the shake.
@@ -1039,13 +1182,7 @@ impl Painter {
         let mut typed = 0.0;
         if let Some((line, dimmed)) = frame.status.line() {
             typed = self.input.width(&line);
-            let mut row = self.input.row(&line, frame.status.verb_len(), dimmed);
-            // The help key's hint recedes while its legend is up.
-            let help = frame.status.help_len();
-            if frame.status.showing_help() && help > 0 {
-                row.faint = Some(line.chars().count() - help);
-            }
-            rows.push(row);
+            rows.push(self.input.row(&line, frame.status.verb_len(), dimmed));
         }
         // A miss is marked in the box itself, when there's a box.
         let marked = frame.status.line().is_some() && frame.status.missed();
@@ -1294,14 +1431,7 @@ impl TextPainter {
             text = &text[first.len_utf8()..];
             gone += 1;
         }
-        Row {
-            text: text.to_owned(),
-            verb: row.verb.saturating_sub(gone),
-            dimmed: row.dimmed.saturating_sub(gone),
-            faint: row.faint.map(|from| from.saturating_sub(gone)),
-            color: row.color,
-            keys: row.keys,
-        }
+        row.skip(gone)
     }
 
     fn paint_tag(
@@ -2192,11 +2322,11 @@ mod tests {
             "input text"
         );
         assert!(
-            pixmap
+            !pixmap
                 .pixels()
                 .iter()
                 .any(|p| p.green() > 200 && p.blue() > 200 && p.red() < 30),
-            "the verb's colour"
+            "the verb is a token in the mode's colour, not the verb colour"
         );
         frame.status = Status::default();
         painter.paint(&mut pixmap, &frame);
@@ -2210,7 +2340,7 @@ mod tests {
     #[test]
     fn the_match_count_sits_right_in_a_box_that_keeps_its_width() {
         let mut painter = boxed([10, 10]);
-        painter.resting = vec!["Find · Tab for hints · / for actions".into()];
+        painter.resting = vec![Status::idle(true).offering_help(Some("?"))];
         let white = |p: PremultipliedColorU8| {
             (p.red(), p.green(), p.blue(), p.alpha()) == (255, 255, 255, 255)
         };
@@ -2262,10 +2392,10 @@ mod tests {
         };
         let mut painter =
             Painter::new(&tags, &Marks::new(&tags), &input, &Info::default(), 1.0).unwrap();
-        painter.resting = vec![crate::status::FIND.into()];
+        painter.resting = vec![Status::idle(true)];
         let typed = Status::text(None, false, Some("sxyz"), Some((0, 0)));
         let missed = Status {
-            info: Some(Message::new(Notice::NoMatch, "no match")),
+            info: Some(Message::new(Notice::NoMatch, "No match")),
             ..typed.clone()
         };
         let paint = |painter: &mut Painter, status: Status| {
@@ -2920,11 +3050,7 @@ mod tests {
                 },
             );
             let both = bounds(&both, fill);
-            assert_eq!(
-                rows[0].faint,
-                Some(crate::status::HINTS.chars().count()),
-                "the hint recedes"
-            );
+            assert_eq!(rows[0].text, crate::status::HINTS);
             if above {
                 assert_eq!(both[3], alone[3], "{position:?}: same bottom edge");
                 assert!(

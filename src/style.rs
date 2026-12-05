@@ -185,8 +185,8 @@ pub struct Style {
     pub text: Color,
     /// Letters already typed, a placeholder.
     pub dimmed: Color,
-    /// An armed verb: its key in front of a tag's letters, its name or
-    /// `drop` in the input box.
+    /// An armed verb: its key in front of a tag's letters. The input box draws its
+    /// name, or `Release`, as a token in the mode's colour instead.
     pub verb: Color,
     pub background: Color,
     pub border: Color,
@@ -342,7 +342,7 @@ impl Style {
 }
 
 /// The input box, resolved from `[input]`: what's typed. An armed verb's
-/// name, `drop` while a hold is down, the tag letters typed so far, and
+/// name, or `Release` while a hold is down, as a token, the tag letters typed so far, and
 /// text mode's query with its decorations, and its match count on the
 /// right. `[messages]`'s messages get a box of their own beside it.
 #[derive(Debug, Clone, PartialEq)]

@@ -63,7 +63,7 @@ pub const UNIQUE: usize = 3;
 
 /// What a query that finds nothing says where the input box can't mark
 /// it (`[input] visible = false`), and to a listening bar.
-const NO_MATCH: &str = "no match";
+const NO_MATCH: &str = "No match";
 
 /// A match chosen with Enter: what to do, the target it makes, and what its
 /// text must still read for the run to act on it.
@@ -848,14 +848,14 @@ mod tests {
                 .line()
                 .unwrap()
         };
-        assert_eq!(pill(&found, false).0, "double ");
-        assert_eq!(pill(&found, false).1, "double ".len(), "the verb is dimmed");
+        assert_eq!(pill(&found, false).0, "Double ");
+        assert_eq!(pill(&found, false).1, "Double ".len(), "the verb is dimmed");
         typed(&mut found, "con");
-        assert_eq!(pill(&found, false).0, "double con");
-        assert_eq!(pill(&found, false).1, "double ".len(), "the verb is dimmed");
+        assert_eq!(pill(&found, false).0, "Double con");
+        assert_eq!(pill(&found, false).1, "Double ".len(), "the verb is dimmed");
         assert_eq!(
             pill(&found, true).0,
-            "double con",
+            "Double con",
             "count stays off the input line"
         );
         let counted = frame(Some(&found), false, None).status;
@@ -1392,7 +1392,7 @@ mod tests {
                     .line()
                     .unwrap()
                     .0
-                    .starts_with("hold _hello")
+                    .starts_with("Hold _hello")
             );
             now.search.previous();
             assert_eq!(choose_current(&now).act.action, default);
@@ -1474,7 +1474,7 @@ mod tests {
         let legend = config("").verbs.text_legend();
         assert!(legend.starts_with("Left click\ttext Enter\n"), "{legend}");
         assert!(legend.contains("Right click\tR text Enter"), "{legend}");
-        assert!(legend.contains("Mouse 4\tB text Enter"), "{legend}");
+        assert!(legend.contains("Back\tB text Enter"), "{legend}");
         assert!(
             legend.contains("Scroll up\tPageUp\n"),
             "a scroll acts at once"
