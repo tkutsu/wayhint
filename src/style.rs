@@ -188,9 +188,6 @@ pub struct Style {
     pub text: Color,
     /// Letters already typed, a placeholder.
     pub dimmed: Color,
-    /// An armed verb: its key in front of a tag's letters. The input box draws its
-    /// name, or `Release`, as a token in the mode's colour instead.
-    pub verb: Color,
     pub background: Color,
     pub border: Color,
     /// A soft shadow below the box; zero alpha disables it.
@@ -261,7 +258,6 @@ impl Default for Style {
             // The colours below come from `HINT`, through `tinted`.
             text: INK,
             dimmed: INK.alpha(0x66),
-            verb: Color::rgba(0x9a, 0x34, 0x12, 0xff),
             background: HINT,
             border: HINT,
             // Close and dark: it lifts a tag off a light app and a dark one.
@@ -349,15 +345,12 @@ impl Style {
 /// text mode's query with its decorations, and its match count on the
 /// right. `[messages]`'s messages get a box of their own beside it.
 #[derive(Debug, Clone, PartialEq)]
-#[allow(clippy::struct_excessive_bools)] // independent settings
 pub struct Input {
     /// Whether the overlay draws the box's first line. Hidden, it's still
     /// sent to a listener (`feed.rs`).
     pub visible: bool,
     /// Whether find mode's match count shows, right-aligned in the box.
     pub count: bool,
-    /// Whether typed tag letters show here, and leave the tags.
-    pub hints: bool,
     pub style: Style,
 }
 
@@ -369,12 +362,10 @@ impl Input {
         Self {
             visible: true,
             count: true,
-            hints: true,
             style: Style {
                 size: 18.0,
                 text: PAPER,
                 dimmed: SECONDARY,
-                verb: Color::rgba(0xff, 0x9f, 0x0a, 0xff),
                 background: Color::rgba(0x1c, 0x1c, 0x1e, 0xe0),
                 border: Color::rgba(0xff, 0xff, 0xff, 0x1a),
                 border_width: 1.0,

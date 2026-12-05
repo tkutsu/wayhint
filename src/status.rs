@@ -4,8 +4,8 @@
 //!
 //! The first line is a list of segments, each with its role and whether
 //! it's dimmed; the dimmed ones come first. Joined, they read as the box's
-//! first line. The raw values come too: what's typed even when the tags
-//! show it instead (`Input::hints` off), the armed verb, a hold.
+//! first line. The raw values come too: what's typed, the armed verb, a
+//! hold.
 
 use serde::Serialize;
 
@@ -157,20 +157,18 @@ impl Status {
         if text {
             Self::text(None, holding, Some(""), None)
         } else {
-            Self::tags(String::new(), None, holding, true)
+            Self::tags(String::new(), None, holding)
         }
     }
 
     /// With the tags up: `typed`, the letters typed so far, show after
     /// [`RELEASE`] while `holding`, else after the armed `verb`, both
-    /// dimmed. Without `hints` the letters stay on the tags, and the line
-    /// has only the verb. With nothing typed or armed, [`HINTS`].
-    pub fn tags(typed: String, verb: Option<&'static str>, holding: bool, hints: bool) -> Self {
-        let shown = if hints { typed.as_str() } else { "" };
-        let gap = if shown.is_empty() { "" } else { " " };
+    /// dimmed. With nothing typed or armed, [`HINTS`].
+    pub fn tags(typed: String, verb: Option<&'static str>, holding: bool) -> Self {
+        let gap = if typed.is_empty() { "" } else { " " };
         let mut segments: Vec<Segment> = Segment::lead(verb, holding, gap).into_iter().collect();
-        if !shown.is_empty() {
-            segments.push(Segment::new(Role::TagInput, shown, false));
+        if !typed.is_empty() {
+            segments.push(Segment::new(Role::TagInput, typed.as_str(), false));
         }
         let mut keys = Vec::new();
         if segments.is_empty() && typed.is_empty() {
@@ -406,10 +404,10 @@ mod tests {
         assert_eq!(find.line().unwrap().0, FIND);
         assert_eq!(find.keys, ["Tab", "?"]);
         assert_eq!(Status::idle(false, false).offering_help(None).keys, ["Tab"]);
-        let typed = Status::tags("A".into(), None, false, true);
+        let typed = Status::tags("A".into(), None, false);
         assert_eq!(typed.clone().offering_help(Some("?")), typed);
         assert_eq!(typed.keys, [] as [std::string::String; 0]);
-        let armed = Status::tags(String::new(), Some("right"), false, true);
+        let armed = Status::tags(String::new(), Some("right"), false);
         assert!(
             armed.offering_help(Some("?")).keys.is_empty(),
             "a verb is input"
@@ -423,13 +421,13 @@ mod tests {
 
     #[test]
     fn tag_letters_follow_the_verb_or_release() {
-        let armed = Status::tags("AB".into(), Some("right"), false, true);
+        let armed = Status::tags("AB".into(), Some("right"), false);
         assert_eq!(
             roles(&armed),
             [(Role::Verb, "Right ", true), (Role::TagInput, "AB", false)]
         );
         assert_eq!(armed.line(), Some(("Right AB".into(), 6)));
-        let held = Status::tags("AB".into(), Some("right"), true, true);
+        let held = Status::tags("AB".into(), Some("right"), true);
         assert_eq!(
             held.line(),
             Some(("Release AB".into(), 8)),
@@ -437,22 +435,14 @@ mod tests {
         );
         assert_eq!(held.verb, Some("right"), "still armed underneath");
         assert_eq!(
-            Status::tags(String::new(), None, false, true).line(),
+            Status::tags(String::new(), None, false).line(),
             Some((HINTS.into(), HINTS.chars().count())),
             "nothing typed: the mode, dimmed"
         );
         assert_eq!(
-            Status::tags("A".into(), None, false, true).line(),
+            Status::tags("A".into(), None, false).line(),
             Some(("A".into(), 0))
         );
-    }
-
-    #[test]
-    fn without_hints_the_letters_stay_out_of_the_line_but_not_the_input() {
-        let status = Status::tags("AB".into(), Some("right"), false, false);
-        assert_eq!(status.line(), Some(("Right".into(), 5)));
-        assert_eq!(status.input, "AB");
-        assert_eq!(Status::tags("AB".into(), None, false, false).line(), None);
     }
 
     #[test]
@@ -516,7 +506,7 @@ mod tests {
     fn hiding_a_line_keeps_the_rest() {
         let status = Status {
             info: Some(Message::new(Notice::NoTargets, "No targets")),
-            ..Status::tags("A".into(), Some("right"), false, true)
+            ..Status::tags("A".into(), Some("right"), false)
         };
         assert_eq!(status.visible(true, true), status);
         let no_input = status.visible(false, true);
@@ -545,7 +535,7 @@ mod tests {
     fn it_reads_as_json_a_bar_can_use() {
         let status = Status {
             info: Some(Message::new(Notice::NoTargets, "No targets")),
-            ..Status::tags("AB".into(), Some("right"), false, true)
+            ..Status::tags("AB".into(), Some("right"), false)
         };
         let json = serde_json::to_value(&status).unwrap();
         assert_eq!(json["mode"], "tags");

@@ -152,7 +152,7 @@ mod tests {
     fn a_listener_gets_the_current_state_then_each_change() {
         let path = path("changes");
         let mut feed = Feed::at(path.clone(), "HDMI-A-1");
-        let typed = Status::tags("A".into(), Some("right"), false, true);
+        let typed = Status::tags("A".into(), Some("right"), false);
         feed.send(&typed);
         assert!(feed.stream.is_none(), "nobody listens yet");
 
@@ -187,13 +187,13 @@ mod tests {
         let path = path("again");
         let listener = UnixListener::bind(&path).unwrap();
         let mut feed = Feed::at(path.clone(), "DP-1");
-        feed.send(&Status::tags("A".into(), None, false, true));
+        feed.send(&Status::tags("A".into(), None, false));
         let (first, _) = listener.accept().unwrap();
         drop(first);
         // The write after the close fails and drops the connection; the
         // one after that dials again, and the new connection starts with
         // the whole state.
-        let state = Status::tags("AB".into(), None, false, true);
+        let state = Status::tags("AB".into(), None, false);
         feed.send(&state);
         feed.send(&state);
         drop(feed);
@@ -208,7 +208,7 @@ mod tests {
         let path = path("same");
         let listener = UnixListener::bind(&path).unwrap();
         let mut feed = Feed::at(path.clone(), "DP-1");
-        let state = Status::tags("A".into(), None, false, true);
+        let state = Status::tags("A".into(), None, false);
         feed.send(&state);
         let (first, _) = listener.accept().unwrap();
         drop(first);
@@ -231,7 +231,7 @@ mod tests {
         let long = "x".repeat(64 * 1024);
         let started = std::time::Instant::now();
         for i in 0..64 {
-            feed.send(&Status::tags(format!("{i}{long}"), None, false, true));
+            feed.send(&Status::tags(format!("{i}{long}"), None, false));
         }
         assert!(started.elapsed().as_secs() < 2, "never blocked");
         drop(feed);

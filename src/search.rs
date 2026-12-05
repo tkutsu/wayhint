@@ -1485,7 +1485,7 @@ mod tests {
         );
         assert!(legend.contains("Close\tEsc\n"), "{legend}");
         assert!(
-            legend.ends_with("\nActions are uppercase letters"),
+            legend.ends_with("\nAction letters are uppercase"),
             "{legend}"
         );
         assert!(!legend.contains("Backspace"), "{legend}");

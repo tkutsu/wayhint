@@ -551,13 +551,8 @@ fn input_of(key: Key, mods: Mods, config: &Config) -> Option<Input> {
 ///
 /// The input box names the armed verb, dimmed, or `drop` while a hold
 /// keeps a button down: a verb with no key (`--verb`) and bare Enter, which
-/// uses no tag, show nowhere else. With `Input::hints`, the letters typed
-/// follow it there, and the tags keep only the letters still to type.
-/// Without, each tag reads as the whole command: everything typed so far,
-/// dimmed, then the letters still to type. So an armed verb's key goes in
-/// front, wherever it was typed (`kEA` after `k`, with `k` and nothing
-/// else dimmed; `kEA` again after `e k`, with `kE` dimmed), where the eyes
-/// already are.
+/// uses no tag, show nowhere else. The letters typed follow it there, and
+/// the tags keep only the letters still to type.
 ///
 /// Under what's typed, the box says what `said` holds, or `no targets`
 /// while nothing has a tag.
@@ -567,18 +562,8 @@ fn input_of(key: Key, mods: Mods, config: &Config) -> Option<Input> {
 ///
 fn frame(selector: &Selector, config: &Config, scene: &Scene, said: &Said) -> Frame {
     let letters = config.alphabet.letters();
-    let hints = config.input.hints;
-    let prefix = selector
-        .armed()
-        .and_then(|action| config.verbs.label(action))
-        .filter(|_| !hints)
-        .unwrap_or("");
-    // With hints, what's typed leaves the tags for the input box.
-    let (skip, dimmed) = if hints {
-        (selector.typed().len(), 0)
-    } else {
-        (0, prefix.chars().count() + selector.typed().len())
-    };
+    // What's typed leaves the tags for the input box.
+    let typed = selector.typed().len();
     let open: Vec<(&Vec<usize>, &Target)> = selector
         .labels()
         .iter()
@@ -593,15 +578,12 @@ fn frame(selector: &Selector, config: &Config, scene: &Scene, said: &Said) -> Fr
         .map(|(label, target)| {
             // Keep a completed tag visible while Enter is still needed.
             let (skip, dimmed) = if selector.typed() == label.as_slice() {
-                (0, prefix.chars().count() + label.len())
+                (0, label.len())
             } else {
-                (skip, dimmed)
+                (typed, 0)
             };
-            let text = prefix.chars().chain(label[skip..].iter().map(letter));
-            Tag {
-                verb: prefix.chars().count(),
-                ..tag(target, text.collect(), dimmed, config)
-            }
+            let text = label[skip..].iter().map(letter).collect();
+            tag(target, text, dimmed, config)
         })
         .collect();
     let info = match said {
@@ -637,7 +619,6 @@ pub fn tag(target: &Target, text: String, typed: usize, config: &Config) -> Tag 
         object: target.object.clone(),
         text,
         typed,
-        verb: 0,
         kind: if target.in_pixels() {
             Kind::Pixels
         } else {
@@ -681,7 +662,7 @@ pub fn available(target: &Target, command: &Selector, holding: bool) -> bool {
 
 /// The input box with the tags up: the armed verb's name, dimmed, or
 /// `drop` while a hold keeps a button down (whatever comes next lets go),
-/// then, with `Input::hints`, the letters typed so far.
+/// then the letters typed so far.
 fn status(selector: &Selector, config: &Config, holding: bool) -> Status {
     let letters = config.alphabet.letters();
     let typed = selector
@@ -689,13 +670,8 @@ fn status(selector: &Selector, config: &Config, holding: bool) -> Status {
         .iter()
         .map(|&i| crate::style::upper(letters[i].label))
         .collect();
-    Status::tags(
-        typed,
-        selector.armed().map(Action::name),
-        holding,
-        config.input.hints,
-    )
-    .offering_help(config.verbs.help_label())
+    Status::tags(typed, selector.armed().map(Action::name), holding)
+        .offering_help(config.verbs.help_label())
 }
 
 /// One arrow press moves `[pointer] nudge_px` in its direction.
@@ -1232,23 +1208,20 @@ mod tests {
     }
 
     #[test]
-    fn with_hints_what_is_typed_leaves_the_tags_for_the_input_box() {
+    fn what_is_typed_leaves_the_tags_for_the_input_box() {
         let targets = three_buttons();
         let scene = |holding| Scene {
             targets: &targets,
             holding,
         };
-        // `hints`: typed letters leave the tags for the input box, as
-        // they always do in a run; off, they stay on the tags.
-        let shown = |extra: &str, holding, hints| {
-            let mut config = Config::parse(
+        let shown = |extra: &str, holding| {
+            let config = Config::parse(
                 &format!(
                     "[keys]\nalphabet = \"ab\"\ndefault_action = \"left\"\nright = \",\"\n{extra}"
                 ),
                 &crate::keys::Layout::named("us", ""),
             )
             .unwrap();
-            config.input.hints = hints;
             let mut selector = Selector::new(3, 2, Action::Left);
             selector.press(Input::Letter(0, Mods::NONE));
             selector.press(Input::Verb(Action::Right, Mods::NONE));
@@ -1259,19 +1232,12 @@ mod tests {
             (tags, frame.status.line())
         };
         let owned = |text: &str, typed| (text.to_owned(), typed);
-        let (tags, input) = shown("", false, true);
+        let (tags, input) = shown("", false);
         assert_eq!(tags, [owned("A", 0), owned("B", 0)], "only what's left");
         assert_eq!(input, Some(owned("Right A", 6)), "the verb dimmed");
-        let (tags, input) = shown("", false, false);
-        assert_eq!(
-            tags,
-            [owned(",AA", 2), owned(",AB", 2)],
-            "the whole command, typed keys dimmed"
-        );
-        assert_eq!(input, Some(owned("Right", 5)));
-        let (_, input) = shown("[input]\nvisible = false", false, true);
+        let (_, input) = shown("[input]\nvisible = false", false);
         assert_eq!(input, Some(owned("Right A", 6)), "drawn or not");
-        let (_, input) = shown("", true, true);
+        let (_, input) = shown("", true);
         assert_eq!(
             input,
             Some(owned("Release A", 8)),

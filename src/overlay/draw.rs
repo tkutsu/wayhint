@@ -130,8 +130,6 @@ pub struct Tag {
     pub text: String,
     /// How many leading letters are already typed (drawn dimmed).
     pub typed: usize,
-    /// How many of those name the armed verb (drawn in its colour).
-    pub verb: usize,
     /// The click point; absent for a box. Placement never changes it.
     pub target: Option<Point>,
     /// Distinct accessible objects can share the same box and click point.
@@ -1673,7 +1671,7 @@ impl TextPainter {
         area: (f32, f32),
         toward: Option<(f32, f32)>,
     ) {
-        let row = self.row(&tag.text, tag.verb, tag.typed);
+        let row = self.row(&tag.text, 0, tag.typed);
         let size = self.size_of(std::slice::from_ref(&row));
         if let Some(rect) = place(tag.at, tag.position, size, area) {
             let (rect, toward) = shift_tag(rect, self.style.radius, toward);
@@ -1709,7 +1707,7 @@ impl TextPainter {
 
     /// Draw rows without a background so a box can contain multiple text sizes.
     fn draw_rows(&mut self, pixmap: &mut Pixmap, (left, mut top): (f32, f32), rows: &[Row]) {
-        let (verb, dimmed) = (self.style.verb, self.style.dimmed);
+        let dimmed = self.style.dimmed;
         let faint = dimmed.alpha(dimmed.a / 2);
         let (columns, gap) = (self.columns(rows), self.gap());
         let (table, icons) = (self.table(rows), self.icon_room(rows));
@@ -1733,9 +1731,7 @@ impl TextPainter {
                     pen += columns[i] - self.width(cell);
                 }
                 for letter in cell.chars() {
-                    let color = if index < row.verb {
-                        verb
-                    } else if row.faint.is_some_and(|from| index >= from) {
+                    let color = if row.faint.is_some_and(|from| index >= from) {
                         faint
                     } else if index < row.dimmed || row.keys && (i > 0 || note) {
                         dimmed
@@ -2474,7 +2470,6 @@ mod tests {
             control: None,
             text: text.into(),
             typed: 0,
-            verb: 0,
             target: None,
             object: None,
             kind: Kind::Plain,
@@ -2500,7 +2495,6 @@ mod tests {
             font: "serif".into(),
             size: 28.0,
             text: Color::rgba(0, 0xff, 0, 0xff),
-            verb: Color::rgba(0, 0xff, 0xff, 0xff),
             background: Color::rgba(0x11, 0x11, 0x11, 0xff),
             border: Color::rgba(0xff, 0xff, 0, 0xff),
             border_width: 2.0,
@@ -2543,13 +2537,6 @@ mod tests {
                 .iter()
                 .any(|p| p.green() > 200 && p.red() < 30 && p.blue() < 30),
             "input text"
-        );
-        assert!(
-            !pixmap
-                .pixels()
-                .iter()
-                .any(|p| p.green() > 200 && p.blue() > 200 && p.red() < 30),
-            "the verb is a token in the mode's colour, not the verb colour"
         );
         frame.status = Status::default();
         painter.paint(&mut pixmap, &frame);
@@ -2697,7 +2684,7 @@ mod tests {
             }
         }
         let hints = Frame {
-            status: Status::tags(String::new(), None, false, true),
+            status: Status::tags(String::new(), None, false),
             ..Frame::default()
         };
         assert_eq!(painter.rows(&hints, 800.0)[0].text, crate::status::HINTS);
@@ -2719,7 +2706,7 @@ mod tests {
         assert_eq!(painter.accent(None), input.style.dimmed);
         let mut pixmap = Pixmap::new(800, 600).unwrap();
         let frame = Frame {
-            status: Status::tags(String::new(), None, false, true),
+            status: Status::tags(String::new(), None, false),
             ..Frame::default()
         };
         painter.paint(&mut pixmap, &frame);
@@ -2859,7 +2846,6 @@ mod tests {
                 typed: 0,
                 target: None,
                 object: None,
-                verb: 0,
                 kind: Kind::Plain,
             }],
             highlights: vec![Highlight {
@@ -3485,7 +3471,7 @@ mod tests {
         let paint = |painter: &mut Painter, verb: &'static str| {
             let mut pixmap = Pixmap::new(800, 200).unwrap();
             let frame = Frame {
-                status: Status::tags("AB".into(), Some(verb), false, true),
+                status: Status::tags("AB".into(), Some(verb), false),
                 ..Frame::default()
             };
             painter.paint(&mut pixmap, &frame);
@@ -3507,10 +3493,10 @@ mod tests {
             let mut preview = Pixmap::new(900, 500).unwrap();
             preview.fill(tiny_skia::Color::from_rgba8(90, 110, 140, 255));
             let statuses = [
-                Status::tags("AB".into(), Some("right"), false, true),
-                Status::tags(String::new(), Some("double"), false, true),
+                Status::tags("AB".into(), Some("right"), false),
+                Status::tags(String::new(), Some("double"), false),
                 Status::text(Some("scroll_down"), false, Some("save"), Some((1, 3))),
-                Status::tags(String::new(), None, true, true),
+                Status::tags(String::new(), None, true),
             ];
             for (i, status) in statuses.into_iter().enumerate() {
                 let mut pixmap = Pixmap::new(900, 500).unwrap();
@@ -3532,47 +3518,6 @@ mod tests {
             }
             preview.save_png(path).unwrap();
         }
-    }
-
-    #[test]
-    fn a_verb_in_front_of_the_letters_has_its_own_colour() {
-        let style = Style {
-            text: Color::rgba(255, 0, 0, 255),
-            dimmed: Color::rgba(0, 0, 255, 255),
-            background: Color::rgba(0, 0, 0, 255),
-            position: Position::TopLeft,
-            ..Style::default()
-        };
-        let mut painter =
-            Painter::new(&style, &Marks::new(&style), &style, &Info::default(), 1.0).unwrap();
-        // `,` armed, `W` typed, `M` still to type.
-        let frame = Frame {
-            tags: vec![Tag {
-                at: Point::new(20, 20),
-                position: Position::TopLeft,
-                control: None,
-                text: ",WM".into(),
-                typed: 2,
-                verb: 1,
-                target: None,
-                object: None,
-                kind: Kind::Plain,
-            }],
-            ..Frame::default()
-        };
-        let mut pixmap = Pixmap::new(200, 60).unwrap();
-        painter.paint(&mut pixmap, &frame);
-        let is = |c: Color| {
-            move |p: PremultipliedColorU8| (p.red(), p.green(), p.blue()) == (c.r, c.g, c.b)
-        };
-        let verb = bounds(&pixmap, is(style.verb));
-        let dimmed = bounds(&pixmap, is(style.dimmed));
-        let text = bounds(&pixmap, is(style.text));
-        assert!(verb[2] <= dimmed[0], "the verb first: {verb:?} {dimmed:?}");
-        assert!(
-            dimmed[2] <= text[0],
-            "then the typed letter: {dimmed:?} {text:?}"
-        );
     }
 
     #[test]
@@ -3866,7 +3811,6 @@ mod tests {
                 typed: 0,
                 target: None,
                 object: None,
-                verb: 0,
                 kind: Kind::Plain,
             }],
             arrows: vec![ArrowTarget {
@@ -4025,7 +3969,6 @@ mod collision_tests {
             control: Some(control),
             text: text.into(),
             typed: 0,
-            verb: 0,
             target: Some(control.center()),
             object: None,
             kind: Kind::Plain,
@@ -4223,7 +4166,7 @@ mod collision_tests {
                 let mut original =
                     Pixmap::new((area.0 * scale) as u32, (area.1 * scale) as u32).unwrap();
                 let mut shifted = original.clone();
-                let row = painter.row(&tag.text, tag.verb, tag.typed);
+                let row = painter.row(&tag.text, 0, tag.typed);
                 painter.draw(&mut original, rect, &[row], Some(to));
                 painter.paint_tag(&mut shifted, &tag, area, Some(to));
                 let (dx, dy) = (
@@ -4989,7 +4932,6 @@ mod collision_tests {
                 control: None,
                 text: text.into(),
                 typed: 0,
-                verb: 0,
                 kind: Kind::Plain,
             })
             .collect(),

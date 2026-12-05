@@ -154,7 +154,6 @@ impl FileInput {
             visible: self.visible.unwrap_or(base.visible),
             count: self.count.unwrap_or(base.count),
             style,
-            ..base
         })
     }
 }
@@ -834,7 +833,7 @@ impl Verbs {
         }
         lines.push(line(Icon::Close, "Close", &self.close.1));
         lines.push((None, String::new()));
-        lines.push((None, "Actions are uppercase letters".into()));
+        lines.push((None, "Action letters are uppercase".into()));
         Message::legend(lines)
     }
 
@@ -2481,7 +2480,6 @@ mod tests {
         ] {
             let config = Config::parse(file, &us()).unwrap();
             assert_eq!((config.input.visible, config.info.visible), (input, info));
-            assert!(config.input.hints, "where letters go is apart: {file}");
             let again = Config::parse(&config.render(), &us()).unwrap();
             assert_eq!((again.input.visible, again.info.visible), (input, info));
         }
