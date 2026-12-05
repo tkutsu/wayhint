@@ -86,10 +86,6 @@ use crate::{
     style::{Info, Input, Marks, Style},
 };
 
-/// How much of the overlay a held peek key leaves, out of 255: enough to
-/// see wayhint is still there, little enough to read what's under it.
-const PEEK: u8 = 0x20;
-
 /// The time between a shake's frames: about one a refresh.
 const SHAKE_FRAME: Duration = Duration::from_millis(16);
 
@@ -163,9 +159,6 @@ pub struct Overlay {
     frame: Frame,
     /// Only while taking keys: keyboard-driven motion must stay visible.
     cursor_visibility: Option<desktop::CursorVisibility>,
-    /// Whether the frame on screen was drawn faded, for a held peek key:
-    /// when the key changes, the frame is drawn again.
-    faded: bool,
     /// When the input box began shaking, until the shake is over.
     shaking: Option<Instant>,
     /// The help key, named in the box's placeholder between rounds too.
@@ -302,7 +295,6 @@ impl Overlay {
             visible: (input.visible, info.visible),
             frame: Frame::default(),
             cursor_visibility: None,
-            faded: false,
             shaking: None,
             help: None,
         };
@@ -681,11 +673,8 @@ impl Overlay {
             self.shaking = None;
         }
         self.painter.shake = shake.unwrap_or(0.0);
+        self.painter.faded = self.state.peek.faded(now);
         self.painter.paint(&mut self.pixmap, &self.frame);
-        self.faded = self.state.peek.fades(now);
-        if self.faded {
-            draw::fade(&mut self.pixmap, PEEK);
-        }
         self.state.present(&self.pixmap)?;
         self.conn.flush()?;
         Ok(())
@@ -763,7 +752,8 @@ impl Overlay {
             .dispatch(Some(Duration::ZERO), &mut self.state)?;
         loop {
             let now = Instant::now();
-            let peeked = self.state.peek.fades(now) != self.faded;
+            // The frame on screen is drawn again when the peek changes it.
+            let peeked = self.state.peek.faded(now) != self.painter.faded;
             if peeked || self.shaking.is_some() {
                 self.present_frame()?;
             }
@@ -791,8 +781,13 @@ impl Overlay {
                 .chain(self.state.wheel.next())
                 .chain(self.state.settled)
                 .chain(self.shaking.map(|_| now + SHAKE_FRAME))
-                // Once faded, the peek has nothing left to wait for.
-                .chain(self.state.peek.due().filter(|_| !self.faded))
+                // Once all is faded, the peek has nothing left to wait for.
+                .chain(
+                    self.state
+                        .peek
+                        .due()
+                        .filter(|_| self.painter.faded != draw::Faded::All),
+                )
                 .min();
             let wait = wake.map(|at| at.saturating_duration_since(now));
             self.event_loop.dispatch(wait, &mut self.state)?;

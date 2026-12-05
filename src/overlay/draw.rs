@@ -222,12 +222,28 @@ pub struct Painter {
     shared: HashSet<PlacementKey>,
     /// How far the input box is moved sideways, in px, while it shakes.
     pub shake: f32,
+    /// What a held peek key has faded.
+    pub faded: Faded,
     /// The input box at rest in each mode, as it shows: the box keeps the
     /// widest one's width. Empty, it fits what it shows.
     pub resting: Vec<Status>,
     /// Whether find mode's match count shows in the box: `[input] count`.
     pub count: bool,
 }
+
+/// What a held peek key fades, out of the way of what's under it: the
+/// input box as soon as it goes down, the tags as well once it's held.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
+pub enum Faded {
+    #[default]
+    Nothing,
+    Input,
+    All,
+}
+
+/// How much of what's faded shows, out of 255: enough to see wayhint is
+/// still there, little enough to read what's under it.
+const PEEK: u8 = 0x20;
 
 /// Where a `Position::Auto` tag goes by its control, tried in this order:
 /// left, below, above, right, centred along each edge, then centred inside.
@@ -404,6 +420,7 @@ impl Painter {
             sides: HashMap::new(),
             shared: HashSet::new(),
             shake: 0.0,
+            faded: Faded::Nothing,
             resting: Vec::new(),
             count: true,
         })
@@ -900,7 +917,27 @@ impl Painter {
         for (tag, to) in tags.tags.iter().zip(toward) {
             self.tags.paint_tag(pixmap, tag, area, to);
         }
-        self.paint_input(pixmap, frame, area);
+        if self.faded == Faded::Nothing {
+            self.paint_input(pixmap, frame, area);
+            return;
+        }
+        if self.faded == Faded::All {
+            fade(pixmap, PEEK);
+        }
+        // Faded on its own, so the tags under it keep their opacity.
+        let Some(mut input) = Pixmap::new(pixmap.width(), pixmap.height()) else {
+            return;
+        };
+        self.paint_input(&mut input, frame, area);
+        fade(&mut input, PEEK);
+        pixmap.draw_pixmap(
+            0,
+            0,
+            input.as_ref(),
+            &PixmapPaint::default(),
+            Transform::identity(),
+            None,
+        );
     }
 
     /// The input box where `[input]` puts it on the screen: the mode's
@@ -1712,8 +1749,8 @@ pub fn shake_at(elapsed: Duration) -> Option<f32> {
         .then(|| SHAKE_PX * (1.0 - t).powi(2) * (t * SHAKE_SWINGS * std::f32::consts::TAU).sin())
 }
 
-/// Every pixel at `alpha` of its opacity: what a held peek key shows. The
-/// buffer is premultiplied, so every channel scales alike.
+/// Every pixel at `alpha` of its opacity: what a held peek key leaves of
+/// what it fades. The buffer is premultiplied, so every channel scales alike.
 pub fn fade(pixmap: &mut Pixmap, alpha: u8) {
     for byte in pixmap.data_mut() {
         let faded = (u16::from(*byte) * u16::from(alpha) + 127) / 255;
@@ -3074,6 +3111,44 @@ mod tests {
         fade(&mut pixmap, 0x80);
         let p = pixmap.pixel(0, 0).unwrap();
         assert_eq!((p.red(), p.green(), p.blue(), p.alpha()), (100, 50, 0, 128));
+    }
+
+    #[test]
+    fn a_peek_fades_the_input_box_first_and_the_tags_after() {
+        let tags = Style::default();
+        let input = crate::style::Input::new(&tags).style;
+        let mut painter =
+            Painter::new(&tags, &Marks::new(&tags), &input, &Info::default(), 1.0).unwrap();
+        let frame = Frame {
+            tags: vec![plain_tag(100, 100, "A")],
+            status: Status::text(None, false, Some("save"), None),
+            ..Frame::default()
+        };
+        // The most opaque pixel in the top half (the tag) and the bottom
+        // half (the input box).
+        let mut opacity = |faded| {
+            painter.faded = faded;
+            let mut pixmap = Pixmap::new(800, 600).unwrap();
+            painter.paint(&mut pixmap, &frame);
+            let most = |rows: std::ops::Range<u32>| {
+                rows.flat_map(|y| (0..800).map(move |x| (x, y)))
+                    .filter_map(|(x, y)| pixmap.pixel(x, y))
+                    .map(PremultipliedColorU8::alpha)
+                    .max()
+                    .unwrap_or(0)
+            };
+            (most(0..300), most(300..600))
+        };
+        let (tag, input) = opacity(Faded::Nothing);
+        assert!(tag > 0xc0 && input > 0xc0, "both drawn: {tag} {input}");
+        let (tag_now, input_now) = opacity(Faded::Input);
+        assert_eq!(tag_now, tag, "the tags stay");
+        assert!(input_now <= PEEK, "the box fades: {input_now}");
+        let (tag_now, input_now) = opacity(Faded::All);
+        assert!(
+            tag_now <= PEEK && input_now <= PEEK,
+            "{tag_now} {input_now}"
+        );
     }
 
     #[test]

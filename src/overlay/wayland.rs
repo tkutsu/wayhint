@@ -59,7 +59,8 @@ use crate::{
     keyboard::{Keyboard, Locks, held, read_keymap, shifted},
     keys::{Key, KeyCode},
     overlay::{
-        Event, draw,
+        Event,
+        draw::{self, Faded},
         gate::{KeyGate, Seen},
         hold::{Holds, Repeat},
         typing::Typist,
@@ -80,9 +81,9 @@ pub enum Grab {
     Exclusive,
 }
 
-/// `[keys] peek`: once its key has been held for [`PEEK_DELAY`], the overlay
-/// fades to show what's under it. Its press and release stop here; the run
-/// never hears of them.
+/// `[keys] peek`: its key fades the input box as it goes down, to show
+/// the tags under it, and the tags too once it's held for [`PEEK_DELAY`].
+/// Its press and release stop here; the run never hears of them.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Peek {
     pub key: Option<Key>,
@@ -90,17 +91,20 @@ pub struct Peek {
     pub since: Option<Instant>,
 }
 
-/// How long the peek key is held before the tags fade: a quick press
-/// leaves them up.
-const PEEK_DELAY: Duration = Duration::from_millis(500);
+/// How long the peek key is held before the tags fade after the box.
+const PEEK_DELAY: Duration = Duration::from_secs(1);
 
 impl Peek {
-    /// Whether the overlay is faded at `now`.
-    pub fn fades(&self, now: Instant) -> bool {
-        self.due().is_some_and(|due| due <= now)
+    /// What's faded at `now`.
+    pub fn faded(&self, now: Instant) -> Faded {
+        match self.due() {
+            None => Faded::Nothing,
+            Some(due) if now < due => Faded::Input,
+            Some(_) => Faded::All,
+        }
     }
 
-    /// When the overlay fades, while the key is held.
+    /// When the tags fade, while the key is held.
     pub fn due(&self) -> Option<Instant> {
         self.since.map(|since| since + PEEK_DELAY)
     }
@@ -303,8 +307,8 @@ impl State {
     /// the order the keys went down (`gate.rs`), except while typing (see
     /// [`Event::Typed`]).
     ///
-    /// The peek key is neither: held, it fades the overlay until it's let
-    /// go, and any tag stays live meanwhile.
+    /// The peek key is neither: held, it fades the overlay ([`Peek`]) until
+    /// it's let go, and any tag stays live meanwhile.
     pub(super) fn key(&mut self, code: u32, pressed: bool) {
         let code = KeyCode::from_evdev(code);
         if pressed {
@@ -843,13 +847,15 @@ mod tests {
     }
 
     #[test]
-    fn a_peek_fades_only_once_held_long_enough() {
+    fn a_peek_fades_the_box_at_once_and_the_tags_once_held() {
         let start = Instant::now();
         let mut peek = Peek::default();
-        assert!(!peek.fades(start) && peek.due().is_none(), "not held");
+        assert_eq!(peek.faded(start), Faded::Nothing, "not held");
+        assert_eq!(peek.due(), None);
         peek.since = Some(start);
-        assert!(!peek.fades(start + PEEK_DELAY / 2), "a quick press");
-        assert!(peek.fades(start + PEEK_DELAY), "held");
+        assert_eq!(peek.faded(start), Faded::Input, "pressed");
+        assert_eq!(peek.faded(start + PEEK_DELAY / 2), Faded::Input);
+        assert_eq!(peek.faded(start + PEEK_DELAY), Faded::All, "held");
         assert_eq!(peek.due(), Some(start + PEEK_DELAY));
     }
 }

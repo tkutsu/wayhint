@@ -33,7 +33,7 @@ const VERBS = [
   ['hold', 'Hold button', 'hold', 'H', 'Presses a button and keeps it down: the next tag releases it there. Use it to drag.'],
   ['repeat', 'Repeat last', 'repeat', 'Space', 'Does the last action again, on the same spot.'],
   ['help', 'Actions', 'actions', '?', 'Lists every action and its key while Wayhint is open.'],
-  ['peek', 'Peek', 'peek', 'P', 'Hold it to fade the tags and see what’s under them.'],
+  ['peek', 'Peek', 'peek', 'P', 'Hold it to fade the input box, and after a second the tags, to see what’s under them.'],
   ['settings', 'Settings', 'settings', '/', 'Opens this window while Wayhint is open.'],
   ['close', 'Close', 'close', 'Esc', 'Closes Wayhint without doing anything.'],
 ];

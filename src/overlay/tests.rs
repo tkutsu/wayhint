@@ -2,6 +2,50 @@ use super::*;
 
 #[test]
 #[ignore = "briefly shows the live overlay and grabs the keyboard; run alone"]
+fn a_held_peek_key_fades_the_box_at_once_and_the_tags_after_a_second() -> Result<()> {
+    let monitors = desktop::monitors()?;
+    let monitor = monitors
+        .iter()
+        .find(|m| m.focused)
+        .context("no focused monitor")?;
+    let conn = Connection::connect_to_env()?;
+    let style = Style::default();
+    let mut overlay = Overlay::new(
+        &conn,
+        &style,
+        &Marks::new(&style),
+        &Input::new(&style),
+        &Info::default(),
+        monitor,
+    )?;
+    let code = KeyCode::from_evdev(17);
+    overlay.state.peek.key = Some(Key { code, shift: false });
+    let start = Instant::now();
+    overlay.state.key(code.evdev(), true);
+    let event = overlay.next_event(Some(start + Duration::from_millis(300)))?;
+    let faded = overlay.painter.faded;
+    anyhow::ensure!(
+        event.is_none() && faded == draw::Faded::Input,
+        "pressed, only the box fades; got {faded:?}"
+    );
+    overlay.next_event(Some(start + Duration::from_millis(1300)))?;
+    let faded = overlay.painter.faded;
+    anyhow::ensure!(
+        faded == draw::Faded::All,
+        "held, the tags fade too; got {faded:?}"
+    );
+    overlay.state.key(code.evdev(), false);
+    overlay.next_event(Some(Instant::now() + Duration::from_millis(50)))?;
+    let faded = overlay.painter.faded;
+    anyhow::ensure!(
+        faded == draw::Faded::Nothing,
+        "let go, all comes back; got {faded:?}"
+    );
+    Ok(())
+}
+
+#[test]
+#[ignore = "briefly shows the live overlay and grabs the keyboard; run alone"]
 fn scroll_keys_act_on_press_and_remain_held_until_release() -> Result<()> {
     let monitors = desktop::monitors()?;
     let monitor = monitors
