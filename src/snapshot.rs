@@ -338,6 +338,16 @@ impl Snapshot {
         }
     }
 
+    /// Drops the targets find mode reaches by typing: those some text is
+    /// on ([`TextSource::owner`]), `[hints] skip_findable`. A field keeps
+    /// its tag, since an empty one has nothing to type.
+    pub fn drop_findable(&mut self) {
+        let findable: HashSet<&ObjectId> =
+            self.texts.iter().filter_map(|t| t.owner.as_ref()).collect();
+        self.targets
+            .retain(|t| t.editable || t.object.as_ref().is_none_or(|o| !findable.contains(o)));
+    }
+
     /// Keeps the target nearest each group's average hit point. Centers
     /// within `distance` logical px join the same group, including chains
     /// of neighbors. Ties keep the earlier target; retained targets stay
@@ -943,5 +953,38 @@ mod tests {
         };
         assert_eq!(searched(true), 0);
         assert_eq!(searched(false), 1);
+    }
+
+    #[test]
+    fn findable_targets_drop_but_fields_icons_and_pixels_keep_their_tags() {
+        let object = |path: &str| ObjectId {
+            bus: ":1.1".into(),
+            path: path.into(),
+        };
+        let mut snapshot = hints(&[(10, 10), (40, 10), (70, 10), (100, 10)]);
+        for (target, path) in snapshot
+            .targets
+            .iter_mut()
+            .zip(["/save", "/icon", "/field"])
+        {
+            target.object = Some(object(path));
+        }
+        snapshot.targets[2].editable = true;
+        let on = |owner: &str| TextSource {
+            object: object(&format!("{owner}/label")),
+            window: 0,
+            role: "label".into(),
+            editable: false,
+            named: true,
+            area: Rect::new(0, 0, 200, 20),
+            clips: Vec::new(),
+            owner: Some(object(owner)),
+            button: None,
+            menu: None,
+        };
+        snapshot.texts = vec![on("/save"), on("/field")];
+        snapshot.drop_findable();
+        let left: Vec<_> = snapshot.targets.iter().map(|t| t.object.clone()).collect();
+        assert_eq!(left, [Some(object("/icon")), Some(object("/field")), None]);
     }
 }

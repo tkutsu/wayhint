@@ -78,6 +78,8 @@ struct FileHints {
     auto_accept: Option<bool>,
     window_hint: Option<bool>,
     hide_hidden: Option<bool>,
+    /// No tags on targets find mode reaches by their text.
+    skip_findable: bool,
     font: Option<String>,
     size: Option<f32>,
     position: Option<Position>,
@@ -480,6 +482,9 @@ pub struct Config {
     pub verbs: Verbs,
     /// Act on a completed tag without Enter, including text mode's tags.
     pub hint_auto_accept: bool,
+    /// Hint mode leaves out what find mode reaches by its text,
+    /// `[hints] skip_findable`.
+    pub hint_skip_findable: bool,
     /// The name of the layout the keys were decoded with ("English (US)"),
     /// for `wayhint config`.
     pub layout: String,
@@ -1189,6 +1194,7 @@ impl Config {
             alphabet,
             verbs,
             hint_auto_accept,
+            hint_skip_findable: file.hints.skip_findable,
             layout: layout.name().to_string(),
             style,
             hint_color: file.hints.color.unwrap_or(style::HINT),
@@ -1227,6 +1233,7 @@ impl Config {
              auto_accept = {}   # act as soon as a tag is complete; false waits for Enter\n\
              window_hint = {}   # a tag to focus each window\n\
              hide_hidden = {}   # no tags on controls the app reports fully transparent\n\
+             skip_findable = {}   # no tags on what find mode reaches by its text; fields keep theirs\n\
              font = {}   # a fontconfig pattern, as fc-match takes it\n\
              size = {}\n\
              position = \"{}\"   # on the target: auto beside it, or center, top, bottom, left, right, or a corner as top-left\n\
@@ -1235,6 +1242,7 @@ impl Config {
             self.hint_auto_accept,
             self.scan.window_hint,
             self.scan.hide_hidden,
+            self.hint_skip_findable,
             quote(&s.font),
             s.size,
             s.position.name(),
@@ -1481,7 +1489,8 @@ mod tests {
 
     #[test]
     fn unknown_keys_are_skipped_and_named_with_their_line() {
-        let text = "[keys]\nalphabet = \"asdf\"\nnewer = \"/\"  # a later build's\n\n[later]\nx = 1\n";
+        let text =
+            "[keys]\nalphabet = \"asdf\"\nnewer = \"/\"  # a later build's\n\n[later]\nx = 1\n";
         let config = Config::parse(text, &us()).unwrap();
         assert_eq!(labels(&config), "asdf", "the rest of the file still counts");
         assert_eq!(
@@ -1491,7 +1500,10 @@ mod tests {
                 "Skipped [later] (line 5): this version of wayhint has no such table.",
             ]
         );
-        assert_eq!(Config::parse("", &us()).unwrap().skipped, Vec::<String>::new());
+        assert_eq!(
+            Config::parse("", &us()).unwrap().skipped,
+            Vec::<String>::new()
+        );
     }
 
     #[test]
@@ -1576,7 +1588,11 @@ mod tests {
     fn broken_files_say_why() {
         let err = |text: &str| format!("{:#}", Config::parse(text, &us()).unwrap_err());
         let typo = Config::parse("[keys]\nalpahbet = \"ab\"", &us()).unwrap();
-        assert!(typo.skipped[0].contains("\"alpahbet\""), "{:?}", typo.skipped);
+        assert!(
+            typo.skipped[0].contains("\"alpahbet\""),
+            "{:?}",
+            typo.skipped
+        );
         assert!(err("[keys\n").contains("TOML") || err("[keys\n").contains("expected"));
         assert!(err("[keys]\nalphabet = \"aA\"").contains("needs Shift"));
         assert!(err("[keys]\nalphabet = \"aa\"").contains("same key"));
@@ -2029,8 +2045,13 @@ mod tests {
     fn text_mode_has_no_key() {
         // Text mode is what `wayhint` runs, and `--hints` runs tags alone,
         // each on a compositor shortcut: no key switches between them.
-        let skipped = Config::parse("[keys]\ntext = \"q\"", &us()).unwrap().skipped;
-        assert!(skipped[0].starts_with("Skipped \"text\" in [keys]"), "{skipped:?}");
+        let skipped = Config::parse("[keys]\ntext = \"q\"", &us())
+            .unwrap()
+            .skipped;
+        assert!(
+            skipped[0].starts_with("Skipped \"text\" in [keys]"),
+            "{skipped:?}"
+        );
         let legend = Config::parse("", &us()).unwrap().verbs.legend(true);
         assert!(!legend.contains("text mode"), "{legend}");
     }
@@ -2062,6 +2083,18 @@ mod tests {
                 .unwrap()
                 .scan
                 .hide_hidden
+        );
+    }
+
+    #[test]
+    fn skipping_findable_targets_defaults_off_and_round_trips() {
+        assert!(!Config::parse("", &us()).unwrap().hint_skip_findable);
+        let config = Config::parse("[hints]\nskip_findable = true", &us()).unwrap();
+        assert!(config.hint_skip_findable);
+        assert!(
+            Config::parse(&config.render(), &us())
+                .unwrap()
+                .hint_skip_findable
         );
     }
 

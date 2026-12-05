@@ -67,7 +67,9 @@ const SECTIONS = [
     {k: 'hints.window_hint', label: 'Window tag', sub: 'Focus a window by its own tag', t: 'sw', d: true,
      tip: 'Gives each window a tag too, so you can switch windows the same way.'},
     {k: 'hints.hide_hidden', label: 'Skip invisible controls', t: 'sw', d: true,
-     tip: 'Leaves out controls the app says are invisible, so no tag points at nothing.'}]},
+     tip: 'Leaves out controls the app says are invisible, so no tag points at nothing.'},
+    {k: 'hints.skip_findable', label: 'Skip controls with text', sub: 'Find mode reaches them', t: 'sw', d: false,
+     tip: 'Leaves out controls you can reach by typing their text in find mode, so the rest get shorter tags. Text fields keep theirs.'}]},
   {title: 'Appearance', rows: [
     {k: 'hints.color', label: 'Colour', t: 'color', d: '#ffd60aff',
      tip: 'The tags’ colour. Their letters turn dark or light to stay readable.'},
@@ -341,7 +343,11 @@ function drawTags() {
   const mock = $('#mock');
   if (!mock) return;
   const box = mock.getBoundingClientRect(), pos = st['hints.position'], [ox, oy] = st['hints.offset'];
-  const targets = [...mock.querySelectorAll('.t')].filter(e => e.offsetParent && !(st['hints.hide_hidden'] && e.classList.contains('ghost')));
+  // In the mock, only the icon buttons and the search field have no text to find.
+  const findable = e => !e.matches('.ib, .f2');
+  const targets = [...mock.querySelectorAll('.t')].filter(e => e.offsetParent
+    && !(st['hints.hide_hidden'] && e.classList.contains('ghost'))
+    && !(st['hints.skip_findable'] && findable(e)));
   const letters = st['keys.alphabet'].toUpperCase() || '?', count = targets.length + (st['hints.window_hint'] ? 1 : 0);
   const label = i => count <= letters.length ? letters[i % letters.length] : letters[Math.floor(i / letters.length) % letters.length] + letters[i % letters.length];
   const tag = (x, y, tx, ty, i) => `<span class="tag" style="left:${x + ox}px;top:${y + oy}px;transform:translate(${tx}%,${ty}%)">${esc(label(i))}</span>`;

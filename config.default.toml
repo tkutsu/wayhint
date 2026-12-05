@@ -36,6 +36,7 @@
 # auto_accept = true  # Act as soon as a tag is complete; false waits for Enter. Default: true.
 # window_hint = true  # Add a window-focus tag without an arrow; hide it while a verb is armed. Default: true.
 # hide_hidden = true  # Omit fully transparent controls when the app reports opacity; keep unknowns. Default: true.
+# skip_findable = false  # Omit controls find mode reaches by their text; text fields keep their tags. Default: false.
 # font = "sans-serif:bold"  # Fontconfig pattern for the tags and the input box. Default: "sans-serif:bold".
 # size = 11  # Tag text size. Default: 11.
 # position = "auto"  # Place tags beside targets with auto, or at center, an edge or a corner. Default: "auto".

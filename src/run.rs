@@ -43,7 +43,8 @@
 //! starts it in hint mode. Find mode shows no tags: typing searches the
 //! windows' text (`search.rs`), and `Enter` acts on the current match as
 //! on a tag, after its text is read again and found unchanged. Hint mode
-//! tags every target. Tab with nothing typed goes over to the other mode
+//! tags every target, or with `[hints] skip_findable` only those find mode
+//! can't reach by their text. Tab with nothing typed goes over to the other mode
 //! on the same scan, and the mode stays for the rounds after. The close
 //! key ends the run; a launch hears the mode the run is in (`toggle.rs`).
 //!

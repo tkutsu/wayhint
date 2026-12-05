@@ -221,6 +221,9 @@ pub fn pick(
     mouse: &mut dyn Mouse,
     source: &mut dyn Source,
 ) -> Result<Pick> {
+    if config.hint_skip_findable && !start.text {
+        shown.drop_findable();
+    }
     shown.merge_nearby(config.merge_distance);
     overlay.set_layout(shown);
     overlay.set_scroll_keys(config.verbs.scroll_keys());
@@ -478,6 +481,9 @@ fn rescan(
     let Some(mut fresh) = source.rescan(slow)? else {
         return Ok(None);
     };
+    if config.hint_skip_findable {
+        fresh.drop_findable();
+    }
     fresh.merge_nearby(config.merge_distance);
     let changed = fresh.obstacles != shown.obstacles || fresh.targets != shown.targets;
     let survivors = fresh.survivors(shown);
