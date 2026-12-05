@@ -10,7 +10,10 @@
 //! small "user data" type implementing `Dispatch2`, which is where their
 //! events land: [`NoEvents`], [`ImeEvents`], [`Synced`], [`Answered`].
 
-use std::{collections::VecDeque, time::Instant};
+use std::{
+    collections::VecDeque,
+    time::{Duration, Instant},
+};
 
 use smithay_client_toolkit::{
     compositor::CompositorHandler,
@@ -77,12 +80,30 @@ pub enum Grab {
     Exclusive,
 }
 
-/// `[keys] peek`: while its key is held, the overlay fades to show what's
-/// under it. Its press and release stop here; the run never hears of them.
+/// `[keys] peek`: once its key has been held for [`PEEK_DELAY`], the overlay
+/// fades to show what's under it. Its press and release stop here; the run
+/// never hears of them.
 #[derive(Debug, Default, Clone, Copy)]
 pub struct Peek {
     pub key: Option<Key>,
-    pub held: bool,
+    /// When its key went down, while it's held.
+    pub since: Option<Instant>,
+}
+
+/// How long the peek key is held before the tags fade: a quick press
+/// leaves them up.
+const PEEK_DELAY: Duration = Duration::from_millis(500);
+
+impl Peek {
+    /// Whether the overlay is faded at `now`.
+    pub fn fades(&self, now: Instant) -> bool {
+        self.due().is_some_and(|due| due <= now)
+    }
+
+    /// When the overlay fades, while the key is held.
+    pub fn due(&self) -> Option<Instant> {
+        self.since.map(|since| since + PEEK_DELAY)
+    }
 }
 
 pub struct State {
@@ -190,7 +211,7 @@ impl State {
         self.holds.clear();
         self.repeat.clear();
         // Its release would go to the app now.
-        self.peek.held = false;
+        self.peek.since = None;
         self.wheel.clear();
         match std::mem::replace(&mut self.grab, Grab::Released) {
             Grab::InputMethod { method, grab } => {
@@ -268,8 +289,8 @@ impl State {
     /// the order the keys went down (`gate.rs`), except while typing (see
     /// [`Event::Typed`]).
     ///
-    /// The peek key is neither: it fades the overlay while it's down, and
-    /// any tag stays live meanwhile.
+    /// The peek key is neither: held, it fades the overlay until it's let
+    /// go, and any tag stays live meanwhile.
     pub(super) fn key(&mut self, code: u32, pressed: bool) {
         let code = KeyCode::from_evdev(code);
         if pressed {
@@ -279,7 +300,7 @@ impl State {
                 shift: shifted(self.pressed),
             };
             if self.peek.key == Some(key) {
-                self.peek.held = true;
+                self.peek.since.get_or_insert_with(Instant::now);
                 return;
             }
             if !self.gate.press(key, self.held) {
@@ -329,8 +350,8 @@ impl State {
             passthrough.release(code);
         }
         // By code: Shift may have come up first.
-        if self.peek.held && self.peek.key.is_some_and(|key| key.code == code) {
-            self.peek.held = false;
+        if self.peek.since.is_some() && self.peek.key.is_some_and(|key| key.code == code) {
+            self.peek.since = None;
             return;
         }
         if self.holds.release(code) {
@@ -805,5 +826,16 @@ mod tests {
         // 2560x1440 at 1.5 is 1707x960 logical.
         assert_eq!(buffer_size((1707, 960), 1.5), (2561, 1440));
         assert_eq!(buffer_size((1920, 1080), 2.0), (3840, 2160));
+    }
+
+    #[test]
+    fn a_peek_fades_only_once_held_long_enough() {
+        let start = Instant::now();
+        let mut peek = Peek::default();
+        assert!(!peek.fades(start) && peek.due().is_none(), "not held");
+        peek.since = Some(start);
+        assert!(!peek.fades(start + PEEK_DELAY / 2), "a quick press");
+        assert!(peek.fades(start + PEEK_DELAY), "held");
+        assert_eq!(peek.due(), Some(start + PEEK_DELAY));
     }
 }

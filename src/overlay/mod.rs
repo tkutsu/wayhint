@@ -635,7 +635,7 @@ impl Overlay {
         if let Some(segments) = segments {
             self.frame.status.segments = segments;
         }
-        self.faded = self.state.peek.held;
+        self.faded = self.state.peek.fades(now);
         if self.faded {
             draw::fade(&mut self.pixmap, PEEK);
         }
@@ -715,7 +715,7 @@ impl Overlay {
             .dispatch(Some(Duration::ZERO), &mut self.state)?;
         loop {
             let now = Instant::now();
-            let peeked = self.state.peek.held != self.faded;
+            let peeked = self.state.peek.fades(now) != self.faded;
             if self.autohide.expire(now) || peeked || self.shaking.is_some() {
                 self.present_frame()?;
             }
@@ -745,6 +745,8 @@ impl Overlay {
                 .chain(self.state.wheel.next())
                 .chain(self.autohide.until)
                 .chain(self.shaking.map(|_| now + SHAKE_FRAME))
+                // Once faded, the peek has nothing left to wait for.
+                .chain(self.state.peek.due().filter(|_| !self.faded))
                 .min();
             let wait = wake.map(|at| at.saturating_duration_since(now));
             self.event_loop.dispatch(wait, &mut self.state)?;
