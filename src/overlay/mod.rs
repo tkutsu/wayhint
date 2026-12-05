@@ -24,6 +24,7 @@ mod draw;
 mod font;
 mod gate;
 mod hold;
+mod motion;
 mod typing;
 mod wayland;
 
@@ -85,9 +86,6 @@ use crate::{
     status::Status,
     style::{Info, Input, Marks, Style},
 };
-
-/// The time between a shake's frames: about one a refresh.
-const SHAKE_FRAME: Duration = Duration::from_millis(16);
 
 /// Something the run loop has to react to.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -159,8 +157,15 @@ pub struct Overlay {
     frame: Frame,
     /// Only while taking keys: keyboard-driven motion must stay visible.
     cursor_visibility: Option<desktop::CursorVisibility>,
-    /// When the input box began shaking, until the shake is over.
-    shaking: Option<Instant>,
+    /// The tags' and the input box's opacity, each easing toward what a
+    /// held peek key fades.
+    fade: motion::Fade,
+    /// The input box's shake, after a key that did nothing.
+    shake: motion::Shake,
+    /// The current match's mark growing when the match moves.
+    pop: motion::Pop,
+    /// When the frame on screen was drawn: motion draws one a [`motion::FRAME`].
+    drawn: Instant,
     /// The help key, named in the box's placeholder between rounds too.
     help: Option<String>,
 }
@@ -295,7 +300,10 @@ impl Overlay {
             visible: (input.visible, info.visible),
             frame: Frame::default(),
             cursor_visibility: None,
-            shaking: None,
+            fade: motion::Fade::new(Instant::now()),
+            shake: motion::Shake::default(),
+            pop: motion::Pop::default(),
+            drawn: Instant::now(),
             help: None,
         };
         overlay.clear()?;
@@ -465,7 +473,7 @@ impl Overlay {
     }
 
     /// The keys the overlay reads or names itself: while `[keys] peek` is
-    /// held, it fades to `PEEK`, and the idle box names the help key, its
+    /// held, it fades the overlay ([`draw::Faded`]), and the idle box names the help key, its
     /// width in either mode the least the box takes.
     pub fn set_keys(&mut self, verbs: &crate::config::Verbs) {
         self.state.peek.key = verbs.peek();
@@ -661,6 +669,9 @@ impl Overlay {
             starts: frame.starts.iter().map(|r| r.offset(shift)).collect(),
             status: frame.status.visible(self.visible.0, self.visible.1),
         };
+        let current = local.highlights.iter().find(|h| h.current);
+        self.pop
+            .watch(current.map(|h| h.rect.origin()), Instant::now());
         self.frame = local;
         self.present_frame()
     }
@@ -668,22 +679,29 @@ impl Overlay {
     /// Draws the current frame, shaken or faded as it stands now.
     fn present_frame(&mut self) -> Result<()> {
         let now = Instant::now();
-        let shake = self.shaking.and_then(|start| draw::shake_at(now - start));
-        if shake.is_none() {
-            self.shaking = None;
-        }
-        self.painter.shake = shake.unwrap_or(0.0);
-        self.painter.faded = self.state.peek.faded(now);
+        self.painter.shake = self.shake.offset(now).unwrap_or(0.0);
+        self.painter.pop = self.pop.grow(now).unwrap_or(0.0);
+        self.fade.toward(self.state.peek.faded(now), now);
+        self.painter.opacity = self.fade.at(now);
         self.painter.paint(&mut self.pixmap, &self.frame);
+        self.drawn = now;
         self.state.present(&self.pixmap)?;
         self.conn.flush()?;
         Ok(())
     }
 
-    /// Shakes the input box: the key had nothing to take back.
+    /// Shakes the input box: the key did nothing. A shake already going
+    /// isn't started over; one more follows it (see [`motion::Shake`]).
     pub fn shake(&mut self) -> Result<()> {
-        self.shaking = Some(Instant::now());
-        self.present_frame()
+        let moving = self.shake.moving();
+        self.shake.kick(Instant::now());
+        if moving { Ok(()) } else { self.present_frame() }
+    }
+
+    /// When the next frame of motion is due, while something moves.
+    fn next_frame(&self, now: Instant) -> Option<Instant> {
+        let moving = self.shake.moving() || self.pop.moving() || self.fade.moving(now);
+        moving.then(|| self.drawn + motion::FRAME)
     }
 
     /// The input box with nothing typed, in the run's mode, saying a
@@ -753,8 +771,8 @@ impl Overlay {
         loop {
             let now = Instant::now();
             // The frame on screen is drawn again when the peek changes it.
-            let peeked = self.state.peek.faded(now) != self.painter.faded;
-            if peeked || self.shaking.is_some() {
+            let peeked = self.state.peek.faded(now) != self.fade.target();
+            if peeked || self.next_frame(now).is_some_and(|due| due <= now) {
                 self.present_frame()?;
             }
             if let Some(event) = self.state.events.pop_front() {
@@ -780,13 +798,13 @@ impl Overlay {
                 .chain(self.state.repeat.next())
                 .chain(self.state.wheel.next())
                 .chain(self.state.settled)
-                .chain(self.shaking.map(|_| now + SHAKE_FRAME))
-                // Once all is faded, the peek has nothing left to wait for.
+                .chain(self.next_frame(now))
+                // Once all is fading, the peek has nothing left to wait for.
                 .chain(
                     self.state
                         .peek
                         .due()
-                        .filter(|_| self.painter.faded != draw::Faded::All),
+                        .filter(|_| self.fade.target() != draw::Faded::All),
                 )
                 .min();
             let wait = wake.map(|at| at.saturating_duration_since(now));

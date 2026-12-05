@@ -23,22 +23,22 @@ fn a_held_peek_key_fades_the_box_at_once_and_the_tags_after_a_second() -> Result
     let start = Instant::now();
     overlay.state.key(code.evdev(), true);
     let event = overlay.next_event(Some(start + Duration::from_millis(300)))?;
-    let faded = overlay.painter.faded;
+    let faded = overlay.painter.opacity;
     anyhow::ensure!(
-        event.is_none() && faded == draw::Faded::Input,
+        event.is_none() && faded == draw::Faded::Input.opacity(),
         "pressed, only the box fades; got {faded:?}"
     );
     overlay.next_event(Some(start + Duration::from_millis(1300)))?;
-    let faded = overlay.painter.faded;
+    let faded = overlay.painter.opacity;
     anyhow::ensure!(
-        faded == draw::Faded::All,
+        faded == draw::Faded::All.opacity(),
         "held, the tags fade too; got {faded:?}"
     );
     overlay.state.key(code.evdev(), false);
-    overlay.next_event(Some(Instant::now() + Duration::from_millis(50)))?;
-    let faded = overlay.painter.faded;
+    overlay.next_event(Some(Instant::now() + Duration::from_millis(200)))?;
+    let faded = overlay.painter.opacity;
     anyhow::ensure!(
-        faded == draw::Faded::Nothing,
+        faded == draw::Faded::Nothing.opacity(),
         "let go, all comes back; got {faded:?}"
     );
     Ok(())

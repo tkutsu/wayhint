@@ -15,10 +15,7 @@
 //! The input box holds what's typed, and under it a message in its
 //! colour.
 
-use std::{
-    collections::{HashMap, HashSet},
-    time::Duration,
-};
+use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
 use tiny_skia::{
@@ -222,8 +219,11 @@ pub struct Painter {
     shared: HashSet<PlacementKey>,
     /// How far the input box is moved sideways, in px, while it shakes.
     pub shake: f32,
-    /// What a held peek key has faded.
-    pub faded: Faded,
+    /// How opaque the tags and the input box are drawn: a held peek
+    /// key fades them.
+    pub opacity: Opacity,
+    /// How far the current match's mark grows each side, in px, as it pops.
+    pub pop: f32,
     /// The input box at rest in each mode, as it shows: the box keeps the
     /// widest one's width. Empty, it fits what it shows.
     pub resting: Vec<Status>,
@@ -244,6 +244,37 @@ pub enum Faded {
 /// How much of what's faded shows, out of 255: enough to see wayhint is
 /// still there, little enough to read what's under it.
 const PEEK: u8 = 0x20;
+
+impl Faded {
+    /// How opaque the tags and the input box are once faded.
+    pub const fn opacity(self) -> Opacity {
+        match self {
+            Self::Nothing => Opacity::FULL,
+            Self::Input => Opacity {
+                tags: u8::MAX,
+                input: PEEK,
+            },
+            Self::All => Opacity {
+                tags: PEEK,
+                input: PEEK,
+            },
+        }
+    }
+}
+
+/// How opaque the tags and the input box are drawn, out of 255.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct Opacity {
+    pub tags: u8,
+    pub input: u8,
+}
+
+impl Opacity {
+    pub const FULL: Self = Self {
+        tags: u8::MAX,
+        input: u8::MAX,
+    };
+}
 
 /// Where a `Position::Auto` tag goes by its control, tried in this order:
 /// left, below, above, right, centred along each edge, then centred inside.
@@ -420,7 +451,8 @@ impl Painter {
             sides: HashMap::new(),
             shared: HashSet::new(),
             shake: 0.0,
-            faded: Faded::Nothing,
+            opacity: Opacity::FULL,
+            pop: 0.0,
             resting: Vec::new(),
             count: true,
         })
@@ -917,23 +949,24 @@ impl Painter {
         for (tag, to) in tags.tags.iter().zip(toward) {
             self.tags.paint_tag(pixmap, tag, area, to);
         }
-        if self.faded == Faded::Nothing {
+        let Opacity { tags, input } = self.opacity;
+        if tags < u8::MAX {
+            fade(pixmap, tags);
+        }
+        if input == u8::MAX {
             self.paint_input(pixmap, frame, area);
             return;
         }
-        if self.faded == Faded::All {
-            fade(pixmap, PEEK);
-        }
         // Faded on its own, so the tags under it keep their opacity.
-        let Some(mut input) = Pixmap::new(pixmap.width(), pixmap.height()) else {
+        let Some(mut layer) = Pixmap::new(pixmap.width(), pixmap.height()) else {
             return;
         };
-        self.paint_input(&mut input, frame, area);
-        fade(&mut input, PEEK);
+        self.paint_input(&mut layer, frame, area);
+        fade(&mut layer, input);
         pixmap.draw_pixmap(
             0,
             0,
-            input.as_ref(),
+            layer.as_ref(),
             &PixmapPaint::default(),
             Transform::identity(),
             None,
@@ -1187,10 +1220,11 @@ impl Painter {
             .fold(least, f32::max)
     }
 
-    /// `rect` moved by the shake.
+    /// `rect` moved by the shake, in whole buffer px: the box and its
+    /// letters move together and stay sharp.
     fn shaken(&self, rect: Rect) -> Rect {
-        Rect::from_xywh(rect.x() + self.shake, rect.y(), rect.width(), rect.height())
-            .unwrap_or(rect)
+        let shake = (self.shake * self.scale).round() / self.scale;
+        Rect::from_xywh(rect.x() + shake, rect.y(), rect.width(), rect.height()).unwrap_or(rect)
     }
 
     /// The mode's dot, its left edge at `x` and its centre at `y`.
@@ -1286,12 +1320,13 @@ impl Painter {
     /// One line of a match: its box grown by the mark's padding, filled
     /// and bordered as a tag is, with no letters.
     fn paint_highlight(&self, pixmap: &mut Pixmap, highlight: Highlight, scaled: Transform) {
-        let mark = if highlight.current {
-            self.marks.current
+        let (mark, grow) = if highlight.current {
+            (self.marks.current, self.pop)
         } else {
-            self.marks.all
+            (self.marks.all, 0.0)
         };
-        if let Some(rect) = padded(highlight.rect, mark.padding) {
+        let [pad_y, pad_x] = mark.padding;
+        if let Some(rect) = padded(highlight.rect, [pad_y + grow, pad_x + grow]) {
             paint_box(pixmap, rect, &mark, scaled);
         }
     }
@@ -1733,20 +1768,6 @@ const fn dodges(position: Position) -> &'static [Position] {
         Position::Auto | Position::Center => &[Position::Bottom, Position::Top],
         Position::Right => &[Position::BottomRight, Position::TopRight],
     }
-}
-
-/// How long the input box shakes, how far its first swing goes in px, and
-/// how many times it swings each way.
-const SHAKE: Duration = Duration::from_millis(400);
-const SHAKE_PX: f32 = 10.0;
-const SHAKE_SWINGS: f32 = 3.0;
-
-/// The input box's sideways offset `elapsed` into a shake, which says
-/// "nothing to take back": swings that die down to rest. `None` once over.
-pub fn shake_at(elapsed: Duration) -> Option<f32> {
-    let t = elapsed.as_secs_f32() / SHAKE.as_secs_f32();
-    (t < 1.0)
-        .then(|| SHAKE_PX * (1.0 - t).powi(2) * (t * SHAKE_SWINGS * std::f32::consts::TAU).sin())
 }
 
 /// Every pixel at `alpha` of its opacity: what a held peek key leaves of
@@ -3013,22 +3034,6 @@ mod tests {
     }
 
     #[test]
-    fn a_shake_swings_both_ways_dies_down_and_ends() {
-        let at = |ms| shake_at(Duration::from_millis(ms));
-        assert_eq!(at(0), Some(0.0), "starts at rest");
-        assert_eq!(at(400), None, "over");
-        let swings: Vec<f32> = (0..400).filter_map(at).collect();
-        let (low, high) = swings
-            .iter()
-            .fold((0.0_f32, 0.0_f32), |(l, h), &x| (l.min(x), h.max(x)));
-        assert!(high > 5.0 && low < -5.0, "{low} to {high}");
-        assert!(high <= SHAKE_PX && -low <= SHAKE_PX);
-        let first: f32 = swings[..100].iter().map(|x| x.abs()).fold(0.0, f32::max);
-        let last: f32 = swings[300..].iter().map(|x| x.abs()).fold(0.0, f32::max);
-        assert!(last < first / 4.0, "dies down: {first} then {last}");
-    }
-
-    #[test]
     fn the_shake_moves_only_the_input_box_sideways() {
         let tags = Style::default();
         let input = crate::style::Input::new(&tags).style;
@@ -3126,8 +3131,8 @@ mod tests {
         };
         // The most opaque pixel in the top half (the tag) and the bottom
         // half (the input box).
-        let mut opacity = |faded| {
-            painter.faded = faded;
+        let mut opacity = |faded: Faded| {
+            painter.opacity = faded.opacity();
             let mut pixmap = Pixmap::new(800, 600).unwrap();
             painter.paint(&mut pixmap, &frame);
             let most = |rows: std::ops::Range<u32>| {
