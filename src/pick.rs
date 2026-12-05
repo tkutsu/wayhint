@@ -605,10 +605,7 @@ fn frame(selector: &Selector, config: &Config, scene: &Scene, said: &Said) -> Fr
         })
         .collect();
     let info = match said {
-        Said::Help => Some(Message::new(
-            Notice::Help,
-            config.verbs.legend(config.hint_auto_accept),
-        )),
+        Said::Help => Some(config.verbs.legend(config.hint_auto_accept)),
         Said::Missed(message) => Some(Message::new(Notice::NoMatch, message.clone())),
         Said::Nothing if scene.targets.is_empty() && config.info.no_targets => {
             Some(Message::new(Notice::NoTargets, "No targets"))

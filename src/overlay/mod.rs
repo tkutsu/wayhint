@@ -24,6 +24,7 @@ mod draw;
 mod font;
 mod gate;
 mod hold;
+mod icon;
 mod motion;
 mod typing;
 mod wayland;

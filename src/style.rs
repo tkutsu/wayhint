@@ -9,7 +9,10 @@ use std::fmt;
 use anyhow::{Result, bail};
 use serde::{Deserialize, Serialize};
 
-use crate::geometry::{Point, Rect};
+use crate::{
+    action::Action,
+    geometry::{Point, Rect},
+};
 
 /// A colour from `#RGB`, `#RGBA`, `#RRGGBB` or `#RRGGBBAA`.
 ///
@@ -400,6 +403,23 @@ pub enum Notice {
     NoMatch,
     /// Every key and what it does.
     Help,
+}
+
+/// The symbol before a legend line's action, as a menu item has one.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum Icon {
+    /// An action's own: a mouse with its button lit, a pointer, an arrow.
+    Action(Action),
+    Repeat,
+    /// The default action where the pointer already is.
+    Pointer,
+    /// The arrow keys.
+    Move,
+    /// Tab, to the next match.
+    Next,
+    Peek,
+    Settings,
+    Close,
 }
 
 /// `[messages]`: which messages the input box's second line shows and in which colours.

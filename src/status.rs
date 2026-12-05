@@ -9,7 +9,7 @@
 
 use serde::Serialize;
 
-use crate::style::Notice;
+use crate::style::{Icon, Notice};
 
 /// What the box says in find mode with nothing typed: the box is always
 /// there while a run takes keys, so the mode is never a guess.
@@ -93,6 +93,9 @@ pub struct Matches {
 pub struct Message {
     pub kind: Notice,
     pub text: String,
+    /// Each line's icon, for the overlay to draw: a bar gets the words.
+    #[serde(skip)]
+    pub icons: Vec<Option<Icon>>,
 }
 
 impl Message {
@@ -100,6 +103,17 @@ impl Message {
         Self {
             kind,
             text: text.into(),
+            icons: Vec::new(),
+        }
+    }
+
+    /// The help key's legend: one `what\tkey` line each, with its icon.
+    pub fn legend(lines: impl IntoIterator<Item = (Option<Icon>, String)>) -> Self {
+        let (icons, lines): (Vec<_>, Vec<_>) = lines.into_iter().unzip();
+        Self {
+            kind: Notice::Help,
+            text: lines.join("\n"),
+            icons,
         }
     }
 }

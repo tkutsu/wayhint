@@ -228,7 +228,7 @@ impl Typing {
     /// found nothing under the box.
     fn draw(&self, config: &Config) -> Frame {
         let info = if self.help {
-            Some(Message::new(Notice::Help, config.verbs.text_legend()))
+            Some(config.verbs.text_legend())
         } else if config.info.no_match
             && !self.stale
             && !self.search.query().is_empty()
@@ -1475,7 +1475,7 @@ mod tests {
 
     #[test]
     fn the_key_list_says_how_text_mode_works() {
-        let legend = config("").verbs.text_legend();
+        let legend = config("").verbs.text_legend().text;
         assert!(legend.starts_with("Left click\ttext Enter\n"), "{legend}");
         assert!(legend.contains("Right click\tR text Enter"), "{legend}");
         assert!(legend.contains("Back\tB text Enter"), "{legend}");

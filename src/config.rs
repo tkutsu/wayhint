@@ -28,7 +28,8 @@ use crate::{
     desktop::ScanOptions,
     keys::{self, DEFAULT_ALPHABET, Key, KeyCode, Layout},
     pixels::Detector,
-    style::{self, Color, Info, Input, Marks, Position, StartMark, Style},
+    status::Message,
+    style::{self, Color, Icon, Info, Input, Marks, Position, StartMark, Style},
     text::MatchStart,
 };
 
@@ -777,59 +778,64 @@ impl Verbs {
 
     /// Hint mode's legend (see [`Self::legend_with`]): a tag picks, or a
     /// tag and Enter without `auto_accept`.
-    pub fn legend(&self, auto_accept: bool) -> String {
+    pub fn legend(&self, auto_accept: bool) -> Message {
         let pick = if auto_accept { "tag" } else { "tag Enter" };
-        self.legend_with(pick, &[("arrows", "Move the pointer")])
+        self.legend_with(pick, &[(Icon::Move, "arrows", "Move the pointer")])
     }
 
     /// Find mode's: text and Enter pick, and Tab and the arrows go
     /// between matches.
-    pub fn text_legend(&self) -> String {
+    pub fn text_legend(&self) -> Message {
         self.legend_with(
             "text Enter",
             &[
-                ("Tab", "Next match"),
-                ("arrows", "Next match / move pointer"),
+                (Icon::Next, "Tab", "Next match"),
+                (Icon::Move, "arrows", "Next match / move pointer"),
             ],
         )
     }
 
     /// The help key's legend, one `what\tkey` line each, as a menu lists
-    /// its shortcuts: every verb and the repeat key, then, after a blank
-    /// line, Enter, the mode's own keys in `moves`, peek and close, and a
-    /// note on what action keys look like. A scroll acts at once, so its
-    /// key stands alone. Tab's mode switch is left to the input box's
-    /// placeholder.
-    fn legend_with(&self, pick: &str, moves: &[(&str, &str)]) -> String {
+    /// its shortcuts, each with its icon: every verb and the repeat key,
+    /// then, after a blank line, Enter, the mode's own keys in `moves`,
+    /// peek and close, and a note on what action keys look like. A scroll
+    /// acts at once, so its key stands alone. Tab's mode switch is left to
+    /// the input box's placeholder.
+    fn legend_with(&self, pick: &str, moves: &[(Icon, &str, &str)]) -> Message {
         let default = self.default.short();
-        let mut lines = vec![format!("{default}\t{pick}")];
+        let line = |icon, what: &str, key: &str| (Some(icon), format!("{what}\t{key}"));
+        let mut lines = vec![line(Icon::Action(self.default), default, pick)];
         for (action, _, label) in &self.keys {
             let keys = if action.scrolls() {
                 label.clone()
             } else {
                 format!("{label} {pick}")
             };
-            lines.push(format!("{}\t{keys}", action.short()));
+            lines.push(line(Icon::Action(*action), action.short(), &keys));
         }
         if let Some((_, label)) = &self.repeat {
-            lines.push(format!("Repeat last command\t{label}"));
+            lines.push(line(Icon::Repeat, "Repeat last command", label));
         }
-        lines.push(String::new());
+        lines.push((None, String::new()));
         let at_pointer = format!("{default} at pointer");
-        let built_in = std::iter::once(("Enter", at_pointer.as_str()))
+        let built_in = std::iter::once((Icon::Pointer, "Enter", at_pointer.as_str()))
             .chain(moves.iter().copied())
-            .filter(|(key, _)| keys::named(key) != Some(self.close.0.code));
-        lines.extend(built_in.map(|(key, what)| format!("{what}\t{key}")));
+            .filter(|(_, key, _)| keys::named(key) != Some(self.close.0.code));
+        lines.extend(built_in.map(|(icon, key, what)| line(icon, what, key)));
         if let Some((_, label)) = &self.peek {
-            lines.push(format!("Peek underneath\thold {label}"));
+            lines.push(line(
+                Icon::Peek,
+                "Peek underneath",
+                &format!("hold {label}"),
+            ));
         }
         if let Some((_, label)) = &self.settings {
-            lines.push(format!("Settings\t{label}"));
+            lines.push(line(Icon::Settings, "Settings", label));
         }
-        lines.push(format!("Close\t{}", self.close.1));
-        lines.push(String::new());
-        lines.push("Actions are uppercase letters".into());
-        lines.join("\n")
+        lines.push(line(Icon::Close, "Close", &self.close.1));
+        lines.push((None, String::new()));
+        lines.push((None, "Actions are uppercase letters".into()));
+        Message::legend(lines)
     }
 
     /// The key that arms `action`, as `wayhint config` prints it (`k`,
@@ -1532,8 +1538,8 @@ mod tests {
         assert!(!config.verbs.is_close(key(1, false)));
         assert!(!config.verbs.uses_escape(false));
         assert!(!config.verbs.uses_escape(true));
-        assert!(config.verbs.legend(true).contains("Close\tq"));
-        assert!(!config.verbs.legend(true).contains("Close\tEsc"));
+        assert!(config.verbs.legend(true).text.contains("Close\tq"));
+        assert!(!config.verbs.legend(true).text.contains("Close\tEsc"));
         assert_eq!(
             Config::parse(&config.render(), &us()).unwrap().verbs,
             config.verbs
@@ -1726,12 +1732,14 @@ mod tests {
                     config
                         .verbs
                         .legend(true)
+                        .text
                         .contains("Repeat last command\tSpace")
                 );
                 assert!(
                     config
                         .verbs
                         .text_legend()
+                        .text
                         .contains("Repeat last command\tSpace")
                 );
             } else {
@@ -2057,7 +2065,7 @@ mod tests {
             skipped[0].starts_with("Skipped \"text\" in [keys]"),
             "{skipped:?}"
         );
-        let legend = Config::parse("", &us()).unwrap().verbs.legend(true);
+        let legend = Config::parse("", &us()).unwrap().verbs.legend(true).text;
         assert!(!legend.contains("text mode"), "{legend}");
     }
 
@@ -2385,7 +2393,7 @@ mod tests {
         let rendered = taken.render();
         assert!(rendered.contains("# help has no key"), "{rendered}");
         assert_eq!(Config::parse(&rendered, &us()).unwrap().verbs, taken.verbs);
-        let legend = config.verbs.legend(true);
+        let legend = config.verbs.legend(true).text;
         assert!(legend.starts_with("Left click\ttag\n"), "{legend}");
         assert!(legend.contains("Right click\tR tag"), "{legend}");
     }
@@ -2394,7 +2402,7 @@ mod tests {
     fn settings_uses_slash_unless_that_is_taken() {
         let config = Config::parse("", &us()).unwrap();
         assert!(config.verbs.is_settings(key(53, false)), "/");
-        assert!(config.verbs.legend(true).contains("Settings\t/"));
+        assert!(config.verbs.legend(true).text.contains("Settings\t/"));
         // An older file that put help on `/` still loads: settings steps aside.
         let old = Config::parse("[keys]\nhelp = \"/\"", &us()).unwrap();
         assert!(old.verbs.is_help(key(53, false)));
@@ -2414,7 +2422,7 @@ mod tests {
         );
         let off = Config::parse("[keys]\nsettings = false", &us()).unwrap();
         assert!(!off.verbs.is_settings(key(53, false)));
-        assert!(!off.verbs.legend(true).contains("Settings"));
+        assert!(!off.verbs.legend(true).text.contains("Settings"));
     }
 
     #[test]
@@ -2426,9 +2434,10 @@ mod tests {
             defaults
                 .verbs
                 .legend(true)
+                .text
                 .contains("Peek underneath\thold P")
         );
-        assert!(defaults.verbs.text_legend().contains("\thold P"));
+        assert!(defaults.verbs.text_legend().text.contains("\thold P"));
 
         let mine = Config::parse("[keys]\npeek = \"W\"", &us()).unwrap();
         assert_eq!(mine.verbs.peek(), Some(key(17, true)));

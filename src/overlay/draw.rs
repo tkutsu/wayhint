@@ -19,17 +19,20 @@ use std::collections::{HashMap, HashSet};
 
 use anyhow::Result;
 use tiny_skia::{
-    BlendMode, FillRule, FilterQuality, IntRect, Mask, Paint, Path, PathBuilder, Pixmap,
-    PixmapPaint, PremultipliedColorU8, Rect, Stroke, Transform,
+    BlendMode, FillRule, FilterQuality, IntRect, LineCap, LineJoin, Mask, Paint, Path, PathBuilder,
+    Pixmap, PixmapPaint, PremultipliedColorU8, Rect, Stroke, Transform,
 };
 
 use crate::{
     geometry::{Point, Rect as BoxRect},
-    overlay::font,
+    overlay::{
+        font,
+        icon::{self, Ink},
+    },
     placement::{self, Label},
     space::Space,
     status::{Message, Mode, Status},
-    style::{Color, Info, Mark, Marks, Notice, Position, StartMark, Style},
+    style::{Color, Icon, Info, Mark, Marks, Notice, Position, StartMark, Style},
 };
 
 /// Gap kept between a tag and the monitor's edge, in px.
@@ -53,6 +56,8 @@ const COUNT_GAP: f32 = 12.0;
 const MISSED: f32 = 0.9;
 /// The space between the input box and the legend's own box, in px.
 const LEGEND_GAP: f32 = 8.0;
+/// The space between a legend line's icon and its action, in px.
+const ICON_GAP: f32 = 6.0;
 /// The armed verb's token: its side padding, corner radius and the gap
 /// after it, in px, and how strongly the mode's colour tints it.
 const TOKEN_PAD: f32 = 6.0;
@@ -171,9 +176,9 @@ struct Glyph {
 
 /// One line of a box: `text` in `color`, its first `verb` characters in
 /// the box's verb colour and the rest of its first `dimmed` in its dimmed
-/// colour, fainter still from `faint` on. A legend line (`keys`) dims its
-/// key, every cell after the first, and right-aligns its first cell
-/// against it.
+/// colour, fainter still from `faint` on. A legend line (`keys`) reads as
+/// a menu item: its `icon`, its action, and its key, every cell after the
+/// first, dimmed and right-aligned.
 struct Row {
     text: String,
     verb: usize,
@@ -181,6 +186,7 @@ struct Row {
     faint: Option<usize>,
     color: Color,
     keys: bool,
+    icon: Option<Icon>,
 }
 
 impl Row {
@@ -193,6 +199,7 @@ impl Row {
             faint: self.faint.map(|from| from.saturating_sub(n)),
             color: self.color,
             keys: self.keys,
+            icon: self.icon,
         }
     }
 }
@@ -1360,6 +1367,7 @@ impl Painter {
         if let Some(Message {
             kind,
             text: message,
+            icons,
         }) = frame.status.info.as_ref().filter(|_| !marked)
         {
             let color = Info::color(*kind);
@@ -1371,13 +1379,14 @@ impl Painter {
             } else {
                 wrap(message, room, MESSAGE_LINES, |c| text.advance(c))
             };
-            rows.extend(lines.into_iter().map(|line| Row {
+            rows.extend(lines.into_iter().enumerate().map(|(i, line)| Row {
                 text: line,
                 verb: 0,
                 dimmed: 0,
                 faint: None,
                 color,
                 keys,
+                icon: icons.get(i).copied().flatten(),
             }));
         }
         rows
@@ -1550,6 +1559,47 @@ impl TextPainter {
         widths
     }
 
+    /// The icon column, a line-high square and the gap after it, when a
+    /// row has an icon.
+    fn icon_room(&self, rows: &[Row]) -> f32 {
+        if rows.iter().any(|r| r.icon.is_some()) {
+            self.line_height + ICON_GAP
+        } else {
+            0.0
+        }
+    }
+
+    /// The width of the rows with tabs: the icon column, then each column
+    /// and the gaps between them.
+    #[allow(clippy::cast_precision_loss)] // a legend has two columns
+    fn table(&self, rows: &[Row]) -> f32 {
+        let columns = self.columns(rows);
+        self.icon_room(rows)
+            + columns.iter().sum::<f32>()
+            + columns.len().saturating_sub(1) as f32 * self.gap()
+    }
+
+    /// `icon` in `color`, in a line-high square at `(x, top)`, in logical
+    /// px.
+    fn icon(&self, pixmap: &mut Pixmap, icon: Icon, (x, top): (f32, f32), color: Color) {
+        let s = self.scale;
+        let unit = self.line_height / icon::GRID * s;
+        let place = Transform::from_row(unit, 0.0, 0.0, unit, x * s, top * s);
+        let ink = paint(color);
+        let line = Stroke {
+            width: icon::LINE,
+            line_cap: LineCap::Round,
+            line_join: LineJoin::Round,
+            ..Stroke::default()
+        };
+        for part in icon::draw(icon) {
+            match part {
+                Ink::Line(path) => pixmap.stroke_path(&path, &ink, &line, place, None),
+                Ink::Fill(path) => pixmap.fill_path(&path, &ink, FillRule::EvenOdd, place, None),
+            }
+        }
+    }
+
     /// A tag's box size: its text plus padding on every side.
     fn size(&self, text: &str) -> (f32, f32) {
         self.size_of(&[self.row(text, 0, 0)])
@@ -1560,13 +1610,12 @@ impl TextPainter {
     #[allow(clippy::cast_precision_loss)] // a box has a few rows
     fn size_of(&self, rows: &[Row]) -> (f32, f32) {
         let [pad_y, pad_x] = self.style.padding;
-        let columns = self.columns(rows);
+        let table = self.table(rows);
         let width = rows
             .iter()
             .map(|row| {
-                let cells = row.text.split('\t').count();
-                if cells > 1 {
-                    columns.iter().take(cells).sum::<f32>() + (cells - 1) as f32 * self.gap()
+                if row.text.contains('\t') {
+                    table
                 } else {
                     self.width(&row.text)
                 }
@@ -1589,6 +1638,7 @@ impl TextPainter {
             faint: None,
             color: self.style.text,
             keys: false,
+            icon: None,
         }
     }
 
@@ -1652,20 +1702,25 @@ impl TextPainter {
         let (verb, dimmed) = (self.style.verb, self.style.dimmed);
         let faint = dimmed.alpha(dimmed.a / 2);
         let (columns, gap) = (self.columns(rows), self.gap());
-        #[allow(clippy::cast_precision_loss)] // a legend has two columns
-        let table = columns.iter().sum::<f32>() + columns.len().saturating_sub(1) as f32 * gap;
+        let (table, icons) = (self.table(rows), self.icon_room(rows));
         for row in rows {
             let baseline = top + self.ascent;
             let mut start = left;
             let mut index = 0;
             // A legend line without a key is a note: dimmed, centred.
             let note = row.keys && !row.text.contains('\t');
+            if row.keys && !note {
+                if let Some(icon) = row.icon {
+                    self.icon(pixmap, icon, (left, top), row.color);
+                }
+                start += icons;
+            }
             for (i, cell) in row.text.split('\t').enumerate() {
                 let mut pen = start;
                 if note {
                     pen += ((table - self.width(cell)) / 2.0).max(0.0);
-                } else if row.keys && i == 0 {
-                    pen += columns[0] - self.width(cell);
+                } else if row.keys && i > 0 {
+                    pen += columns[i] - self.width(cell);
                 }
                 for letter in cell.chars() {
                     let color = if index < row.verb {
@@ -3307,7 +3362,7 @@ mod tests {
     #[test]
     fn the_key_list_lines_up_its_columns_across_lines() {
         let mut painter = boxed([10, 10]);
-        let legend = "a\tx\nlonger a\tx";
+        let legend = "a\tlong x\nlonger a\tx";
         let frame = Frame {
             status: Status::saying(Notice::Help, legend),
             ..Frame::default()
@@ -3319,8 +3374,6 @@ mod tests {
         );
         let mut pixmap = Pixmap::new(400, 200).unwrap();
         painter.paint(&mut pixmap, &frame);
-        // Each line ends in the same letter, in the same column: the same
-        // right edge, though "a" is far shorter than "longer".
         let pad = painter.messages.style.padding[0];
         #[allow(
             clippy::cast_possible_truncation,
@@ -3328,8 +3381,8 @@ mod tests {
             clippy::cast_precision_loss
         )]
         let split = ((MARGIN + 10) as f32 + pad + painter.messages.line_height).round() as u32;
-        // The right edge of what `keep` finds between `rows`.
-        let right = |rows: std::ops::Range<u32>, keep: &dyn Fn(PremultipliedColorU8) -> bool| {
+        // The bounds of what `keep` finds between `rows`.
+        let edges = |rows: std::ops::Range<u32>, keep: &dyn Fn(PremultipliedColorU8) -> bool| {
             let mut band = Pixmap::new(400, rows.end - rows.start).unwrap();
             band.draw_pixmap(
                 0,
@@ -3339,18 +3392,81 @@ mod tests {
                 Transform::identity(),
                 None,
             );
-            bounds(&band, keep)[2]
+            bounds(&band, keep)
         };
-        // Letters, the keys' dimmed ones too, inside the opaque grey box.
+        // Letters, the keys' dimmed ones too, inside the opaque grey box:
+        // each line ends in the same letter, at the same right edge, as a
+        // menu's shortcuts do, though one key is far longer.
         let letters = |p: PremultipliedColorU8| p.alpha() == 255 && p.blue().abs_diff(60) > 4;
-        assert_eq!(right(0..split, &letters), right(split..200, &letters));
-        // The actions, bright, end where their keys begin.
+        assert_eq!(edges(0..split, &letters)[2], edges(split..200, &letters)[2]);
+        // The actions, bright, start at the same left edge.
         let actions = |p: PremultipliedColorU8| p.alpha() == 255 && p.red() > 0xd0;
         assert_eq!(
-            right(0..split, &actions),
-            right(split..200, &actions),
-            "right-aligned against the keys"
+            edges(0..split, &actions)[0],
+            edges(split..200, &actions)[0],
+            "left-aligned, as menu items are"
         );
+    }
+
+    #[test]
+    fn the_legend_puts_an_icon_before_every_action() {
+        let config =
+            crate::config::Config::parse("", &crate::keys::Layout::named("us", "")).unwrap();
+        let tags = Style::default();
+        let input = crate::style::Input::new(&tags).style;
+        let mut painter =
+            Painter::new(&tags, &Marks::new(&tags), &input, &Info::default(), 2.0).unwrap();
+        for legend in [config.verbs.legend(true), config.verbs.text_legend()] {
+            let words = Message::new(Notice::Help, legend.text.clone());
+            let frame = |info: Message| Frame {
+                status: Status {
+                    info: Some(info),
+                    ..Status::default()
+                },
+                ..Frame::default()
+            };
+            let rows = painter.rows(&frame(legend.clone()), 800.0);
+            for row in &rows {
+                assert_eq!(
+                    row.icon.is_some(),
+                    row.text.contains('\t'),
+                    "{:?}",
+                    row.text
+                );
+            }
+            // The icons take a column of their own: a line-high square
+            // and a gap, the words unmoved past it.
+            let plain = painter.rows(&frame(words), 800.0);
+            let (with, without) = (
+                painter.messages.size_of(&rows),
+                painter.messages.size_of(&plain),
+            );
+            let room = painter.messages.line_height + ICON_GAP;
+            assert!(
+                (with.0 - without.0 - room).abs() <= 1.0,
+                "{with:?} {without:?}"
+            );
+            if let Ok(path) = std::env::var("WAYHINT_LEGEND_PREVIEW") {
+                let mut pixmap = Pixmap::new(800, 1000).unwrap();
+                painter.paint(&mut pixmap, &frame(legend.clone()));
+                let mut preview = Pixmap::new(800, 1000).unwrap();
+                preview.fill(tiny_skia::Color::from_rgba8(90, 110, 140, 255));
+                preview.draw_pixmap(
+                    0,
+                    0,
+                    pixmap.as_ref(),
+                    &PixmapPaint::default(),
+                    Transform::identity(),
+                    None,
+                );
+                let find = if legend.text.contains("Next match") {
+                    "find"
+                } else {
+                    "hints"
+                };
+                preview.save_png(format!("{path}-{find}.png")).unwrap();
+            }
+        }
     }
 
     #[test]
