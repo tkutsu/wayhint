@@ -35,6 +35,7 @@ use std::{
     collections::VecDeque,
     io::{ErrorKind, Read as _},
     os::unix::net::UnixDatagram,
+    path::Path,
     time::{Duration, Instant},
 };
 
@@ -137,7 +138,14 @@ pub enum Event {
     /// A real mouse button went down (once [`Overlay::watch_buttons`] is
     /// on): the user took over.
     Clicked,
+    /// The settings file changed and then stayed put for [`SETTLED`] (once
+    /// [`Overlay::watch_config`] is on): the run reopens with it.
+    Settings,
 }
+
+/// How long the settings file stays unchanged before a run reopens with
+/// it: a quick run of changes in the settings window reopens it once.
+const SETTLED: Duration = Duration::from_millis(500);
 
 pub struct Overlay {
     conn: Connection,
@@ -219,6 +227,7 @@ impl Overlay {
             pressed: 0,
             typist: None,
             text_run: false,
+            settled: None,
             keymap: None,
             locks: Locks::default(),
             peek: wayland::Peek::default(),
@@ -418,6 +427,56 @@ impl Overlay {
                 })
                 .map_err(|e| anyhow::anyhow!("adding a mouse to the event loop: {}", e.error))?;
         }
+        Ok(())
+    }
+
+    /// Watches the settings file at `path`, which comes as
+    /// [`Event::Settings`] once it has been still for [`SETTLED`]. Its
+    /// folder is watched, not the file: the settings window saves by
+    /// renaming a new file over it.
+    pub fn watch_config(&mut self, path: &Path) -> Result<()> {
+        use rustix::fs::inotify::{self, CreateFlags, Reader, WatchFlags};
+        let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
+            bail!("{} names no file in a folder", path.display());
+        };
+        let name = name.to_owned();
+        let watch = inotify::init(CreateFlags::CLOEXEC | CreateFlags::NONBLOCK)?;
+        inotify::add_watch(
+            &watch,
+            folder,
+            WatchFlags::CLOSE_WRITE | WatchFlags::MOVED_TO,
+        )
+        .with_context(|| format!("watching {}", folder.display()))?;
+        let source = Generic::new(watch, Interest::READ, Mode::Level);
+        self.event_loop
+            .handle()
+            .insert_source(source, move |_, watch, state: &mut State| {
+                let mut buffer = [std::mem::MaybeUninit::uninit(); 4096];
+                let mut reader = Reader::new(&**watch, &mut buffer);
+                let mut changed = false;
+                loop {
+                    match reader.next() {
+                        Ok(event) => {
+                            changed |= event
+                                .file_name()
+                                .is_some_and(|n| n.to_bytes() == name.as_encoded_bytes());
+                        }
+                        Err(rustix::io::Errno::AGAIN) => break,
+                        Err(error) => {
+                            desktop::log(&format!("wayhint: settings watch: {error}"));
+                            return Ok(PostAction::Remove);
+                        }
+                    }
+                }
+                // Each change starts the wait over.
+                if changed {
+                    state.settled = Some(Instant::now() + SETTLED);
+                }
+                Ok(PostAction::Continue)
+            })
+            .map_err(|e| {
+                anyhow::anyhow!("adding the settings file to the event loop: {}", e.error)
+            })?;
         Ok(())
     }
 
@@ -737,12 +796,17 @@ impl Overlay {
             if let Some(event) = self.state.wheel_due(now) {
                 return Ok(Some(event));
             }
+            if self.state.settled.is_some_and(|at| at <= now) {
+                self.state.settled = None;
+                return Ok(Some(Event::Settings));
+            }
             let tick = self.state.holds.next();
             let wake = until
                 .into_iter()
                 .chain(tick)
                 .chain(self.state.repeat.next())
                 .chain(self.state.wheel.next())
+                .chain(self.state.settled)
                 .chain(self.autohide.until)
                 .chain(self.shaking.map(|_| now + SHAKE_FRAME))
                 // Once faded, the peek has nothing left to wait for.

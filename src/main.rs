@@ -99,17 +99,29 @@ fn dispatch(cli: &Cli) -> Result<()> {
         Config::load(cli.config.as_deref(), &layout)
     };
     match &cli.command {
-        None => match toggle::start_or_stop(!cli.hints)? {
-            Some(socket) => {
-                let start = pick::Start {
-                    verb: cli.verb,
-                    text: !cli.hints,
-                    holding: false,
-                };
-                run::run(config()?, cli.once, cli.static_mode, start, socket)
+        None => {
+            let settings = cli.config.clone().or_else(config::default_path);
+            let mut start = pick::Start {
+                verb: cli.verb,
+                text: !cli.hints,
+                holding: false,
+            };
+            // A run reopens when the settings change, reading them again.
+            while let Some(socket) = toggle::start_or_stop(start.text)? {
+                let (once, fixed) = (cli.once, cli.static_mode);
+                match run::run(config()?, once, fixed, start, socket, settings.as_deref())? {
+                    run::Ended::Done => break,
+                    run::Ended::Reopen { text } => {
+                        start = pick::Start {
+                            verb: None,
+                            text,
+                            holding: false,
+                        };
+                    }
+                }
             }
-            None => Ok(()),
-        },
+            Ok(())
+        }
         Some(Command::Config { check: true, .. }) => config().map(drop),
         Some(Command::Config { default: true, .. }) => {
             print!("{}", config::DEFAULT);
@@ -240,7 +252,12 @@ fn overlay_from(config: &Config, path: &Path) -> Result<()> {
             println!("{}", serde_json::to_string_pretty(&chosen.target)?);
         }
         // Only a run follows workspaces: tags from a file stay put.
-        Pick::Leave | Pick::Clicked | Pick::Rescan | Pick::Switch { .. } | Pick::Settings => {}
+        Pick::Leave
+        | Pick::Clicked
+        | Pick::Reopen
+        | Pick::Rescan
+        | Pick::Switch { .. }
+        | Pick::Settings => {}
     }
     Ok(())
 }

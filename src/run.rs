@@ -8,6 +8,7 @@
 //!      +---- another workspace --+                                     |
 //!      +---------------------------------------------------------------+
 //! Close key, Ctrl+C, --once, a click into a text field or by hand -> clean up -> exit
+//! The settings file changed, then 500 ms without another change -> clean up -> run again
 //! ```
 //!
 //! Every window the focused monitor shows gets tags, not just the focused
@@ -51,6 +52,7 @@
 
 use std::{
     collections::HashSet,
+    path::Path,
     sync::mpsc::{self, RecvTimeoutError},
     thread::{self, sleep},
     time::{Duration, Instant},
@@ -125,6 +127,15 @@ struct Held {
     back: Option<Point>,
 }
 
+/// How a run ended.
+pub enum Ended {
+    Done,
+    /// The settings changed: run again, with them, in find mode if `text`.
+    Reopen {
+        text: bool,
+    },
+}
+
 /// How a pick ended for the loop.
 enum Done {
     /// Acted. `ends` when the run is over: a text field took the click.
@@ -141,7 +152,8 @@ pub fn run(
     static_mode: bool,
     start: Start,
     toggle: std::os::unix::net::UnixDatagram,
-) -> Result<()> {
+    settings: Option<&Path>,
+) -> Result<Ended> {
     let return_to = if config.restore_on_exit {
         Some(desktop::cursor().context("saving the cursor position for exit")?)
     } else {
@@ -176,6 +188,11 @@ pub fn run(
             "wayhint: the tags won't follow workspace changes: {e:#}"
         ));
     }
+    if let Some(Err(e)) = settings.map(|path| overlay.watch_config(path)) {
+        desktop::log(&format!(
+            "wayhint: settings changes won't reopen the run: {e:#}"
+        ));
+    }
     if let Err(e) = overlay.watch_buttons() {
         desktop::log(&format!(
             "wayhint: a click by hand won't end the run: {e:#}"
@@ -202,11 +219,11 @@ pub fn run(
 
     let result = session.start(&config, once || static_mode, static_mode, start);
     let cleaned = session.clean_up();
-    result.and(cleaned)?;
+    let ended = result.and_then(|ended| cleaned.map(|()| ended))?;
     if session.settings {
         settings::open()?;
     }
-    Ok(())
+    Ok(ended)
 }
 
 impl Session {
@@ -217,7 +234,7 @@ impl Session {
         once: bool,
         static_mode: bool,
         mut start: Start,
-    ) -> Result<()> {
+    ) -> Result<Ended> {
         if let Some(action) = start.verb.filter(|action| action.scrolls()) {
             start.verb = None;
             self.scroll(
@@ -228,7 +245,7 @@ impl Session {
                 },
             )?;
             if once {
-                return Ok(());
+                return Ok(Ended::Done);
             }
             self.overlay.grab_keyboard()?;
             sleep(config.settle);
@@ -249,13 +266,14 @@ impl Session {
     }
 
     /// One round per action, until something ends the run.
+    #[allow(clippy::too_many_lines)] // one loop over the picks: its arms read best together
     fn rounds(
         &mut self,
         config: &Config,
         once: bool,
         static_mode: bool,
         mut start: Start,
-    ) -> Result<()> {
+    ) -> Result<Ended> {
         loop {
             // No tags while scanning: nothing stale can be typed. The box
             // stays, so a workspace switch doesn't make it blink.
@@ -307,15 +325,21 @@ impl Session {
                 Pick::Scroll { act } => self.scroll(config, act)?,
                 leave @ (Pick::Leave | Pick::Settings) => {
                     self.settings = leave == Pick::Settings;
-                    return self.go_home(config);
+                    return self.go_home(config).map(|()| Ended::Done);
                 }
                 // The hand that clicked put the pointer where it wants it.
                 Pick::Clicked => {
                     self.return_to = None;
-                    return Ok(());
+                    return Ok(Ended::Done);
+                }
+                // The next run takes over where the pointer is now.
+                Pick::Reopen => {
+                    desktop::log("wayhint: the settings changed; reopening");
+                    self.return_to = None;
+                    return Ok(Ended::Reopen { text: start.text });
                 }
                 // Frozen hints belong only to the workspace first scanned.
-                Pick::Rescan if static_mode => return Ok(()),
+                Pick::Rescan if static_mode => return Ok(Ended::Done),
                 // Nothing was done, so `--once` goes on too, and the letters
                 // typed so far go with the old tags.
                 // A switch is taken by the loop above, which picks again.
@@ -379,7 +403,7 @@ impl Session {
                 // go of the keyboard.
                 Done::Refused if !once => continue,
                 Done::Acted { ends: false } if !once => {}
-                _ => return Ok(()),
+                _ => return Ok(Ended::Done),
             }
             // Takes the keyboard back if `act` let go of it; a no-op with
             // the grab still held.

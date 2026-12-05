@@ -55,6 +55,9 @@ pub enum Pick {
     /// The user clicked with the real mouse: leave, with the pointer
     /// where their hand put it.
     Clicked,
+    /// The settings file changed: nothing chosen, and the run reopens
+    /// with the new settings.
+    Reopen,
     /// The monitor shows another workspace: nothing chosen, and the tags
     /// are for windows that left.
     Rescan,
@@ -340,6 +343,7 @@ pub fn pick(
             Event::Monitors => bail!("the monitors changed; run wayhint again"),
             Event::Workspace => return Ok(Pick::Rescan),
             Event::Clicked => return Ok(Pick::Clicked),
+            Event::Settings => return Ok(Pick::Reopen),
         };
         if config.verbs.is_help(key) {
             said = if said == Said::Help {

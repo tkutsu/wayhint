@@ -434,6 +434,7 @@ fn keys(
             Event::Monitors => bail!("the monitors changed; run wayhint again"),
             Event::Workspace => return Ok(Pick::Rescan),
             Event::Clicked => return Ok(Pick::Clicked),
+            Event::Settings => return Ok(Pick::Reopen),
         };
         if config.verbs.is_close(key) {
             return Ok(if holding { Pick::Release } else { Pick::Leave });

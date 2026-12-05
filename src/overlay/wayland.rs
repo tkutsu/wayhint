@@ -153,6 +153,9 @@ pub struct State {
     pub typist: Option<Typist>,
     /// The run's mode, text or tags, as a launch asks it: Tab changes it.
     pub text_run: bool,
+    /// When the settings file will have been still for long enough, after
+    /// its last change; `None` while it hasn't changed.
+    pub settled: Option<Instant>,
     /// The real keyboard's keymap as xkb text, and its locks and layout,
     /// for the virtual keyboard of a modifier click to copy.
     pub keymap: Option<String>,
