@@ -220,6 +220,7 @@ impl Overlay {
             seen: gate::Seen::default(),
             holds: hold::Holds::default(),
             repeat: hold::Repeat::default(),
+            close: KeyCode::ESC,
             scroll_keys: Vec::new(),
             wheel: hold::Repeat::wheel(),
             passthrough: None,
@@ -483,6 +484,7 @@ impl Overlay {
     /// width in either mode the least the box takes.
     pub fn set_keys(&mut self, verbs: &crate::config::Verbs) {
         self.state.peek.key = verbs.peek();
+        self.state.close = verbs.close().code;
         self.help = verbs.help_label().map(str::to_owned);
         self.painter.resting = [true, false]
             .into_iter()
@@ -494,9 +496,12 @@ impl Overlay {
             .collect();
     }
 
-    /// Whether an arrow or a scroll key is held down, ticking.
+    /// Whether an arrow, a scroll key or a repeating key is held down,
+    /// ticking.
     pub fn holding(&self) -> bool {
-        !self.state.holds.is_empty() || self.state.wheel.next().is_some()
+        !self.state.holds.is_empty()
+            || self.state.wheel.next().is_some()
+            || self.state.repeat.next().is_some()
     }
 
     /// The keys bound to scrolling: they act as they go down, and go on

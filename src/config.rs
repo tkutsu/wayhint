@@ -704,6 +704,11 @@ pub struct Verbs {
 }
 
 impl Verbs {
+    /// The key that leaves wayhint.
+    pub const fn close(&self) -> Key {
+        self.close.0
+    }
+
     /// Named close keys accept modifiers too, as Esc always has.
     pub fn is_close(&self, key: Key) -> bool {
         self.close.0 == key

@@ -192,6 +192,28 @@ fn check_typed_key_repeat(fallback: bool) -> Result<()> {
         overlay.state.repeat.next().is_none(),
         "leaving text mode cancels repeat"
     );
+    overlay.state.key(code.evdev(), false);
+    check_hint_backspace_repeat(&mut overlay, later)
+}
+
+/// Hint mode reads no text, yet a held Backspace still comes again.
+fn check_hint_backspace_repeat(overlay: &mut Overlay, later: Instant) -> Result<()> {
+    overlay.state.events.clear();
+    overlay.state.key(KeyCode::BACKSPACE.evdev(), true);
+    anyhow::ensure!(
+        matches!(overlay.state.events.pop_front(), Some(Event::Key(key, _)) if key.code == KeyCode::BACKSPACE),
+        "hint mode's Backspace acts as it goes down"
+    );
+    anyhow::ensure!(
+        matches!(overlay.state.repeat_due(later), Some(Event::Key(key, _)) if key.code == KeyCode::BACKSPACE),
+        "held, hint mode's Backspace comes again"
+    );
+    anyhow::ensure!(overlay.holding(), "no scan while Backspace repeats");
+    overlay.state.key(KeyCode::BACKSPACE.evdev(), false);
+    anyhow::ensure!(
+        overlay.state.repeat_due(later).is_none() && overlay.state.events.is_empty(),
+        "its release stops the repeat and does nothing more"
+    );
     Ok(())
 }
 

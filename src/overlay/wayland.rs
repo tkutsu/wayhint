@@ -138,8 +138,11 @@ pub struct State {
     pub seen: Seen,
     /// The arrows held down, for their repeats.
     pub holds: Holds,
-    /// Text entry's repeat clock, shared by both keyboard routes.
+    /// Text entry's repeat clock, shared by both keyboard routes; hint
+    /// mode's Backspace runs on it too.
     pub repeat: Repeat,
+    /// The close key's code. It acts as it's let go, even as Backspace.
+    pub close: KeyCode,
     /// The keys bound to scrolling, which act as they go down, and the
     /// held one's clock: it scrolls on until it's let go.
     pub scroll_keys: Vec<KeyCode>,
@@ -351,6 +354,12 @@ impl State {
                 if code.is_arrow() {
                     self.holds.press(code, Instant::now());
                 }
+            } else if code == KeyCode::BACKSPACE && self.close != code {
+                // Backspace never ends the pick either: held, it takes
+                // back letter after letter, then shakes on, as in a field.
+                self.gate.forget(code);
+                self.events.push_back(Event::Key(key, self.held));
+                self.repeat.press(code, Instant::now());
             }
             if self.scroll_keys.contains(&code) {
                 self.wheel.press(code, Instant::now());
@@ -403,21 +412,23 @@ impl State {
         Some(Event::Wheel(key, self.held))
     }
 
-    /// Decode repeats with the current layout and modifiers, after pending releases.
+    /// Decode repeats with the current layout and modifiers, after pending
+    /// releases. Hint mode types nothing: its held Backspace comes again as
+    /// a key.
     pub fn repeat_due(&mut self, now: Instant) -> Option<Event> {
         let code = self.repeat.due(now)?;
         if self.held.ctrl || self.held.alt {
             return None;
         }
-        let typed = self.typist.as_mut()?.press(code, self.pressed, self.locks);
-        Some(Event::Typed(
-            Key {
-                code,
-                shift: shifted(self.pressed),
-            },
-            self.held,
-            typed,
-        ))
+        let key = Key {
+            code,
+            shift: shifted(self.pressed),
+        };
+        let Some(typist) = &mut self.typist else {
+            return Some(Event::Key(key, self.held));
+        };
+        let typed = typist.press(code, self.pressed, self.locks);
+        Some(Event::Typed(key, self.held, typed))
     }
 
     /// The compositor's word on the modifiers held (depressed and latched)
