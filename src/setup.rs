@@ -212,7 +212,8 @@ pub enum State {
     Reopen,
     /// A setting is missing: `fix` names it.
     Fix,
-    /// It doesn't share its controls: wayhint reads its pixels.
+    /// It doesn't share its controls: wayhint reads its pixels, or tags
+    /// nothing in it where the compositor can't picture windows.
     Pixels,
 }
 
@@ -230,8 +231,14 @@ pub struct App {
 }
 
 /// The verdict on each process with a window. The process that asked
-/// (the settings window, when it runs doctor) is left out.
-pub fn apps(windows: &[Window], bus: Option<&BusApps>, settings: &[Setting]) -> Vec<App> {
+/// (the settings window, when it runs doctor) is left out. `pixels`: the
+/// compositor lets wayhint picture windows, so unreadable apps get pixel tags.
+pub fn apps(
+    windows: &[Window],
+    bus: Option<&BusApps>,
+    settings: &[Setting],
+    pixels: bool,
+) -> Vec<App> {
     let mut seen = vec![std::os::unix::process::parent_id()];
     windows
         .iter()
@@ -240,11 +247,11 @@ pub fn apps(windows: &[Window], bus: Option<&BusApps>, settings: &[Setting]) -> 
             seen.push(w.pid);
             new
         })
-        .map(|w| judge(w, bus, settings))
+        .map(|w| judge(w, bus, settings, pixels))
         .collect()
 }
 
-fn judge(window: &Window, bus: Option<&BusApps>, settings: &[Setting]) -> App {
+fn judge(window: &Window, bus: Option<&BusApps>, settings: &[Setting], pixels: bool) -> App {
     let pid = window.pid;
     let toolkit = toolkit(pid);
     let app = |state, detail: &str, fix| App {
@@ -255,6 +262,12 @@ fn judge(window: &Window, bus: Option<&BusApps>, settings: &[Setting]) -> App {
         detail: detail.to_owned(),
         fix,
     };
+    let fallback = if pixels {
+        "wayhint reads its pixels"
+    } else {
+        "it gets no tags"
+    };
+    let unread = |why: &str| app(State::Pixels, &format!("{why}: {fallback}"), None);
     let done = |id| settings.iter().any(|s| s.id == id && s.done);
     // A setting this app lacks: fix it, or reopen if it's already there.
     let lacks = |id: &'static str, what: &str| {
@@ -277,7 +290,7 @@ fn judge(window: &Window, bus: Option<&BusApps>, settings: &[Setting]) -> App {
         };
     }
     let Some(bus) = bus else {
-        return app(State::Pixels, "the accessibility bus is down", None);
+        return unread("the accessibility bus is down");
     };
     if bus.pids.contains(&pid) {
         return app(State::Reads, "shares its controls", None);
@@ -306,21 +319,11 @@ fn judge(window: &Window, bus: Option<&BusApps>, settings: &[Setting]) -> App {
             };
             lacks(id, FLAG)
         }
-        "GTK" if has_env("NO_AT_BRIDGE") => app(
-            State::Pixels,
-            "NO_AT_BRIDGE=1 in its environment keeps it off the bus",
-            None,
-        ),
-        "Other" => app(
-            State::Pixels,
-            "doesn't share its controls: wayhint reads its pixels",
-            None,
-        ),
-        _ => app(
-            State::Pixels,
-            "isn't on the accessibility bus: wayhint reads its pixels",
-            None,
-        ),
+        "GTK" if has_env("NO_AT_BRIDGE") => {
+            unread("NO_AT_BRIDGE=1 in its environment keeps it off the bus")
+        }
+        "Other" => unread("doesn't share its controls"),
+        _ => unread("isn't on the accessibility bus"),
     }
 }
 

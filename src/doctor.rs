@@ -51,6 +51,9 @@ impl Check {
     }
 }
 
+/// The protocol pixel tags take window pictures through.
+const PICTURES: &str = "hyprland_toplevel_export_manager_v1";
+
 /// What each Wayland protocol is for, and whether a run can do without it.
 const PROTOCOLS: [(&str, Mark, &str); 7] = [
     (
@@ -75,7 +78,7 @@ const PROTOCOLS: [(&str, Mark, &str); 7] = [
         "Ctrl and Alt clicks, and keys let go during a grab reaching the app",
     ),
     (
-        "hyprland_toplevel_export_manager_v1",
+        PICTURES,
         Mark::Warn,
         "pixel tags in windows with no accessibility tree",
     ),
@@ -117,7 +120,7 @@ pub fn run(config: Result<Config>, explicit: Option<&Path>, json: bool) -> Resul
         }
     };
     let monitors = compositor(&mut checks);
-    wayland(&mut checks, &monitors);
+    let pixels = wayland(&mut checks, &monitors);
     let bus = match Desktop::connect().and_then(|desktop| desktop.bus_apps()) {
         Ok(bus) => {
             let detail = format!("{} apps on it", bus.pids.len());
@@ -139,11 +142,15 @@ pub fn run(config: Result<Config>, explicit: Option<&Path>, json: bool) -> Resul
     checks.push(mice());
     let settings = setup::settings();
     let windows = desktop::clients().unwrap_or_default();
-    let apps = setup::apps(&windows, bus.as_ref(), &settings);
+    let apps = setup::apps(&windows, bus.as_ref(), &settings, pixels);
 
     let failed = checks.iter().filter(|c| c.mark == Mark::Fail).count();
     if json {
         let report = Report {
+            compositor: desktop::Compositor::get()
+                .ok()
+                .map(desktop::Compositor::name),
+            pixels,
             checks: &checks,
             settings: &settings,
             apps: &apps,
@@ -216,14 +223,15 @@ fn compositor(checks: &mut Vec<Check>) -> Vec<Monitor> {
 }
 
 /// The Wayland protocols a run binds. A viewporter only matters on a
-/// monitor with a fractional scale.
-fn wayland(checks: &mut Vec<Check>, monitors: &[Monitor]) {
+/// monitor with a fractional scale. True if windows can be pictured, which
+/// pixel tags need.
+fn wayland(checks: &mut Vec<Check>, monitors: &[Monitor]) -> bool {
     let globals = desktop::wayland().and_then(|conn| Ok(registry_queue_init::<Quiet>(&conn)?.0));
     let globals = match globals {
         Ok(globals) => globals.contents().clone_list(),
         Err(e) => {
             checks.push(Check::new(Mark::Fail, "Wayland", format!("{e:#}")));
-            return;
+            return false;
         }
     };
     let fractional = monitors.iter().any(|m| m.scale.fract() != 0.0);
@@ -241,6 +249,7 @@ fn wayland(checks: &mut Vec<Check>, monitors: &[Monitor]) {
         };
         checks.push(Check::new(mark, interface, detail));
     }
+    globals.iter().any(|g| g.interface == PICTURES)
 }
 
 /// The font the tags and input box are drawn in.
@@ -274,6 +283,10 @@ fn mice() -> Check {
 /// The report `--json` prints.
 #[derive(Serialize)]
 struct Report<'a> {
+    /// "Hyprland" or "Sway", for the window's wording.
+    compositor: Option<&'static str>,
+    /// Whether pixel tags can work here.
+    pixels: bool,
     checks: &'a [Check],
     settings: &'a [setup::Setting],
     apps: &'a [setup::App],

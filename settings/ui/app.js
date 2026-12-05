@@ -306,6 +306,10 @@ const appName = cls => {
   return n[0].toUpperCase() + n.slice(1);
 };
 const ok = () => doctor && !doctor.error;
+// The compositor won't share window pictures (Sway): no pixel tags.
+const blindPixels = () => ok() && doctor.pixels === false;
+const where = () => doctor.compositor || 'your compositor';
+const stateName = st => st === 'pixels' && blindPixels() ? 'No Tags' : STATES[st][0];
 const unread = () => ok() ? doctor.apps.filter(a => a.state === 'fix' || a.state === 'reopen') : [];
 const missing = () => ok() ? doctor.settings.filter(s => !s.done) : [];
 const issues = () => unread().length + missing().length;
@@ -323,7 +327,7 @@ function callout() {
     : settings.length ? 'Accessibility isn’t on for every app' : `Reopen ${names(reopen)}`;
   const verb = settings.length === 1 ? 'Fix' : 'Fix All';
   const text = settings.length
-    ? `Wayhint guesses their buttons from pixels and can’t find their text. ${verb} adds the missing lines to your config files; then reopen the apps.`
+    ? `${blindPixels() ? 'Wayhint can’t tag their buttons or' : 'Wayhint guesses their buttons from pixels and can’t'} find their text. ${verb} adds the missing lines to your config files; then reopen the apps.`
     : `${reopen.length === 1 ? 'It' : 'They'} opened before ${reopen.length === 1 ? 'its' : 'their'} setup changed, so ${reopen.length === 1 ? 'it' : 'they'} can’t share controls until reopened.`;
   const button = settings.length ? `<button class="btn pri" data-fixall>${verb}</button>` : '';
   return `<div class="callout">${WARN}<div><strong>${title}</strong><p>${text}</p></div>${button}</div>`;
@@ -335,7 +339,7 @@ async function check() {
   if (cur === 'a11y') render();
   try { doctor = await api('doctor'); } catch (e) { doctor = {error: String(e)}; }
   checking = false;
-  if (cur === 'a11y' || cur === 'words') render(); else nav();
+  if (['a11y', 'words', 'pixels'].includes(cur)) render(); else nav();
 }
 function a11yPane(s) {
   const again = `<div class="foot"><button class="btn" data-check ${checking ? 'disabled' : ''}>${checking ? '<span class="busy"></span> Checking' : 'Check Again'}</button></div>`;
@@ -348,8 +352,8 @@ function a11yPane(s) {
     if (same) same.count++; else apps.push({...a, count: 1});
   }
   const reads = doctor.apps.filter(a => a.state === 'reads').length;
-  const summary = `<div class="prev"><div class="sum"><b>${reads}</b><p><strong>of ${doctor.apps.length} open apps share their controls</strong>Wayhint tags their buttons and finds their text. The others get tags from their pixels.</p></div><div class="chips">${apps.map(a => `<span class="chip" style="--c:${STATES[a.state][1]}"><i></i>${esc(appName(a.class))}${a.count > 1 ? ' ×' + a.count : ''}</span>`).join('')}</div></div>`;
-  const verdict = (state, fix) => fix ? `<button class="btn pri" data-fix="${esc(fix)}">Fix</button>` : `<span class="st ${state}">${STATES[state][0]}</span>`;
+  const summary = `<div class="prev"><div class="sum"><b>${reads}</b><p><strong>of ${doctor.apps.length} open apps share their controls</strong>Wayhint tags their buttons and finds their text. ${blindPixels() ? `The others get no tags in ${esc(where())}.` : 'The others get tags from their pixels.'}</p></div><div class="chips">${apps.map(a => `<span class="chip" style="--c:${STATES[a.state][1]}"><i></i>${esc(appName(a.class))}${a.count > 1 ? ' ×' + a.count : ''}</span>`).join('')}</div></div>`;
+  const verdict = (state, fix) => fix ? `<button class="btn pri" data-fix="${esc(fix)}">Fix</button>` : `<span class="st ${state}">${stateName(state)}</span>`;
   const appRows = apps.map(a => `<div class="row"><div class="lab">${esc(appName(a.class))}${a.count > 1 ? ` <span style="color:var(--ink2)">×${a.count}</span>` : ''}<small>${esc(a.toolkit)} · ${esc(a.detail)}</small></div><div class="ctl">${verdict(a.state, a.fix)}</div></div>`);
   const settingRows = doctor.settings.map(t => `<div class="row"><div class="lab">${esc(t.title)}<small>${esc(t.need)}${t.done && t.file && !t.need.includes(t.file.split('/').pop()) ? ' · ' + esc(home(t.file)) : ''}</small></div><div class="ctl">${t.done ? '<span class="st reads">On</span>' : `<button class="btn pri" data-fix="${esc(t.id)}">Fix</button>`}</div></div>`);
   // The settings file's rows open it: the line they name is where to look.
@@ -487,7 +491,9 @@ function render() {
   } else {
     // Find mode reads text through accessibility: say where it's missing.
     const blind = s.id === 'words' ? unread() : [];
-    const notice = blind.length ? `<div class="callout">${WARN}<div><p>Find mode can’t read ${names(blind)} yet.</p></div><button class="btn" data-go="a11y">Accessibility…</button></div>` : '';
+    let notice = blind.length ? `<div class="callout">${WARN}<div><p>Find mode can’t read ${names(blind)} yet.</p></div><button class="btn" data-go="a11y">Accessibility…</button></div>` : '';
+    // Pixel tags need window pictures, which only Hyprland shares.
+    if (s.id === 'pixels' && blindPixels()) notice = `<div class="callout">${WARN}<div><strong>Pixel tags aren’t available in ${esc(where())}</strong><p>${esc(where())} doesn’t let Wayhint see inside windows, so apps that hide their controls get no tags. These settings apply when you use Hyprland.</p></div><button class="btn" data-go="a11y">Accessibility…</button></div>`;
     html = head(s) + notice + (PREVIEW[s.id] ? `<div class="prev" id="preview">${PREVIEW[s.id]()}</div>` : '')
       + s.groups.map(g => group(g.title, g.rows.map(row), g.note)).join('')
       + `<div class="foot"><button class="btn" data-restore="${s.id}">Restore Defaults</button></div>`;
@@ -691,6 +697,8 @@ const DEMO = {
   edit_file: () => null,
   fix: ({id}) => `Added to ~/.config/electron-flags.conf:\n--force-renderer-accessibility\nRestart the app to apply it. (${id}, sample)`,
   doctor: () => ({
+    compositor: 'Hyprland',
+    pixels: true,
     checks: [{mark: 'ok', what: 'accessibility bus', detail: '9 apps on it'}],
     settings: [
       {id: 'qt', title: 'Qt apps', need: "QT_LINUX_ACCESSIBILITY_ALWAYS_ON=1 in Hyprland's environment", file: '/home/you/.config/hypr/configs/env.lua', done: true},

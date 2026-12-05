@@ -3,8 +3,8 @@
 [![CI](https://github.com/tkutsu/wayhint/actions/workflows/ci.yml/badge.svg)](https://github.com/tkutsu/wayhint/actions/workflows/ci.yml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 
-Click anything on your Hyprland desktop from the keyboard. Type a word you see
-and press `Enter`, or press `Tab` for a hint on every button.
+Click anything on your Hyprland or Sway desktop from the keyboard. Type a word
+you see and press `Enter`, or press `Tab` for a hint on every button.
 
 ![Wayhint finding doc across Chromium, Dolphin and Neovim, with Calculator alongside](docs/images/text-search.png)
 
@@ -23,6 +23,10 @@ fix what fails. Then bind it in your Hyprland config:
 ```lua
 hl.bind("SUPER + W", hl.dsp.exec_cmd("wayhint"))
 ```
+
+On Sway, `bindsym $mod+w exec wayhint`. Bars, and apps that hide their
+controls, get no hints there: Sway doesn't list its bars or share what windows
+show.
 
 ## Make apps visible
 
