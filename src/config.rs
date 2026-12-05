@@ -2,8 +2,10 @@
 //!
 //! Two layers, on purpose:
 //!
-//! - [`File`] is the TOML as written: every field optional, unknown keys an
-//!   error (`deny_unknown_fields` catches `alpahbet`), nothing checked yet.
+//! - [`File`] is the TOML as written: every field optional, nothing checked
+//!   yet. A key it doesn't have (`alpahbet`, or one from a newer build) is
+//!   skipped and named in [`Config::skipped`], so one stray line never
+//!   stops a run.
 //! - [`Config`] is what the rest of wayhint sees: every value resolved and
 //!   validated, so no other module ever handles a missing or broken setting.
 //!
@@ -38,7 +40,7 @@ pub const DEFAULT: &str = include_str!("../config.default.toml");
 /// The file as written. `#[serde(default)]` lets every table and field be
 /// left out; `Default` says what "left out" means.
 #[derive(Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 struct File {
     keys: FileKeys,
     hints: FileHints,
@@ -71,7 +73,7 @@ impl File {
 
 /// `[hints]`: hint mode's tags.
 #[derive(Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 struct FileHints {
     auto_accept: Option<bool>,
     window_hint: Option<bool>,
@@ -104,7 +106,7 @@ impl FileHints {
 
 /// `[words]`: find mode.
 #[derive(Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 struct FileWords {
     match_start: MatchStart,
     cursor: TextCursor,
@@ -122,7 +124,7 @@ struct FileWords {
 /// `[input]`: where the box for what's typed goes. It looks the same
 /// everywhere, in the tags' font.
 #[derive(Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 struct FileInput {
     visible: Option<bool>,
     /// Find mode's match count, right-aligned in the box.
@@ -156,13 +158,13 @@ impl FileInput {
 
 /// `[messages]`: whether the input box's second line is drawn.
 #[derive(Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 struct FileInfo {
     visible: Option<bool>,
 }
 
 #[derive(Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 struct FileScan {
     /// Ms from the end of one scan to the next while the tags are up, `0`
     /// for no rescans but the one after each click. It doubles, up to 2 s,
@@ -182,7 +184,7 @@ const REFRESH_MIN: u32 = 100;
 const MERGE_DISTANCE: u16 = 0;
 
 #[derive(Debug, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 struct FilePixels {
     detector: Pixels,
     terminal_hint: bool,
@@ -248,23 +250,73 @@ fn unkeyed(explicit: Option<&Path>) -> Result<File> {
     };
     let text = std::fs::read_to_string(&path)
         .with_context(|| format!("reading config {}", path.display()))?;
-    tables(&text).with_context(|| format!("config {}", path.display()))
+    let (file, _) = tables(&text).with_context(|| format!("config {}", path.display()))?;
+    Ok(file)
 }
 
-/// The file's tables, undecoded. A key this build doesn't know is often
-/// one newer than it, so that error says how to tell.
-fn tables(text: &str) -> Result<File> {
-    toml::from_str(text).map_err(|e: toml::de::Error| {
-        if e.message().starts_with("unknown field") {
-            anyhow!(
-                "{}; fix its spelling, or rebuild wayhint if the key is newer than this build \
-                 (`wayhint config --default` lists the keys it knows)",
-                e.to_string().trim_end()
-            )
-        } else {
-            e.into()
+/// The file's tables, undecoded, and a sentence for each key this build
+/// doesn't know. Those are skipped rather than refused: often they're from
+/// a newer build, and the rest of the file still works.
+fn tables(text: &str) -> Result<(File, Vec<String>)> {
+    // "line 2, cursor: unknown variant ...": the line and its key, without
+    // the parser's multi-line snippet, which reads badly in one line.
+    let broken = |e: toml::de::Error| {
+        let Some(span) = e.span() else {
+            return anyhow!("{}", e.message());
+        };
+        let before = &text[..span.start.min(text.len())];
+        let n = before.matches('\n').count() + 1;
+        let key = text.lines().nth(n - 1).and_then(|l| l.split_once('='));
+        match key.map(|(k, _)| k.trim()).filter(|k| !k.starts_with('[')) {
+            Some(key) => anyhow!("line {n}, {key}: {}", e.message()),
+            None => anyhow!("line {n}: {}", e.message()),
         }
-    })
+    };
+    let mut unknown = Vec::new();
+    let tables = toml::Deserializer::parse(text).map_err(broken)?;
+    let file = serde_ignored::deserialize(tables, |path| unknown.push(path.to_string()))
+        .map_err(broken)?;
+    let skipped = unknown.iter().map(|path| skipped(text, path)).collect();
+    Ok((file, skipped))
+}
+
+/// What a run says about the unknown key at `path` ("keys.settings").
+fn skipped(text: &str, path: &str) -> String {
+    let (table, key) = path.rsplit_once('.').unwrap_or(("", path));
+    let (what, kind) = if table.is_empty() {
+        (format!("[{key}]"), "table")
+    } else {
+        (format!("\"{key}\" in [{table}]"), "setting")
+    };
+    let at = line_of(text, table, key).map_or(String::new(), |n| format!(" (line {n})"));
+    format!("Skipped {what}{at}: this version of wayhint has no such {kind}.")
+}
+
+/// The line, from 1, where `key` is set under `[table]`, or where table
+/// `key` starts when `table` is empty. `None` for spellings this doesn't
+/// follow, such as dotted keys.
+fn line_of(text: &str, table: &str, key: &str) -> Option<usize> {
+    let mut current = "";
+    for (i, line) in text.lines().enumerate() {
+        let line = line.trim();
+        let header = line
+            .strip_prefix('[')
+            .and_then(|l| l.split_once(']'))
+            .map(|(name, _)| name.trim());
+        if let Some(header) = header {
+            if table.is_empty() && header.split('.').next() == Some(key) {
+                return Some(i + 1);
+            }
+            current = header;
+        } else if current == table
+            && line
+                .split_once('=')
+                .is_some_and(|(k, _)| k.trim().trim_matches('"') == key)
+        {
+            return Some(i + 1);
+        }
+    }
+    None
 }
 
 /// Tags for windows with no accessibility tree, found in their pixels:
@@ -282,7 +334,7 @@ enum Pixels {
 }
 
 #[derive(Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 struct FileKeys {
     /// Tag letters, easiest to press first, as the first layout prints them.
     alphabet: Option<String>,
@@ -347,7 +399,7 @@ impl FileKeys {
 }
 
 #[derive(Debug, Default, Deserialize)]
-#[serde(default, deny_unknown_fields)]
+#[serde(default)]
 struct FilePointer {
     restore_on_action: Option<bool>,
     restore_on_exit: Option<bool>,
@@ -473,6 +525,9 @@ pub struct Config {
     pub refresh: Option<Duration>,
     /// Nearby hint centers share one tag: `[scan] merge_distance_px`.
     pub merge_distance: u16,
+    /// A sentence for each key in the file this build doesn't know, which
+    /// it skipped: "Skipped "settings" in [keys] (line 21): ...".
+    pub skipped: Vec<String>,
 }
 
 /// One tag letter: the key to press and the character drawn for it.
@@ -1093,7 +1148,7 @@ impl Config {
     /// Parses and validates config text. Separate from `load` so tests need
     /// no files.
     pub fn parse(text: &str, layout: &Layout) -> Result<Self> {
-        let file = tables(text)?;
+        let (file, skipped) = tables(text)?;
         let letters = Alphabet::decode_letters(file.keys.alphabet.as_deref(), layout)?;
         // The keys the file made tag keys, so default verbs can stay off
         // them. A broken alias is skipped here; `Alphabet::resolve` says why.
@@ -1160,6 +1215,7 @@ impl Config {
                 ms => Some(Duration::from_millis(ms.into())),
             },
             merge_distance: file.scan.merge_distance.unwrap_or(MERGE_DISTANCE),
+            skipped,
         })
     }
 
@@ -1424,18 +1480,28 @@ mod tests {
     }
 
     #[test]
-    fn an_unknown_key_says_how_to_tell_a_typo_from_an_old_build() {
+    fn unknown_keys_are_skipped_and_named_with_their_line() {
+        let text = "[keys]\nalphabet = \"asdf\"\nnewer = \"/\"  # a later build's\n\n[later]\nx = 1\n";
+        let config = Config::parse(text, &us()).unwrap();
+        assert_eq!(labels(&config), "asdf", "the rest of the file still counts");
+        assert_eq!(
+            config.skipped,
+            [
+                "Skipped \"newer\" in [keys] (line 3): this version of wayhint has no such setting.",
+                "Skipped [later] (line 5): this version of wayhint has no such table.",
+            ]
+        );
+        assert_eq!(Config::parse("", &us()).unwrap().skipped, Vec::<String>::new());
+    }
+
+    #[test]
+    fn a_broken_value_names_its_line_without_the_parser_snippet() {
         let err = format!(
             "{:#}",
-            Config::parse("[words]\nnewer = 1", &us()).unwrap_err()
+            Config::parse("[words]\n\nmatch_start = 1", &us()).unwrap_err()
         );
-        assert!(err.contains("unknown field `newer`"), "{err}");
-        assert!(err.ends_with("lists the keys it knows)"), "{err}");
-        let other = format!(
-            "{:#}",
-            Config::parse("[words]\nmatch_start = 1", &us()).unwrap_err()
-        );
-        assert!(!other.contains("rebuild"), "{other}");
+        assert!(err.starts_with("line 3, match_start: "), "{err}");
+        assert!(!err.contains('|'), "{err}");
     }
 
     #[test]
@@ -1509,7 +1575,8 @@ mod tests {
     #[test]
     fn broken_files_say_why() {
         let err = |text: &str| format!("{:#}", Config::parse(text, &us()).unwrap_err());
-        assert!(err("[keys]\nalpahbet = \"ab\"").contains("unknown field"));
+        let typo = Config::parse("[keys]\nalpahbet = \"ab\"", &us()).unwrap();
+        assert!(typo.skipped[0].contains("\"alpahbet\""), "{:?}", typo.skipped);
         assert!(err("[keys\n").contains("TOML") || err("[keys\n").contains("expected"));
         assert!(err("[keys]\nalphabet = \"aA\"").contains("needs Shift"));
         assert!(err("[keys]\nalphabet = \"aa\"").contains("same key"));
@@ -1882,7 +1949,9 @@ mod tests {
         let err = |text: &str| format!("{:#}", Config::parse(text, &us()).unwrap_err());
         assert!(err("[scan]\nrefresh_ms = -1").contains("invalid value"));
         assert!(err("[scan]\nrefresh_ms = 5").contains("at least 100"));
-        assert!(err("[scan]\nrefrash = 9").contains("unknown field"));
+        let typo = Config::parse("[scan]\nrefrash = 9", &us()).unwrap();
+        assert_eq!(typo.refresh, Some(Duration::from_millis(500)));
+        assert_eq!(typo.skipped.len(), 1);
         for text in ["", "[scan]\nrefresh_ms = 250", "[scan]\nrefresh_ms = 0"] {
             let config = Config::parse(text, &us()).unwrap();
             let again = Config::parse(&config.render(), &us()).unwrap();
@@ -1960,11 +2029,8 @@ mod tests {
     fn text_mode_has_no_key() {
         // Text mode is what `wayhint` runs, and `--hints` runs tags alone,
         // each on a compositor shortcut: no key switches between them.
-        let err = format!(
-            "{:#}",
-            Config::parse("[keys]\ntext = \"q\"", &us()).unwrap_err()
-        );
-        assert!(err.contains("unknown field `text`"), "{err}");
+        let skipped = Config::parse("[keys]\ntext = \"q\"", &us()).unwrap().skipped;
+        assert!(skipped[0].starts_with("Skipped \"text\" in [keys]"), "{skipped:?}");
         let legend = Config::parse("", &us()).unwrap().verbs.legend(true);
         assert!(!legend.contains("text mode"), "{legend}");
     }
@@ -2042,7 +2108,8 @@ mod tests {
             "[messages]\nno_match_color = \"#f00\"",
             "[messages]\nduration_ms = 2000",
         ] {
-            assert!(Config::parse(gone, &us()).is_err(), "{gone}");
+            let ignored = Config::parse(gone, &us()).map_or(true, |c| !c.skipped.is_empty());
+            assert!(ignored, "{gone}");
         }
     }
 
@@ -2203,7 +2270,7 @@ mod tests {
     }
 
     #[test]
-    fn old_names_are_refused() {
+    fn old_names_are_skipped() {
         for old in [
             "[hints]\nmatched = \"#11223344\"",
             "[words.style]\nbackground = \"#55667788\"",
@@ -2211,8 +2278,13 @@ mod tests {
             "[words]\npick_unique = true",
             "[pointer]\nafter = \"leave\"",
         ] {
-            assert!(Config::parse(old, &us()).is_err(), "{old}");
+            assert!(skips(old), "{old}");
         }
+    }
+
+    /// Whether `text` parses with a key skipped.
+    fn skips(text: &str) -> bool {
+        !Config::parse(text, &us()).unwrap().skipped.is_empty()
     }
 
     #[test]
@@ -2233,10 +2305,10 @@ mod tests {
         for invalid in [
             "[hints]\nauto_accept = \"enter\"",
             "[words]\nauto_accept = 1",
-            "[hints]\nauto_acceppt = false",
         ] {
             assert!(Config::parse(invalid, &us()).is_err(), "{invalid}");
         }
+        assert!(skips("[hints]\nauto_acceppt = false"));
     }
 
     #[test]

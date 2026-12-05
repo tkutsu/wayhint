@@ -231,6 +231,7 @@ footer{position:sticky;bottom:0}footer code{display:none}
 .st.reads{background:color-mix(in srgb,#34c759 18%,transparent);color:light-dark(#248a3d,#30d158)}
 .st.reopen{background:color-mix(in srgb,#ff9f0a 20%,transparent);color:light-dark(#c93400,#ff9f0a)}
 .st.pixels{background:var(--fill);color:var(--ink2)}
+.st.bad{background:color-mix(in srgb,var(--red) 18%,transparent);color:light-dark(#d70015,#ff453a)}
 .btn:disabled{opacity:.55;cursor:default}
 .busy{display:inline-block;width:12px;height:12px;border-radius:50%;border:2px solid var(--fill);border-top-color:var(--acc);animation:spin .8s linear infinite;vertical-align:-2px}
 @keyframes spin{to{transform:rotate(1turn)}}

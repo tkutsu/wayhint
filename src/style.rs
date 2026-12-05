@@ -174,8 +174,8 @@ impl Position {
 /// The farthest `[hints] offset` moves a tag, either way, in px.
 const OFFSET: i32 = 500;
 
-/// The `[hints]` table. `#[serde(default)]` fills every missing field from
-/// `Style::default()`, and `deny_unknown_fields` rejects `colour = ...`.
+/// The tags' look: `[hints]` resolved, every missing field from
+/// `Style::default()`.
 #[derive(Debug, Clone, PartialEq)]
 pub struct Style {
     /// A fontconfig pattern, as `fc-match` takes it: `"Inter:bold"`.

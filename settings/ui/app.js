@@ -352,7 +352,14 @@ function a11yPane(s) {
   const verdict = (state, fix) => fix ? `<button class="btn pri" data-fix="${esc(fix)}">Fix</button>` : `<span class="st ${state}">${STATES[state][0]}</span>`;
   const appRows = apps.map(a => `<div class="row"><div class="lab">${esc(appName(a.class))}${a.count > 1 ? ` <span style="color:var(--ink2)">×${a.count}</span>` : ''}<small>${esc(a.toolkit)} · ${esc(a.detail)}</small></div><div class="ctl">${verdict(a.state, a.fix)}</div></div>`);
   const settingRows = doctor.settings.map(t => `<div class="row"><div class="lab">${esc(t.title)}<small>${esc(t.need)}${t.done && t.file && !t.need.includes(t.file.split('/').pop()) ? ' · ' + esc(home(t.file)) : ''}</small></div><div class="ctl">${t.done ? '<span class="st reads">On</span>' : `<button class="btn pri" data-fix="${esc(t.id)}">Fix</button>`}</div></div>`);
-  const problems = doctor.checks.filter(c => c.mark !== 'ok').map(c => `<div class="row"><div class="lab">${esc(c.what)}<small>${esc(c.detail)}</small></div><div class="ctl"><span class="st ${c.mark === 'fail' ? 'reopen' : 'pixels'}">${c.mark === 'fail' ? 'Fails' : 'Warning'}</span></div></div>`);
+  // The settings file's rows open it: the line they name is where to look.
+  const problems = doctor.checks.filter(c => c.mark !== 'ok').map(c => {
+    const fail = c.mark === 'fail';
+    const open = c.what === 'settings file' ? '<button class="btn" data-edit>Open File</button>' : '';
+    const what = c.what[0].toUpperCase() + c.what.slice(1);
+    const detail = c.detail[0].toUpperCase() + c.detail.slice(1);
+    return `<div class="row"><div class="lab">${esc(what)}<small>${esc(detail)}</small></div><div class="ctl"><span class="st ${fail ? 'bad' : 'reopen'}">${fail ? 'Error' : 'Warning'}</span>${open}</div></div>`;
+  });
   return head(s) + callout() + summary
     + group('Open apps', appRows.length ? appRows : ['<div class="empty">No windows open</div>'])
     + group('Settings', settingRows, 'A fix adds lines to your config files. Apps already open keep their old setup until you reopen them.')

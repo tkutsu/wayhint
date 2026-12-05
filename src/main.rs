@@ -92,11 +92,20 @@ fn main() -> ExitCode {
 
 /// One arm per command. The config is a closure, loaded only by the
 /// commands that need it: `dump` and `click` work even with a broken file.
-/// Its keys are decoded with the keymap your keyboard really has.
+/// Its keys are decoded with the keymap your keyboard really has. Keys it
+/// skipped are said once, in one notification; the doctor reports them as
+/// a check instead, so the settings window's Check Again stays quiet.
 fn dispatch(cli: &Cli) -> Result<()> {
-    let config = || {
+    let load = || {
         let layout = Layout::from_keymap(&keyboard::seat_keymap()?)?;
         Config::load(cli.config.as_deref(), &layout)
+    };
+    let config = || {
+        load().inspect(|config| {
+            if !config.skipped.is_empty() {
+                desktop::warn(&format!("wayhint: {}", config.skipped.join("\n")));
+            }
+        })
     };
     match &cli.command {
         None => {
@@ -137,7 +146,7 @@ fn dispatch(cli: &Cli) -> Result<()> {
             Ok(())
         }
         Some(Command::Doctor { json, fix: None }) => {
-            doctor::run(config(), cli.config.as_deref(), *json)
+            doctor::run(load(), cli.config.as_deref(), *json)
         }
         Some(Command::Settings) => settings::open(),
         Some(Command::Overlay { from }) => overlay_from(&config()?, from),

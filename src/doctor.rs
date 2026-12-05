@@ -29,6 +29,10 @@ enum Mark {
     Fail,
 }
 
+/// The config's checks, under the name the settings window shows them by,
+/// with a button that opens the file.
+const SETTINGS_FILE: &str = "settings file";
+
 /// One line of the report.
 #[derive(Serialize)]
 struct Check {
@@ -96,11 +100,19 @@ pub fn run(config: Result<Config>, explicit: Option<&Path>, json: bool) -> Resul
                 Some(path) if path.exists() => format!("{} reads fine", path.display()),
                 _ => "no file: the defaults".into(),
             };
-            checks.push(Check::new(Mark::Ok, "config", detail));
+            checks.push(Check::new(Mark::Ok, SETTINGS_FILE, detail));
+            for skipped in &config.skipped {
+                checks.push(Check::new(Mark::Warn, SETTINGS_FILE, skipped));
+            }
             Some(config)
         }
         Err(e) => {
-            checks.push(Check::new(Mark::Fail, "config", format!("{e:#}")));
+            // "config <path>: line 21: ..." loses its path: the window
+            // shows the file's path already, and the line is what helps.
+            let mut chain = e.chain().map(ToString::to_string).peekable();
+            chain.next_if(|outer| outer.starts_with("config "));
+            let detail = chain.collect::<Vec<_>>().join(": ");
+            checks.push(Check::new(Mark::Fail, SETTINGS_FILE, detail));
             None
         }
     };
