@@ -174,38 +174,6 @@ impl Position {
 /// The farthest `[hints] offset` moves a tag, either way, in px.
 const OFFSET: i32 = 500;
 
-/// The direction from a gradient's first colour to its second. A drawing
-/// primitive: the defaults use two, the renderer's tests every one.
-#[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
-#[allow(dead_code)]
-pub enum Direction {
-    Left,
-    #[default]
-    Right,
-    Top,
-    Bottom,
-    TopLeft,
-    TopRight,
-    BottomLeft,
-    BottomRight,
-}
-
-impl Direction {
-    /// Start and end in fractions of the gradient's width and height.
-    pub const fn ends(self) -> ((f32, f32), (f32, f32)) {
-        match self {
-            Self::Left => ((1.0, 0.0), (0.0, 0.0)),
-            Self::Right => ((0.0, 0.0), (1.0, 0.0)),
-            Self::Top => ((0.0, 1.0), (0.0, 0.0)),
-            Self::Bottom => ((0.0, 0.0), (0.0, 1.0)),
-            Self::TopLeft => ((1.0, 1.0), (0.0, 0.0)),
-            Self::TopRight => ((0.0, 1.0), (1.0, 0.0)),
-            Self::BottomLeft => ((1.0, 0.0), (0.0, 1.0)),
-            Self::BottomRight => ((0.0, 0.0), (1.0, 1.0)),
-        }
-    }
-}
-
 /// The `[hints]` table. `#[serde(default)]` fills every missing field from
 /// `Style::default()`, and `deny_unknown_fields` rejects `colour = ...`.
 #[derive(Debug, Clone, PartialEq)]
@@ -215,18 +183,12 @@ pub struct Style {
     /// Text size in px.
     pub size: f32,
     pub text: Color,
-    /// A second colour enables a gradient on hint letters.
-    pub text_end: Option<Color>,
-    pub text_direction: Direction,
     /// Letters already typed, a placeholder.
     pub dimmed: Color,
     /// An armed verb: its key in front of a tag's letters, its name or
     /// `drop` in the input box.
     pub verb: Color,
     pub background: Color,
-    /// A second colour enables a gradient on hint backgrounds.
-    pub background_end: Option<Color>,
-    pub background_direction: Direction,
     pub border: Color,
     /// A soft shadow below the box; zero alpha disables it.
     pub shadow: Color,
@@ -295,13 +257,9 @@ impl Default for Style {
             size: 11.0,
             // The colours below come from `HINT`, through `tinted`.
             text: INK,
-            text_end: None,
-            text_direction: Direction::default(),
             dimmed: INK.alpha(0x66),
             verb: Color::rgba(0x9a, 0x34, 0x12, 0xff),
             background: HINT,
-            background_end: None,
-            background_direction: Direction::Bottom,
             border: HINT,
             // Close and dark: it lifts a tag off a light app and a dark one.
             shadow: Color::rgba(0, 0, 0, 0x55),
@@ -342,7 +300,6 @@ impl Style {
         };
         Self {
             background: accent,
-            background_end: None,
             border: edge,
             text: ink,
             dimmed: ink.alpha(0x66),
@@ -500,8 +457,6 @@ impl Info {
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Mark {
     pub background: Color,
-    pub background_end: Option<Color>,
-    pub background_direction: Direction,
     pub border: Color,
     pub border_width: f32,
     pub radius: f32,
@@ -527,8 +482,6 @@ impl Marks {
     pub const fn tinted(accent: Color, radius: f32, mark: StartMark) -> Self {
         let all = Mark {
             background: accent.alpha(0x4d),
-            background_end: None,
-            background_direction: Direction::Right,
             border: accent.alpha(0),
             border_width: 0.0,
             radius,
@@ -634,7 +587,6 @@ mod tests {
         let accent = Color::rgba(0xff, 0xee, 0x88, 0xff);
         let light = Style::default().tinted(accent);
         assert_eq!(light.background, accent, "flat");
-        assert_eq!(light.background_end, None, "no gradient");
         assert_eq!(
             light.border,
             Color::rgba(0, 0, 0, 0x40),

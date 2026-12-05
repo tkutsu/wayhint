@@ -22,8 +22,8 @@ use std::{
 
 use anyhow::Result;
 use tiny_skia::{
-    BlendMode, FillRule, GradientStop, IntRect, LinearGradient, Mask, Paint, Path, PathBuilder,
-    Pixmap, PixmapPaint, PremultipliedColorU8, Rect, SpreadMode, Stroke, Transform,
+    BlendMode, FillRule, IntRect, Mask, Paint, Path, PathBuilder, Pixmap, PixmapPaint,
+    PremultipliedColorU8, Rect, Stroke, Transform,
 };
 
 use crate::{
@@ -32,7 +32,7 @@ use crate::{
     placement::{self, Label},
     space::Space,
     status::{Message, Mode, Status},
-    style::{Color, Direction, Info, Mark, Marks, Notice, Position, StartMark, Style},
+    style::{Color, Info, Mark, Marks, Notice, Position, StartMark, Style},
 };
 
 /// Gap kept between a tag and the monitor's edge, in px.
@@ -829,10 +829,10 @@ impl Painter {
             pixmap.height() as f32 / self.scale,
         );
         for &letter in &frame.starts {
-            self.paint_start(pixmap, letter, scaled, area);
+            self.paint_start(pixmap, letter, scaled);
         }
         for highlight in &frame.highlights {
-            self.paint_highlight(pixmap, *highlight, scaled, area);
+            self.paint_highlight(pixmap, *highlight, scaled);
         }
         let arranged = self.arrange(frame, area);
         let tags = &arranged;
@@ -887,7 +887,7 @@ impl Painter {
             let size = self.messages.size_of(&rows);
             if let Some(rect) = input_spot(frame, &self.messages.style, size, None, area) {
                 let rect = self.shaken(rect);
-                self.messages.draw(pixmap, rect, &rows, false, None);
+                self.messages.draw(pixmap, rect, &rows, None);
             }
             return;
         }
@@ -900,7 +900,7 @@ impl Painter {
         };
         if let Some(size) = message {
             let rect = beside(input, size, area);
-            self.messages.draw(pixmap, rect, messages, false, None);
+            self.messages.draw(pixmap, rect, messages, None);
         }
     }
 
@@ -937,7 +937,7 @@ impl Painter {
         let spot = input_spot(frame, style, size, message, area)?;
         let rect = self.shaken(spot);
         let (left, top) = (rect.left() + pad_x, rect.top() + pad_y);
-        self.input.draw(pixmap, rect, &[], false, None);
+        self.input.draw(pixmap, rect, &[], None);
         self.paint_dot(
             pixmap,
             (left, top + self.input.line_height / 2.0),
@@ -949,14 +949,14 @@ impl Painter {
             .map(|row| self.input.scrolled(row, room))
             .collect();
         self.input
-            .draw_rows(pixmap, (left + DOT + DOT_GAP, top), &shown, None);
+            .draw_rows(pixmap, (left + DOT + DOT_GAP, top), &shown);
         let middle = top + self.input.line_height / 2.0;
         if let Some(mark) = missed {
             self.paint_missed(pixmap, (rect.right() - pad_x - mark, middle), mark);
         } else if let Some(count) = count {
             let row = self.input.row(&count, 0, count.chars().count());
             let x = rect.right() - pad_x - count_width;
-            self.input.draw_rows(pixmap, (x, top), &[row], None);
+            self.input.draw_rows(pixmap, (x, top), &[row]);
         }
         Some(spot)
     }
@@ -1111,20 +1111,14 @@ impl Painter {
 
     /// One line of a match: its box grown by the mark's padding, filled
     /// and bordered as a tag is, with no letters.
-    fn paint_highlight(
-        &self,
-        pixmap: &mut Pixmap,
-        highlight: Highlight,
-        scaled: Transform,
-        area: (f32, f32),
-    ) {
+    fn paint_highlight(&self, pixmap: &mut Pixmap, highlight: Highlight, scaled: Transform) {
         let mark = if highlight.current {
             self.marks.current
         } else {
             self.marks.all
         };
         if let Some(rect) = padded(highlight.rect, mark.padding) {
-            paint_box(pixmap, rect, &mark, scaled, area);
+            paint_box(pixmap, rect, &mark, scaled);
         }
     }
 
@@ -1132,13 +1126,7 @@ impl Painter {
     /// line along the bottom of its box, a translucent box over it, or a dot
     /// centred on its box's bottom edge.
     #[allow(clippy::cast_precision_loss)] // screen coordinates are far below 2^24
-    fn paint_start(
-        &self,
-        pixmap: &mut Pixmap,
-        letter: BoxRect,
-        scaled: Transform,
-        area: (f32, f32),
-    ) {
+    fn paint_start(&self, pixmap: &mut Pixmap, letter: BoxRect, scaled: Transform) {
         let starts = self.marks.starts;
         let (rect, mark) = match starts.mark {
             StartMark::Off => return,
@@ -1172,7 +1160,7 @@ impl Painter {
             }
         };
         if let Some(rect) = rect {
-            paint_box(pixmap, rect, &mark, scaled, area);
+            paint_box(pixmap, rect, &mark, scaled);
         }
     }
 }
@@ -1327,76 +1315,38 @@ impl TextPainter {
         let size = self.size_of(std::slice::from_ref(&row));
         if let Some(rect) = place(tag.at, tag.position, size, area) {
             let (rect, toward) = shift_tag(rect, self.style.radius, toward);
-            self.draw(pixmap, rect, &[row], true, toward);
+            self.draw(pixmap, rect, &[row], toward);
         }
     }
 
     /// The box at `rect` (logical px) and its rows, each on a baseline
     /// `ascent` below the row's top. Each column starts past the widest cell of the one
     /// before.
-    fn draw(
-        &mut self,
-        pixmap: &mut Pixmap,
-        rect: Rect,
-        rows: &[Row],
-        gradients: bool,
-        toward: Option<(f32, f32)>,
-    ) {
+    fn draw(&mut self, pixmap: &mut Pixmap, rect: Rect, rows: &[Row], toward: Option<(f32, f32)>) {
         let s = self.scale;
         let scaled = Transform::from_scale(s, s);
         let style = &self.style;
-        // A gradient spans its own box.
-        let bounds = rect;
-        let background = gradient_in(
-            style.background,
-            style.background_end.filter(|_| gradients),
-            style.background_direction,
-            bounds,
-        );
-        let text = style.text_end.filter(|_| gradients).map(|end| {
-            let mut paint = gradient_in(style.text, Some(end), style.text_direction, bounds);
-            paint.shader.transform(scaled);
-            paint
-        });
         paint_shadow(pixmap, rect, style, scaled);
         let pointer =
             toward.and_then(|to| Pointer::new(rect, style.radius, to, style.arrow.length));
         if let Some(pointer) = pointer {
-            paint_bubble(pixmap, rect, style, &pointer, scaled, &background);
+            paint_bubble(pixmap, rect, style, &pointer, scaled);
         } else {
-            paint_box_fill(
-                pixmap,
-                rect,
-                &Mark {
-                    background: style.background,
-                    background_end: None,
-                    background_direction: style.background_direction,
-                    border: style.border,
-                    border_width: style.border_width,
-                    radius: style.radius,
-                    padding: style.padding,
-                },
-                scaled,
-                &background,
-            );
+            let look = Mark {
+                background: style.background,
+                border: style.border,
+                border_width: style.border_width,
+                radius: style.radius,
+                padding: style.padding,
+            };
+            paint_box(pixmap, rect, &look, scaled);
         }
         let [pad_y, pad_x] = style.padding;
-        self.draw_rows(
-            pixmap,
-            (rect.left() + pad_x, rect.top() + pad_y),
-            rows,
-            text.as_ref(),
-        );
+        self.draw_rows(pixmap, (rect.left() + pad_x, rect.top() + pad_y), rows);
     }
 
     /// Draw rows without a background so a box can contain multiple text sizes.
-    fn draw_rows(
-        &mut self,
-        pixmap: &mut Pixmap,
-        (left, mut top): (f32, f32),
-        rows: &[Row],
-        text: Option<&Paint<'_>>,
-    ) {
+    fn draw_rows(&mut self, pixmap: &mut Pixmap, (left, mut top): (f32, f32), rows: &[Row]) {
         let (verb, dimmed) = (self.style.verb, self.style.dimmed);
         let faint = dimmed.alpha(dimmed.a / 2);
         let (columns, gap) = (self.columns(rows), self.gap());
@@ -1416,16 +1366,16 @@ impl TextPainter {
                     pen += columns[0] - self.width(cell);
                 }
                 for letter in cell.chars() {
-                    let (color, gradient) = if index < row.verb {
-                        (verb, None)
+                    let color = if index < row.verb {
+                        verb
                     } else if row.faint.is_some_and(|from| index >= from) {
-                        (faint, None)
+                        faint
                     } else if index < row.dimmed || row.keys && (i > 0 || note) {
-                        (dimmed, None)
+                        dimmed
                     } else {
-                        (row.color, text)
+                        row.color
                     };
-                    pen += self.letter(pixmap, (pen, baseline), letter, color, gradient);
+                    pen += self.letter(pixmap, (pen, baseline), letter, color);
                     index += 1;
                 }
                 // The tab counts as a character.
@@ -1444,16 +1394,10 @@ impl TextPainter {
         (pen, baseline): (f32, f32),
         letter: char,
         color: Color,
-        gradient: Option<&Paint<'_>>,
     ) -> f32 {
         let s = self.scale;
         let advance = self.advance(letter);
-        // Gradient glyphs cache only opaque coverage; their screen position
-        // changes the paint, never the glyph cache key.
-        let glyph = self.glyph(
-            letter,
-            gradient.map_or(color, |_| Color::rgba(255, 255, 255, 255)),
-        );
+        let glyph = self.glyph(letter, color);
         let m = glyph.metrics;
         if let Some(ink) = &glyph.pixmap {
             // fontdue measures `ymin` up from the baseline to the glyph's
@@ -1463,24 +1407,10 @@ impl TextPainter {
                 (pen * s + m.xmin as f32).round() as i32,
                 (baseline * s - m.ymin as f32 - m.height as f32).round() as i32,
             );
-            let tinted = gradient.map(|paint| {
-                let mut tinted = ink.clone();
-                let mut paint = paint.clone();
-                paint.blend_mode = BlendMode::SourceIn;
-                #[allow(clippy::cast_precision_loss)] // buffer coordinates are far below 2^24
-                paint
-                    .shader
-                    .transform(Transform::from_translate(-x as f32, -y as f32));
-                #[allow(clippy::cast_precision_loss)] // glyph sizes are far below 2^24
-                let rect = Rect::from_xywh(0.0, 0.0, tinted.width() as f32, tinted.height() as f32)
-                    .unwrap();
-                tinted.fill_rect(rect, &paint, Transform::identity(), None);
-                tinted
-            });
             pixmap.draw_pixmap(
                 x,
                 y,
-                tinted.as_ref().unwrap_or(ink).as_ref(),
+                ink.as_ref(),
                 &PixmapPaint::default(),
                 Transform::identity(),
                 None,
@@ -1676,14 +1606,32 @@ fn whole_px(rect: Rect) -> BoxRect {
 /// stroked half a width inside, so the whole line stays within the box.
 /// Its padding is the caller's business. `rect` is in logical px, which
 /// `transform` takes to the buffer's.
-fn paint_box(pixmap: &mut Pixmap, rect: Rect, look: &Mark, transform: Transform, area: (f32, f32)) {
-    let fill = gradient(
-        look.background,
-        look.background_end,
-        look.background_direction,
-        area,
-    );
-    paint_box_fill(pixmap, rect, look, transform, &fill);
+fn paint_box(pixmap: &mut Pixmap, rect: Rect, look: &Mark, transform: Transform) {
+    let inset = look.border_width / 2.0;
+    if let Some(path) = rounded_rect(rect, look.radius) {
+        pixmap.fill_path(
+            &path,
+            &paint(look.background),
+            FillRule::Winding,
+            transform,
+            None,
+        );
+    }
+    if look.border_width > 0.0
+        && let Some(inner) = Rect::from_ltrb(
+            rect.left() + inset,
+            rect.top() + inset,
+            rect.right() - inset,
+            rect.bottom() - inset,
+        )
+        && let Some(path) = rounded_rect(inner, (look.radius - inset).max(0.0))
+    {
+        let stroke = Stroke {
+            width: look.border_width,
+            ..Stroke::default()
+        };
+        pixmap.stroke_path(&path, &paint(look.border), &stroke, transform, None);
+    }
 }
 
 /// Draw the configured shadow outside the box, keeping translucent fills uniform.
@@ -1749,37 +1697,6 @@ fn paint_shadow(pixmap: &mut Pixmap, rect: Rect, style: &Style, transform: Trans
         Transform::identity(),
         None,
     );
-}
-
-/// Fill a box with a solid colour or gradient, keeping its border solid.
-fn paint_box_fill(
-    pixmap: &mut Pixmap,
-    rect: Rect,
-    look: &Mark,
-    transform: Transform,
-    fill: &Paint<'_>,
-) {
-    let inset = look.border_width / 2.0;
-    if let Some(path) = rounded_rect(rect, look.radius) {
-        pixmap.fill_path(&path, fill, FillRule::Winding, transform, None);
-    }
-    if look.border_width > 0.0
-        && let Some(inner) = Rect::from_ltrb(
-            rect.left() + inset,
-            rect.top() + inset,
-            rect.right() - inset,
-            rect.bottom() - inset,
-        )
-        && let Some(path) = rounded_rect(inner, (look.radius - inset).max(0.0))
-    {
-        let stroke = Stroke {
-            width: look.border_width,
-            ..Stroke::default()
-        };
-        let mut border = paint(look.border);
-        border.anti_alias = fill.anti_alias;
-        pixmap.stroke_path(&path, &border, &stroke, transform, None);
-    }
 }
 
 /// A point as tiny-skia coordinates: the centre of its pixel, not the
@@ -1918,7 +1835,6 @@ fn paint_bubble(
     style: &Style,
     pointer: &Pointer,
     transform: Transform,
-    fill: &Paint<'_>,
 ) {
     let Some(shape) = bubble_path(rect, style.radius, Some(pointer)) else {
         return;
@@ -1949,9 +1865,12 @@ fn paint_bubble(
     let mut mask = Mask::new(area.width(), area.height()).unwrap();
     mask.fill_path(&shape, FillRule::Winding, true, transform);
     let bounds = Rect::from_xywh(0.0, 0.0, area.width() as f32, area.height() as f32).unwrap();
-    let mut background = fill.clone();
-    background.shader.transform(transform);
-    layer.fill_rect(bounds, &background, Transform::identity(), None);
+    layer.fill_rect(
+        bounds,
+        &paint(style.background),
+        Transform::identity(),
+        None,
+    );
     let body = rect.transform(transform).unwrap();
     if let Some(color) = style.arrow.color {
         let mut outside = Mask::new(area.width(), area.height()).unwrap();
@@ -2155,55 +2074,6 @@ fn paint(color: Color) -> Paint<'static> {
     paint
 }
 
-/// One gradient over the monitor in logical px; drawing shapes clips its visibility.
-fn gradient(
-    start: Color,
-    end: Option<Color>,
-    direction: Direction,
-    (w, h): (f32, f32),
-) -> Paint<'static> {
-    gradient_in(
-        start,
-        end,
-        direction,
-        Rect::from_xywh(0.0, 0.0, w, h).unwrap(),
-    )
-}
-
-/// A gradient anchored to a monitor or a placed hint's box, in logical pixels.
-fn gradient_in(
-    start: Color,
-    end: Option<Color>,
-    direction: Direction,
-    bounds: Rect,
-) -> Paint<'static> {
-    let Some(end) = end else {
-        return paint(start);
-    };
-    let ((x0, y0), (x1, y1)) = direction.ends();
-    let color = |c: Color| tiny_skia::Color::from_rgba8(c.r, c.g, c.b, c.a);
-    let shader = LinearGradient::new(
-        tiny_skia::Point::from_xy(
-            bounds.x() + x0 * bounds.width(),
-            bounds.y() + y0 * bounds.height(),
-        ),
-        tiny_skia::Point::from_xy(
-            bounds.x() + x1 * bounds.width(),
-            bounds.y() + y1 * bounds.height(),
-        ),
-        vec![
-            GradientStop::new(0.0, color(start)),
-            GradientStop::new(1.0, color(end)),
-        ],
-        SpreadMode::Pad,
-        Transform::identity(),
-    );
-    Paint {
-        shader: shader.unwrap_or_else(|| paint(start).shader),
-        ..Paint::default()
-    }
-}
-
 /// A glyph's coverage map as a pixmap in `color`. Pixmaps store
 /// premultiplied colour (each channel already multiplied by alpha), which is
 /// what makes blending a single multiply-add.
@@ -2244,7 +2114,7 @@ mod tests {
     use super::*;
     use crate::style::Notice;
 
-    fn gradient_tag(x: i32, y: i32, text: &str) -> Tag {
+    fn plain_tag(x: i32, y: i32, text: &str) -> Tag {
         Tag {
             at: Point::new(x, y),
             position: Position::TopLeft,
@@ -2263,8 +2133,6 @@ mod tests {
         let tags = Style {
             size: 8.0,
             text: Color::rgba(0xff, 0, 0, 0xff),
-            text_end: Some(Color::rgba(0, 0, 0xff, 0xff)),
-            background_end: Some(Color::rgba(0xff, 0xff, 0xff, 0xff)),
             ..Style::default()
         };
         let mut marks = Marks::new(&tags);
@@ -2616,7 +2484,6 @@ mod tests {
         let mut style = Style {
             text: Color::rgba(240, 20, 30, 255),
             background: Color::rgba(30, 30, 30, 255),
-            background_end: None,
             shadow: Color::rgba(0, 0, 0, 0),
             radius: 0.0,
             border_width: 0.0,
@@ -2749,7 +2616,7 @@ mod tests {
             let mut pixmap = Pixmap::new(320, 240).unwrap();
             let rect = Rect::from_xywh(30.0, 30.0, 80.0, 40.0).unwrap();
             let mut text = TextPainter::new(style, scale).unwrap();
-            text.draw(&mut pixmap, rect, &[], false, None);
+            text.draw(&mut pixmap, rect, &[], None);
             let x = (70.0 * scale).round() as u32;
             for y in [31.5, 33.0, 50.0, 67.0] {
                 let y = (y * scale).round() as u32;
@@ -3233,7 +3100,7 @@ mod tests {
             .into_iter()
             .enumerate()
         {
-            let mut tag = gradient_tag(x, y, "CH");
+            let mut tag = plain_tag(x, y, "CH");
             let rect = whole_px(
                 place(
                     tag.at,
@@ -3311,7 +3178,6 @@ mod tests {
             size: 11.0,
             padding: [1.0, 3.0],
             background: Color::rgba(255, 255, 255, 255),
-            background_end: None,
             border: Color::rgba(0, 0, 0, 255),
             shadow: Color::rgba(0, 0, 0, 0),
             ..Style::default()
@@ -3325,7 +3191,7 @@ mod tests {
                 map.fill(tiny_skia::Color::TRANSPARENT);
                 painter.paint_tag(
                     &mut map,
-                    &gradient_tag(35, 35, "T"),
+                    &plain_tag(35, 35, "T"),
                     (80.0, 80.0),
                     Some(target),
                 );
@@ -3368,7 +3234,7 @@ mod tests {
             let label = ["T", "I", "N", "C", "S", "U"][(step / 12) as usize];
             painter.paint_tag(
                 &mut map,
-                &gradient_tag(at.x, at.y, label),
+                &plain_tag(at.x, at.y, label),
                 (480.0, 240.0),
                 Some(target),
             );
@@ -3394,12 +3260,7 @@ mod tests {
                 Some((30.5, 70.5)),
             ] {
                 map.fill(tiny_skia::Color::TRANSPARENT);
-                painter.paint_tag(
-                    &mut map,
-                    &gradient_tag(20, 20, "   "),
-                    (100.0, 80.0),
-                    toward,
-                );
+                painter.paint_tag(&mut map, &plain_tag(20, 20, "   "), (100.0, 80.0), toward);
                 assert!(map.pixels().iter().any(|p| p.alpha() == 255));
                 assert!(
                     map.pixels().iter().any(|p| matches!(p.alpha(), 1..=254)),
@@ -3421,7 +3282,6 @@ mod tests {
     fn antialiased_hint_coverage_preserves_configured_transparency() {
         let mut style = Style {
             background: Color::rgba(255, 255, 194, 128),
-            background_end: None,
             border: Color::rgba(0, 0, 0, 128),
             shadow: Color::rgba(0, 0, 0, 0),
             ..Style::default()
@@ -3436,7 +3296,7 @@ mod tests {
                     let mut map = Pixmap::new(200, 160).unwrap();
                     painter.paint_tag(
                         &mut map,
-                        &gradient_tag(20, 20, "   "),
+                        &plain_tag(20, 20, "   "),
                         (100.0, 80.0),
                         Some((0.5, 25.5)),
                     );
@@ -3829,7 +3689,7 @@ mod collision_tests {
                     Pixmap::new((area.0 * scale) as u32, (area.1 * scale) as u32).unwrap();
                 let mut shifted = original.clone();
                 let row = painter.row(&tag.text, tag.verb, tag.typed);
-                painter.draw(&mut original, rect, &[row], true, Some(to));
+                painter.draw(&mut original, rect, &[row], Some(to));
                 painter.paint_tag(&mut shifted, &tag, area, Some(to));
                 let (dx, dy) = (
                     (f32::from(dx) * scale) as i32,
