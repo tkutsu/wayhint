@@ -19,13 +19,14 @@ use serde::Serialize;
 
 use crate::{
     config,
-    desktop::{BusApps, Window},
+    desktop::{BusApps, Compositor, Window},
 };
 
 /// Where a setting lives.
 #[derive(Debug, Clone, Copy)]
 enum Place {
-    /// A variable in Hyprland's environment, from its config.
+    /// A variable in the compositor's environment: Hyprland's config, or
+    /// `~/.config/environment.d` for Sway, which has no command for one.
     Env(&'static str),
     /// `--force-renderer-accessibility` in a flags file under `~/.config`,
     /// which Arch's launchers read.
@@ -77,6 +78,9 @@ const NEEDS: [Need; 5] = [
 ];
 
 const FLAG: &str = "--force-renderer-accessibility";
+/// Where a variable for Sway goes: systemd reads it at login.
+const ENV_D: &str = "environment.d/wayhint.conf";
+const ENV_HEADING: &str = "For wayhint: apps share their controls";
 const LISTEN_ON: &str = "listen_on unix:${XDG_RUNTIME_DIR}/kitty-{kitty_pid}.sock";
 
 /// A setting as this desktop has it.
@@ -98,11 +102,11 @@ pub fn settings() -> Vec<Setting> {
         .filter(|n| n.program.is_none_or(installed))
         .map(|n| {
             let (file, done) = match n.place {
-                Place::Env(name) => {
-                    let found = hypr_files().into_iter().find(|f| sets_env(&read(f), name));
-                    let done = found.is_some();
-                    (found.or_else(|| env_file().ok()), done)
-                }
+                Place::Env(name) => match env_set(name) {
+                    Some(EnvFrom::File(file)) => (Some(file), true),
+                    Some(EnvFrom::Sway) => (None, true),
+                    None => (env_file().ok(), false),
+                },
                 Place::Flag(name) => {
                     let file = config_file(name);
                     let done = file.as_deref().is_some_and(|f| has_flag(&read(f)));
@@ -129,7 +133,7 @@ pub fn settings() -> Vec<Setting> {
 
 fn need(place: Place) -> String {
     match place {
-        Place::Env(name) => format!("{name}=1 in Hyprland's environment"),
+        Place::Env(name) => format!("{name}=1 in {}'s environment", compositor()),
         Place::Flag(file) => format!("{FLAG} in ~/.config/{file}"),
         Place::Kitty => "remote control in kitty.conf, which text mode reads kitty through".into(),
     }
@@ -143,20 +147,28 @@ pub fn fix(id: &str) -> Result<String> {
     };
     let (file, added) = match n.place {
         Place::Env(name) => {
-            if let Some(f) = hypr_files().into_iter().find(|f| sets_env(&read(f), name)) {
-                return Ok(format!("{} already sets {name}", f.display()));
+            match env_set(name) {
+                Some(EnvFrom::File(f)) => {
+                    return Ok(format!("{} already sets {name}", f.display()));
+                }
+                Some(EnvFrom::Sway) => return Ok(format!("Sway already has {name}")),
+                None => {}
             }
             let file = env_file()?;
             let text = read(&file);
             let line = if is_lua(&file) {
                 format!("hl.env(\"{name}\", \"1\")")
+            } else if sway() {
+                format!("{name}=1")
             } else {
                 format!("env = {name},1")
             };
             let comment = if is_lua(&file) { "--" } else { "#" };
-            let heading = format!("{comment} For wayhint: apps share their controls");
+            let heading = format!("{comment} {ENV_HEADING}");
             let block = if text.contains(&heading) {
                 line
+            } else if text.is_empty() {
+                format!("{heading}\n{line}")
             } else {
                 format!("\n{heading}\n{line}")
             };
@@ -185,6 +197,10 @@ pub fn fix(id: &str) -> Result<String> {
     append(&file, &added)?;
     let mut said = format!("Added to {}:\n{}", file.display(), added.trim_start());
     said.push_str(match n.place {
+        Place::Env(_) if sway() => {
+            "\nLog out and back in to apply it: Sway gets it at login when a display manager \
+             or uwsm starts it. If you start Sway from a shell, set it there before `sway` instead."
+        }
         Place::Env(_) => {
             "\nApps opened after Hyprland reloads its config get it. \
                           Apps started from a launcher that was already running need a re-login."
@@ -368,9 +384,16 @@ fn nul_list(path: &str) -> Vec<String> {
 }
 
 /// Whether config `text` sets environment variable `name`: a live
-/// `hl.env("NAME", ...)` in Lua, or `env = NAME,...` in hyprlang.
+/// `hl.env("NAME", ...)` in Lua, `env = NAME,...` in hyprlang, or
+/// `NAME=...` in environment.d.
 fn sets_env(text: &str, name: &str) -> bool {
     text.lines().map(str::trim).any(|line| {
+        if line
+            .strip_prefix(name)
+            .is_some_and(|rest| rest.starts_with('='))
+        {
+            return true;
+        }
         if let Some(args) = line.strip_prefix("hl.env(") {
             let args = args.trim_start();
             return args.starts_with(&format!("\"{name}\""))
@@ -431,8 +454,54 @@ fn hypr_files() -> Vec<PathBuf> {
     files
 }
 
+/// What sets a variable for the apps the compositor starts.
+enum EnvFrom {
+    File(PathBuf),
+    /// Sway has it from elsewhere, a shell profile say. wayhint, which Sway
+    /// starts, has what Sway's apps get: Sway's own environment can't be
+    /// read, since its file capability makes it undumpable.
+    Sway,
+}
+
+/// What sets variable `name`, if anything does.
+fn env_set(name: &str) -> Option<EnvFrom> {
+    let files = if sway() { env_d_files() } else { hypr_files() };
+    if let Some(found) = files.into_iter().find(|f| sets_env(&read(f), name)) {
+        return Some(EnvFrom::File(found));
+    }
+    (sway() && std::env::var_os(name).is_some()).then_some(EnvFrom::Sway)
+}
+
+fn sway() -> bool {
+    Compositor::get().is_ok_and(|c| c == Compositor::Sway)
+}
+
+fn compositor() -> &'static str {
+    Compositor::get().map_or("Hyprland", Compositor::name)
+}
+
+/// The user's environment.d files, which systemd reads at login.
+fn env_d_files() -> Vec<PathBuf> {
+    let Some(dir) = config_file("environment.d") else {
+        return Vec::new();
+    };
+    let mut files: Vec<_> = fs::read_dir(dir)
+        .into_iter()
+        .flatten()
+        .flatten()
+        .map(|e| e.path())
+        .filter(|p| p.extension().is_some_and(|e| e == "conf"))
+        .collect();
+    files.sort();
+    files
+}
+
 /// Where a new variable goes: beside the others, else the main config.
+/// Sway's go in their own environment.d file.
 fn env_file() -> Result<PathBuf> {
+    if sway() {
+        return config_file(ENV_D).context("no config directory");
+    }
     let files = hypr_files();
     let beside = files.iter().find(|f| {
         read(f).lines().map(str::trim).any(|l| {
@@ -518,6 +587,10 @@ mod tests {
         let conf = "# env = A,1\nenv = QT_LINUX_ACCESSIBILITY_ALWAYS_ON, 1";
         assert!(sets_env(conf, "QT_LINUX_ACCESSIBILITY_ALWAYS_ON"));
         assert!(!sets_env(conf, "A"));
+        let env_d = "# A=1\nACCESSIBILITY_ENABLED=1";
+        assert!(sets_env(env_d, "ACCESSIBILITY_ENABLED"));
+        assert!(!sets_env(env_d, "A"), "a comment");
+        assert!(!sets_env(env_d, "ACCESSIBILITY"), "a prefix of the name");
     }
 
     #[test]

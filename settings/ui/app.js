@@ -420,7 +420,8 @@ function a11yPane(s) {
   const appRows = apps.map(a => `<div class="row"><div class="lab">${esc(appName(a.class))}${a.count > 1 ? ` <span style="color:var(--ink2)">×${a.count}</span>` : ''}<small>${esc(a.toolkit)} · ${esc(a.detail)}</small></div><div class="ctl">${verdict(a.state, a.fix)}</div></div>`);
   const settingRows = doctor.settings.map(t => `<div class="row"><div class="lab">${esc(t.title)}<small>${esc(t.need)}${t.done && t.file && !t.need.includes(t.file.split('/').pop()) ? ' · ' + esc(home(t.file)) : ''}</small></div><div class="ctl">${t.done ? '<span class="st reads">On</span>' : `<button class="btn pri" data-fix="${esc(t.id)}" data-tip="Adds ${esc(t.need)} for you.">Fix</button>`}</div></div>`);
   // The settings file's rows open it: the line they name is where to look.
-  const problems = doctor.checks.filter(c => c.mark !== 'ok').map(c => {
+  // A compositor that can't picture windows is in the summary already.
+  const problems = doctor.checks.filter(c => c.mark !== 'ok' && !(blindPixels() && c.what === 'hyprland_toplevel_export_manager_v1')).map(c => {
     const fail = c.mark === 'fail';
     const open = c.what === 'settings file' ? '<button class="btn" data-edit>Open File</button>' : '';
     const what = c.what[0].toUpperCase() + c.what.slice(1);
