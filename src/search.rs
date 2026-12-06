@@ -19,6 +19,7 @@
 //!                 a capital or named verb key any time, or a symbol one
 //!                   before any text: armed; a leading symbol also
 //!                   matches literally, with the default action
+//!                 any other shifted letter: types nothing, shakes the box
 //!                 the settings key with nothing typed: leave, and open
 //!                   the settings window
 //!                 Enter: the armed verb (or the default) on the current match
@@ -515,6 +516,12 @@ fn keys(
         }
         // Backspace with nothing to take back shakes the box: no.
         if key.code == KeyCode::BACKSPACE && now.idle() {
+            overlay.shake()?;
+            continue;
+        }
+        // Shift is for actions: a shifted letter that names none types
+        // nothing. Caps Lock alone isn't Shift, and still searches.
+        if key.shift && action.is_none() && typed.is_some_and(char::is_alphabetic) {
             overlay.shake()?;
             continue;
         }
