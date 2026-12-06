@@ -516,6 +516,12 @@ impl Overlay {
         self.state.scroll_keys = keys;
     }
 
+    /// Whether a held drag puts its hand on what it drops on:
+    /// `[pointer] drag_hand`.
+    pub fn set_drag_hand(&mut self, on: bool) {
+        self.painter.drag_hand = on;
+    }
+
     /// Poll input between motion frames; releasing or changing arrows stops
     /// this movement, and pending exit events are left for the normal loop.
     pub fn motion(&mut self) -> impl FnMut() -> Result<bool> + '_ {
@@ -686,7 +692,7 @@ impl Overlay {
             starts: frame.starts.iter().map(|r| r.offset(shift)).collect(),
             status: frame.status.visible(self.visible),
             refresh: frame.refresh,
-            pointer: frame.pointer.map(to_local),
+            start: frame.start.map(to_local),
         };
         let current = local.highlights.iter().find(|h| h.current);
         self.pop.watch(

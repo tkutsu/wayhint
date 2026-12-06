@@ -402,6 +402,8 @@ struct FilePointer {
     restore_on_action: Option<bool>,
     restore_on_exit: Option<bool>,
     move_on_select: bool,
+    /// A held drag's hand on what it drops on.
+    drag_hand: Option<bool>,
     /// Px per arrow press. `u16`, so serde itself refuses a negative.
     #[serde(rename = "nudge_px")]
     nudge: Option<u16>,
@@ -537,6 +539,9 @@ pub struct Config {
     pub restore_on_exit: bool,
     /// Move to the current text match before acting: `[pointer] move_on_select`.
     pub move_on_select: bool,
+    /// A held drag's hand before each hint's letters and the current
+    /// match: `[pointer] drag_hand`.
+    pub drag_hand: bool,
     /// Px one arrow press moves the pointer: `[pointer] nudge_px`.
     pub nudge: i32,
     /// Wheel notches one scroll turns: `[pointer] scroll_steps`.
@@ -1261,6 +1266,7 @@ impl Config {
             restore_on_action: file.pointer.restore_on_action.unwrap_or(false),
             restore_on_exit: file.pointer.restore_on_exit.unwrap_or(false),
             move_on_select: file.pointer.move_on_select,
+            drag_hand: file.pointer.drag_hand.unwrap_or(true),
             nudge: nudge.into(),
             scroll,
             settle: Duration::from_millis(settle.into()),
@@ -1380,6 +1386,11 @@ impl Config {
             out,
             "move_on_select = {}   # move the cursor when the current text match changes; false moves only when acting",
             self.move_on_select
+        );
+        let _ = writeln!(
+            out,
+            "drag_hand = {}   # while a drag is held, a hand before each hint and the current match; at its start once the arrows aim",
+            self.drag_hand
         );
         let _ = writeln!(
             out,
