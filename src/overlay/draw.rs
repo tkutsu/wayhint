@@ -15,7 +15,7 @@
 //! The input box holds what's typed, and under it a message in its
 //! colour.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 
 use anyhow::Result;
 use tiny_skia::{
@@ -29,9 +29,8 @@ use crate::{
     overlay::{
         font, icon,
         motion::{SPOKES, Spin},
+        placement::{Placer, Side},
     },
-    placement::{self, Label},
-    space::Space,
     status::{Message, Mode, Status},
     style::{Color, Icon, Info, Mark, Marks, Notice, Position, StartMark, Style},
 };
@@ -144,20 +143,6 @@ pub struct Tag {
     pub kind: Kind,
 }
 
-type PlacementKey = (Point, Point, Option<crate::desktop::tree::ObjectId>);
-
-impl Tag {
-    /// The control whose edge automatic placement follows.
-    fn auto_control(&self) -> Option<BoxRect> {
-        self.control.filter(|_| self.position == Position::Auto)
-    }
-
-    /// Keep placement tied to its object as labels shorten or gain a verb.
-    fn placement_key(&self) -> Option<PlacementKey> {
-        self.target.map(|hit| (self.at, hit, self.object.clone()))
-    }
-}
-
 /// Which look a tag is drawn in.
 #[derive(Debug, Default, Clone, Copy, PartialEq, Eq)]
 pub enum Kind {
@@ -216,20 +201,8 @@ pub struct Painter {
     marks: Marks,
     /// Buffer px per logical px: the monitor's scale.
     scale: f32,
-    space: Option<Space>,
-    /// Each target surface and the area its labels may use.
-    regions: Vec<(BoxRect, BoxRect)>,
-    /// Every target's box: automatic hints limit coverage to `Style::max_cover`.
-    controls: Vec<BoxRect>,
-    /// How far each tag was moved off its own box, keyed by its object,
-    /// anchor and click point: a verb typed in front changes the text
-    /// and the box's size, never where the tag points.
-    placed: HashMap<PlacementKey, Point>,
-    /// Which side of its control each `Auto` tag took, with the same key
-    /// and for the same reason: a shorter tag must not hop to the left.
-    sides: HashMap<PlacementKey, Side>,
-    /// Shared placements stay anchored, including after filtering.
-    shared: HashSet<PlacementKey>,
+    /// Where the tags go, beside their targets and clear of each other.
+    pub(super) placer: Placer,
     /// How far the input box is moved sideways, in px, while it shakes.
     pub shake: f32,
     /// How opaque the tags and the input box are drawn: a held peek
@@ -311,152 +284,6 @@ impl Opacity {
     };
 }
 
-/// Where a `Position::Auto` tag goes by its control, tried in this order:
-/// left, below, above, right, centred along each edge, then centred inside.
-#[derive(Debug, Clone, Copy, PartialEq, Eq)]
-enum Side {
-    Left,
-    Below,
-    Above,
-    Right,
-    Center,
-}
-
-/// The gap between a tag's near edge and its target's edge, in px.
-const BESIDE: i32 = 3;
-
-/// Automatic placement limits coverage of neighbours, avoids earlier tags,
-/// and stays inside `bounds`, its window on the screen.
-struct Around<'a> {
-    controls: &'a [BoxRect],
-    tags: &'a [BoxRect],
-    bounds: BoxRect,
-    max_cover: u8,
-}
-
-impl Side {
-    const ORDER: [Self; 5] = [
-        Self::Left,
-        Self::Below,
-        Self::Above,
-        Self::Right,
-        Self::Center,
-    ];
-
-    /// The point by `control` this side's tag sits on, and which of the
-    /// tag's own points goes there.
-    const fn anchor(self, control: BoxRect) -> (Point, Position) {
-        let middle = control.center();
-        match self {
-            Self::Left => (Point::new(control.x - BESIDE, middle.y), Position::Right),
-            Self::Below => (
-                Point::new(middle.x, control.bottom() + BESIDE),
-                Position::Top,
-            ),
-            Self::Above => (Point::new(middle.x, control.y - BESIDE), Position::Bottom),
-            Self::Right => (
-                Point::new(control.right() + BESIDE, middle.y),
-                Position::Left,
-            ),
-            Self::Center => (middle, Position::Center),
-        }
-    }
-}
-
-impl Around<'_> {
-    /// Enclosing controls are containers, rather than neighbours to avoid.
-    fn clear(&self, rect: BoxRect, control: BoxRect) -> bool {
-        rect.intersect(self.bounds) == Some(rect)
-            && rect.intersect(control).is_none()
-            && self.controls.iter().all(|&other| {
-                other.intersect(control) == Some(control)
-                    || !placement::exceeds_cover(rect, other, self.max_cover)
-            })
-            && !self
-                .tags
-                .iter()
-                .any(|&other| placement::overlaps(rect, other, self.max_cover))
-    }
-}
-
-/// The space between `a` and the later `b` along a row, or a column if
-/// `vertical`; negative where they overlap.
-const fn gap(a: BoxRect, b: BoxRect, vertical: bool) -> i32 {
-    if vertical {
-        b.y - a.bottom()
-    } else {
-        b.x - a.right()
-    }
-}
-
-/// Aligned targets in line order, cut into runs of two or more where
-/// neighbours overlap by more than a few pixels or sit further apart than
-/// twice the larger one's longer side. Enclosing targets are containers,
-/// not members.
-fn line_runs(candidates: &[(usize, BoxRect)], vertical: bool) -> Vec<Vec<(usize, BoxRect)>> {
-    let size = |r: BoxRect| r.w.max(r.h);
-    let mut line: Vec<_> = candidates
-        .iter()
-        .copied()
-        .filter(|&(i, r)| {
-            !candidates
-                .iter()
-                .any(|&(j, other)| i != j && r != other && r.intersect(other) == Some(other))
-        })
-        .collect();
-    line.sort_unstable_by_key(|&(i, r)| {
-        if vertical {
-            (r.y, r.bottom(), i)
-        } else {
-            (r.x, r.right(), i)
-        }
-    });
-    let mut runs = vec![Vec::new()];
-    for member in line {
-        if let Some(&(_, last)) = runs.last().unwrap().last() {
-            let between = gap(last, member.1, vertical);
-            if between < -4 || between > 2 * size(last).max(size(member.1)) {
-                runs.push(Vec::new());
-            }
-        }
-        runs.last_mut().unwrap().push(member);
-    }
-    runs.retain(|run| run.len() >= 2);
-    runs
-}
-
-/// How close each member of `line` is to its nearest neighbour in it.
-fn nearest_gaps(line: &[(usize, BoxRect)], vertical: bool) -> Vec<i32> {
-    let between: Vec<_> = line
-        .windows(2)
-        .map(|pair| gap(pair[0].1, pair[1].1, vertical).max(0))
-        .collect();
-    (0..line.len())
-        .map(|k| {
-            let before = k.checked_sub(1).map(|k| between[k]);
-            before
-                .into_iter()
-                .chain(between.get(k).copied())
-                .min()
-                .unwrap()
-        })
-        .collect()
-}
-
-/// Layer surfaces can be thinner than a label; their labels may use the monitor.
-pub(super) fn label_region(
-    surface: BoxRect,
-    kind: crate::desktop::Kind,
-    screen: BoxRect,
-) -> (BoxRect, BoxRect) {
-    let labels = if matches!(kind, crate::desktop::Kind::Layer { .. }) {
-        screen
-    } else {
-        surface
-    };
-    (surface, labels)
-}
-
 impl Painter {
     /// The tags in `style`, text mode's marks in `marks`, the input box in
     /// `input` with its messages at `info`'s size, drawn at
@@ -479,12 +306,7 @@ impl Painter {
             messages: TextPainter::new(&messages, scale)?,
             marks: *marks,
             scale,
-            space: None,
-            regions: Vec::new(),
-            controls: Vec::new(),
-            placed: HashMap::new(),
-            sides: HashMap::new(),
-            shared: HashSet::new(),
+            placer: Placer::new(style),
             shake: 0.0,
             opacity: Opacity::FULL,
             entrance: Entrance::REST,
@@ -504,432 +326,18 @@ impl Painter {
         regions: Vec<(BoxRect, BoxRect)>,
         controls: Vec<BoxRect>,
     ) {
-        self.space = Some(Space::rectangles(area, obstacles));
-        self.regions = regions;
-        self.controls = controls;
-        self.placed.clear();
-        self.sides.clear();
-        self.shared.clear();
+        self.placer.set_space(area, obstacles, regions, controls);
     }
 
-    /// Rows and columns share an outward side. One control obstruction is
-    /// tolerated; hint collisions move the whole line to another side.
-    #[allow(clippy::cast_precision_loss, clippy::too_many_lines)]
-    fn line_sides(
-        &self,
-        frame: &Frame,
-        bounds: &[BoxRect],
-        controls: &[BoxRect],
-        area: (f32, f32),
-    ) -> Vec<Option<Side>> {
-        let eligible: Vec<_> = frame
-            .tags
-            .iter()
-            .enumerate()
-            .filter_map(|(i, tag)| tag.auto_control().map(|r| (i, r)))
-            .collect();
-        if eligible.iter().all(|&(i, _)| {
-            frame.tags[i]
-                .placement_key()
-                .is_some_and(|key| self.sides.contains_key(&key))
-        }) {
-            return vec![None; frame.tags.len()];
-        }
-        let mut runs = Vec::new();
-        // Match starts, centres or ends, allowing four logical pixels of jitter.
-        for vertical in [true, false] {
-            for alignment in 0..3 {
-                let cross = |r: BoxRect| {
-                    if vertical {
-                        r.x + r.w * alignment / 2
-                    } else {
-                        r.y + r.h * alignment / 2
-                    }
-                };
-                let mut ordered = eligible.clone();
-                ordered.sort_unstable_by_key(|&(i, r)| {
-                    let b = bounds[i];
-                    (b.x, b.y, b.w, b.h, cross(r), i)
-                });
-                let mut remaining = ordered.as_slice();
-                while let Some(&(first, anchor)) = remaining.first() {
-                    let end = remaining.partition_point(|&(i, r)| {
-                        bounds[i] == bounds[first] && cross(r) - cross(anchor) <= 4
-                    });
-                    runs.extend(
-                        line_runs(&remaining[..end], vertical)
-                            .into_iter()
-                            .map(|run| (vertical, run)),
-                    );
-                    remaining = &remaining[end..];
-                }
-            }
-        }
-        // A target aligned both ways leaves a line where it sits more than
-        // twice as far from a neighbour as in another (with four pixels of
-        // jitter): an icon touching its row stays out of a list it merely
-        // lines up with. Similar gaps leave the choice to line length.
-        let mut tightest = vec![i32::MAX; frame.tags.len()];
-        let gaps: Vec<_> = runs
-            .iter()
-            .map(|(vertical, run)| nearest_gaps(run, *vertical))
-            .collect();
-        for ((_, run), gaps) in runs.iter().zip(&gaps) {
-            for (&(i, _), &gap) in run.iter().zip(gaps) {
-                tightest[i] = tightest[i].min(gap);
-            }
-        }
-        let mut lines = Vec::new();
-        for ((vertical, run), gaps) in runs.into_iter().zip(gaps) {
-            let kept: Vec<_> = run
-                .into_iter()
-                .zip(gaps)
-                .filter(|&((i, _), gap)| gap <= 2 * tightest[i] + 4)
-                .map(|(member, _)| member)
-                .collect();
-            for line in line_runs(&kept, vertical) {
-                let centre = line
-                    .iter()
-                    .map(|&(_, r)| {
-                        if vertical {
-                            r.center().x as f32 / area.0
-                        } else {
-                            r.center().y as f32 / area.1
-                        }
-                    })
-                    .sum::<f32>()
-                    / line.len() as f32;
-                let mut preferred = match (vertical, centre <= 0.5) {
-                    (true, true) => Side::Left,
-                    (true, false) => Side::Right,
-                    (false, true) => Side::Above,
-                    (false, false) => Side::Below,
-                };
-                // A column's text (checkbox labels, say) wins over the screen
-                // edge: its hints go to the side with less text beside them.
-                if vertical {
-                    let other = if preferred == Side::Left {
-                        Side::Right
-                    } else {
-                        Side::Left
-                    };
-                    if self.inked(frame, &line, preferred, area)
-                        > self.inked(frame, &line, other, area)
-                    {
-                        preferred = other;
-                    }
-                }
-                lines.push((centre.min(1.0 - centre), line, preferred));
-            }
-        }
-        // Longer lines claim their members first, so a chance pair of
-        // aligned targets can't split a row; between equals, as in a grid,
-        // the line nearer a screen edge wins.
-        lines.sort_by(|a, b| b.1.len().cmp(&a.1.len()).then_with(|| a.0.total_cmp(&b.0)));
-        let mut sides = vec![None; frame.tags.len()];
-        let mut occupied = Vec::new();
-        for (_, line, preferred) in lines {
-            if line.iter().any(|&(i, _)| sides[i].is_some()) {
-                continue;
-            }
-            let side = std::iter::once(preferred)
-                // A header blocked above should stay a row below its controls.
-                .chain((preferred == Side::Above).then_some(Side::Below))
-                .chain(Side::ORDER)
-                .find(|&side| {
-                    side == Side::Center
-                        || line.iter().all(|&(i, control)| {
-                            let rect = self.side_rect(&frame.tags[i], control, side, area);
-                            let drawn = self.side_footprint(&frame.tags[i], control, side, area);
-                            rect.intersect(bounds[i]) == Some(rect)
-                                && drawn.intersect(bounds[i]) == Some(drawn)
-                                && occupied.iter().all(|&other| {
-                                    !placement::overlaps(drawn, other, self.tags.style.max_cover)
-                                })
-                        }) && line
-                            .iter()
-                            .filter(|&&(i, control)| {
-                                !Around {
-                                    controls,
-                                    tags: &[],
-                                    bounds: bounds[i],
-                                    max_cover: self.tags.style.max_cover,
-                                }
-                                .clear(self.side_rect(&frame.tags[i], control, side, area), control)
-                            })
-                            .take(2)
-                            .count()
-                            < 2
-                })
-                .unwrap();
-            for (i, control) in line {
-                sides[i] = Some(side);
-                occupied.push(self.side_footprint(&frame.tags[i], control, side, area));
-            }
-        }
-        sides
+    /// Where `frame`'s tags go, each measured in the tags' font.
+    pub(super) fn arrange(&mut self, frame: &Frame, area: (f32, f32)) -> Frame {
+        let sizes: Vec<_> = frame.tags.iter().map(|t| self.tag_size(&t.text)).collect();
+        self.placer.arrange(frame, &sizes, area)
     }
 
-    /// How many of `line`'s members show ink where `side` puts their tag,
-    /// leaving out the cell nearest the control: its own edge is ink too.
-    fn inked(
-        &self,
-        frame: &Frame,
-        line: &[(usize, BoxRect)],
-        side: Side,
-        area: (f32, f32),
-    ) -> usize {
-        let Some(space) = &self.space else {
-            return 0;
-        };
-        line.iter()
-            .filter(|&&(i, control)| {
-                let mut probe = self.side_rect(&frame.tags[i], control, side, area);
-                probe.w -= 4;
-                if side == Side::Right {
-                    probe.x += 4;
-                }
-                space.ink(probe) > 0
-            })
-            .count()
-    }
-
-    /// Shared rows reserve the bubble's rendered position, including its shift.
-    fn side_footprint(&self, tag: &Tag, control: BoxRect, side: Side, area: (f32, f32)) -> BoxRect {
-        let rect = padded(self.side_rect(tag, control, side, area), [0.0, 0.0]).unwrap();
-        let (rect, _) = shift_tag(rect, self.tags.style.radius, control_edge(rect, control));
-        let rect = rect.round_out().unwrap();
-        BoxRect::new(
-            rect.x(),
-            rect.y(),
-            i32::try_from(rect.width()).unwrap(),
-            i32::try_from(rect.height()).unwrap(),
-        )
-    }
-
-    /// The final candidate includes the configured offset before clearance is checked.
-    #[allow(clippy::cast_precision_loss)]
-    fn side_rect(&self, tag: &Tag, control: BoxRect, side: Side, area: (f32, f32)) -> BoxRect {
-        let (at, position) = side.anchor(control);
-        let [x, y] = self.tags.style.offset;
-        let at = at.offset(Point::new(x, y));
-        let dimensions @ (w, h) = self.tags.size(&tag.text);
-        if side == Side::Center {
-            return whole_px(place(at, position, dimensions, area).unwrap());
-        }
-        let (across, down) = position.halves();
-        // Check the requested side before monitor-edge clamping can hide it.
-        whole_px(
-            Rect::from_xywh(
-                (at.x as f32 - w * across as f32 / 2.0).round(),
-                (at.y as f32 - h * down as f32 / 2.0).round(),
-                w,
-                h,
-            )
-            .unwrap(),
-        )
-    }
-
-    #[allow(clippy::cast_possible_truncation)]
-    fn arrange(&mut self, frame: &Frame, area: (f32, f32)) -> Frame {
-        let screen = BoxRect::new(0, 0, area.0 as i32, area.1 as i32).inset(2);
-        // Where each tag may go: its target's window, on the screen.
-        let bounds: Vec<_> = frame
-            .tags
-            .iter()
-            .map(|tag| self.label_bounds(tag, screen))
-            .collect();
-        // Text mode's matches are controls too: tags keep off them.
-        let controls: Vec<_> = self
-            .controls
-            .iter()
-            .copied()
-            .chain(frame.highlights.iter().map(|h| h.rect))
-            .collect();
-        let sides = self.line_sides(frame, &bounds, &controls, area);
-        // Each tag's own spot, clear of the tags placed before it.
-        let mut originals = Vec::with_capacity(frame.tags.len());
-        let mut ordinary_originals = Vec::with_capacity(frame.tags.len());
-        for ((tag, &bounds), side) in frame.tags.iter().zip(&bounds).zip(sides) {
-            let rect = match tag.auto_control() {
-                Some(control) => {
-                    let around = Around {
-                        controls: &controls,
-                        tags: &ordinary_originals,
-                        bounds,
-                        max_cover: self.tags.style.max_cover,
-                    };
-                    self.beside(tag, control, side, &around, area)
-                }
-                None => {
-                    whole_px(place(tag.at, tag.position, self.tags.size(&tag.text), area).unwrap())
-                }
-            };
-            originals.push(rect);
-            if tag.kind != Kind::Window {
-                ordinary_originals.push(rect);
-            }
-        }
-        let labels: Vec<_> = frame
-            .tags
-            .iter()
-            .zip(&originals)
-            .zip(bounds.iter().copied())
-            .filter(|((tag, _), _)| tag.kind != Kind::Window)
-            .map(|((tag, &rect), bounds)| {
-                let moved = tag.placement_key().and_then(|key| self.placed.get(&key));
-                Label {
-                    rect: moved.map_or(rect, |&by| rect.offset(by)),
-                    target: tag.target,
-                    bounds,
-                    fixed: tag
-                        .placement_key()
-                        .is_some_and(|key| self.shared.contains(&key)),
-                }
-            })
-            .collect();
-        let space = self
-            .space
-            .get_or_insert_with(|| Space::rectangles(screen, &[]));
-        let mut ordinary =
-            placement::resolve(&labels, space, self.tags.style.max_cover).into_iter();
-        let mut boxes: Vec<_> = frame
-            .tags
-            .iter()
-            .map(|tag| {
-                if tag.kind == Kind::Window {
-                    BoxRect::default()
-                } else {
-                    ordinary.next().unwrap()
-                }
-            })
-            .collect();
-        self.window_boxes(frame, &originals, &bounds, &controls, &mut boxes);
-        let mut result = frame.clone();
-        for (i, ((tag, &original), rect)) in
-            frame.tags.iter().zip(&originals).zip(boxes).enumerate()
-        {
-            // Each object keeps its own displacement through filtering.
-            if let Some(key) = tag.placement_key() {
-                let by = Point::new(rect.x - original.x, rect.y - original.y);
-                self.placed.entry(key).or_insert(by);
-            }
-            result.tags[i].at = rect.origin();
-            result.tags[i].position = Position::TopLeft;
-            if rect != original
-                && tag.kind != Kind::Window
-                && let Some(at) = tag.target
-                && !result.arrows.iter().any(|d| d.tag == Some(i))
-            {
-                result.arrows.push(ArrowTarget {
-                    from: rect.center(),
-                    at: tag.control.map_or(at, BoxRect::center),
-                    tag: Some(i),
-                });
-            }
-        }
-        result
-    }
-
-    /// Keep labels on their window's exposed region, clipped to the monitor.
-    fn label_bounds(&self, tag: &Tag, screen: BoxRect) -> BoxRect {
-        if tag.kind == Kind::Window {
-            return tag
-                .control
-                .and_then(|r| r.intersect(screen))
-                .unwrap_or(screen);
-        }
-        tag.target
-            .and_then(|p| {
-                self.regions
-                    .iter()
-                    .rev()
-                    .find(|(surface, _)| surface.contains(p))
-            })
-            .and_then(|(_, labels)| labels.intersect(screen))
-            .unwrap_or(screen)
-    }
-
-    /// The layer `tag`'s target is on, if it is on one: the surface whose
-    /// labels may use the whole screen ([`label_region`]). A layer has no
-    /// picture, so a tag inside it may cover its text unseen: a bar's track
-    /// title, beside its one button.
-    fn layer_of(&self, tag: &Tag) -> Option<BoxRect> {
-        let target = tag.target?;
-        let &(surface, labels) = self
-            .regions
-            .iter()
-            .rev()
-            .find(|(surface, _)| surface.contains(target))?;
-        (labels != surface).then_some(surface)
-    }
-
-    /// Window tags yield to every ordinary label and small control.
-    fn window_boxes(
-        &self,
-        frame: &Frame,
-        originals: &[BoxRect],
-        bounds: &[BoxRect],
-        controls: &[BoxRect],
-        boxes: &mut [BoxRect],
-    ) {
-        for (i, tag) in frame
-            .tags
-            .iter()
-            .enumerate()
-            .filter(|(_, t)| t.kind == Kind::Window)
-        {
-            let blocked: Vec<_> = controls
-                .iter()
-                .copied()
-                .filter(|r| r.w <= 192 && r.h <= 96)
-                .collect();
-            let hints: Vec<_> = boxes.iter().copied().filter(|r| !r.is_empty()).collect();
-            let original = originals[i];
-            let kept = tag
-                .placement_key()
-                .and_then(|key| self.placed.get(&key))
-                .map_or(original, |&by| original.offset(by));
-            boxes[i] =
-                placement::window(kept, bounds[i], &blocked, &hints, self.tags.style.max_cover);
-        }
-    }
-
-    /// An `Auto` tag by its `control`: on the first side of
-    /// `Side::ORDER` that stays in bounds and limits target and hint coverage,
-    /// or on its line's shared side. A control on a layer takes such a side
-    /// off the layer first, if one is. The look's offset is
-    /// included in clearance checks. Each tag keeps its side until the next scan.
-    fn beside(
-        &mut self,
-        tag: &Tag,
-        control: BoxRect,
-        shared: Option<Side>,
-        around: &Around,
-        area: (f32, f32),
-    ) -> BoxRect {
-        let rect = |side: Side| self.side_rect(tag, control, side, area);
-        let clear = |side: Side| side == Side::Center || around.clear(rect(side), control);
-        let layer = self.layer_of(tag);
-        let off_layer = |side: Side| layer.is_none_or(|l| rect(side).intersect(l).is_none());
-        let key = tag.placement_key();
-        let kept = key.as_ref().and_then(|key| self.sides.get(key)).copied();
-        let side = kept.or(shared).unwrap_or_else(|| {
-            let mut order = Side::ORDER.into_iter();
-            order
-                .clone()
-                .find(|&s| clear(s) && off_layer(s))
-                .or_else(|| order.find(|&s| clear(s)))
-                .unwrap()
-        });
-        let result = rect(side);
-        if let Some(key) = key {
-            if shared.is_some() {
-                self.shared.insert(key.clone());
-            }
-            self.sides.insert(key, side);
-        }
-        result
+    /// The size of a tag reading `text`, in logical px.
+    pub(super) fn tag_size(&self, text: &str) -> (f32, f32) {
+        self.tags.size(text)
     }
 
     /// Clears `pixmap` and draws `frame` on it, in overlay coordinates.
@@ -1947,6 +1355,46 @@ pub fn fade(pixmap: &mut Pixmap, alpha: u8) {
     }
 }
 
+/// The box a tag of `size` gets with its `position` on `at`, in whole px,
+/// nudged inside the screen's edges.
+pub(super) fn tag_box(
+    at: Point,
+    position: Position,
+    size: (f32, f32),
+    area: (f32, f32),
+) -> BoxRect {
+    whole_px(place(at, position, size, area).unwrap())
+}
+
+/// [`tag_box`] where it would be with no screen edge to keep inside.
+#[allow(clippy::cast_precision_loss)] // screen coordinates are far below 2^24
+pub(super) fn unclamped_box(at: Point, position: Position, (w, h): (f32, f32)) -> BoxRect {
+    let (across, down) = position.halves();
+    whole_px(
+        Rect::from_xywh(
+            (at.x as f32 - w * across as f32 / 2.0).round(),
+            (at.y as f32 - h * down as f32 / 2.0).round(),
+            w,
+            h,
+        )
+        .unwrap(),
+    )
+}
+
+/// Where the tag in `rect` is drawn: shifted into `control`'s edge with
+/// its arrow, in whole px, rounded out.
+pub(super) fn drawn_box(rect: BoxRect, control: BoxRect, radius: f32) -> BoxRect {
+    let rect = padded(rect, [0.0, 0.0]).unwrap();
+    let (rect, _) = shift_tag(rect, radius, control_edge(rect, control));
+    let rect = rect.round_out().unwrap();
+    BoxRect::new(
+        rect.x(),
+        rect.y(),
+        i32::try_from(rect.width()).unwrap(),
+        i32::try_from(rect.height()).unwrap(),
+    )
+}
+
 /// A drawn box in whole px, as placement counts.
 #[allow(clippy::cast_possible_truncation)] // logical sizes fit an i32
 fn whole_px(rect: Rect) -> BoxRect {
@@ -2468,7 +1916,36 @@ pub fn to_argb8888(pixmap: &Pixmap, out: &mut [u8]) {
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::style::Notice;
+    use crate::style::{Notice, StartMark};
+
+    const BUTTON: BoxRect = BoxRect::new(100, 100, 60, 20);
+
+    /// A painter over 400 x 300, with these `controls` as targets.
+    fn among(controls: &[BoxRect]) -> Painter {
+        let style = Style {
+            size: 13.0,
+            padding: [1.0, 4.0],
+            ..Style::default()
+        };
+        let area = BoxRect::new(0, 0, 400, 300);
+        let mut painter =
+            Painter::new(&style, &Marks::new(&style), &style, &Info::default(), 1.0).unwrap();
+        painter.set_space(area, &[], vec![(area, area)], controls.to_vec());
+        painter
+    }
+
+    fn auto_tag(control: BoxRect, text: &str) -> Tag {
+        Tag {
+            at: Position::Auto.on(control),
+            position: Position::Auto,
+            control: Some(control),
+            text: text.into(),
+            typed: 0,
+            target: Some(control.center()),
+            object: None,
+            kind: Kind::Plain,
+        }
+    }
 
     fn plain_tag(x: i32, y: i32, text: &str) -> Tag {
         Tag {
@@ -3978,108 +3455,6 @@ mod tests {
         let bounds = path.bounds();
         assert!(bounds.width() <= 10.0 && bounds.height() <= 4.0);
     }
-}
-
-#[cfg(test)]
-mod collision_tests {
-    use super::*;
-
-    const AREA: BoxRect = BoxRect::new(0, 0, 400, 300);
-    const BUTTON: BoxRect = BoxRect::new(100, 100, 60, 20);
-
-    /// A painter over `AREA`, with fixed label dimensions for the collision fixtures.
-    fn among(controls: &[BoxRect]) -> Painter {
-        let style = Style {
-            size: 13.0,
-            padding: [1.0, 4.0],
-            ..Style::default()
-        };
-        let mut painter =
-            Painter::new(&style, &Marks::new(&style), &style, &Info::default(), 1.0).unwrap();
-        painter.set_space(AREA, &[], vec![(AREA, AREA)], controls.to_vec());
-        painter
-    }
-
-    /// Where `painter` puts an `Auto` tag reading `text` on `control`, and
-    /// whether placement added an arrow target.
-    fn auto(painter: &mut Painter, control: BoxRect, text: &str) -> (BoxRect, bool) {
-        let tag = auto_tag(control, text);
-        let frame = Frame {
-            tags: vec![tag],
-            ..Frame::default()
-        };
-        let arranged = painter.arrange(&frame, (400.0, 300.0));
-        let placed = &arranged.tags[0];
-        let wh = painter.tags.size(text);
-        let rect = whole_px(place(placed.at, placed.position, wh, (400.0, 300.0)).unwrap());
-        (rect, !arranged.arrows.is_empty())
-    }
-
-    fn auto_tag(control: BoxRect, text: &str) -> Tag {
-        Tag {
-            at: Position::Auto.on(control),
-            position: Position::Auto,
-            control: Some(control),
-            text: text.into(),
-            typed: 0,
-            target: Some(control.center()),
-            object: None,
-            kind: Kind::Plain,
-        }
-    }
-
-    #[test]
-    fn window_label_yields_to_controls_and_ordinary_tags_without_an_arrow() {
-        let area = BoxRect::new(0, 0, 400, 300);
-        let close = BoxRect::new(350, 5, 40, 25);
-        let regular = auto_tag(close, "A");
-        let window = Tag {
-            at: Point::new(390, 10),
-            position: Position::TopRight,
-            control: Some(area),
-            target: Some(Point::new(200, 150)),
-            kind: Kind::Window,
-            text: "W".into(),
-            ..regular.clone()
-        };
-        let mut painter = among(&[close]);
-        let frame = Frame {
-            tags: vec![window, regular.clone()],
-            ..Frame::default()
-        };
-        let placed = painter.arrange(&frame, (400.0, 300.0));
-        let rect = |tag: &Tag| {
-            whole_px(
-                place(
-                    tag.at,
-                    tag.position,
-                    painter.tags.size(&tag.text),
-                    (400.0, 300.0),
-                )
-                .unwrap(),
-            )
-        };
-        let (window_box, control_box) = (rect(&placed.tags[0]), rect(&placed.tags[1]));
-        assert!(!placement::touches(window_box, control_box));
-        assert!(!placement::touches(window_box, close));
-        assert_eq!(window_box.intersect(area.inset(2)), Some(window_box));
-        assert!(placed.arrows.iter().all(|a| a.tag != Some(0)));
-        let only = painter.arrange(
-            &Frame {
-                tags: vec![regular],
-                ..Frame::default()
-            },
-            (400.0, 300.0),
-        );
-        assert_eq!(placed.tags[1].at, only.tags[0].at);
-    }
-
-    /// The box `side` gives a tag reading `text` on `control`.
-    fn on(side: Side, control: BoxRect, text: &str) -> BoxRect {
-        let (at, position) = side.anchor(control);
-        let wh = among(&[]).tags.size(text);
-        whole_px(place(at, position, wh, (400.0, 300.0)).unwrap())
-    }
 
     #[test]
     fn first_characters_draw_solid_lines_and_dots_and_see_through_boxes() {
@@ -4111,30 +3486,6 @@ mod collision_tests {
             assert_eq!(at(25, 38), dot, "{mark:?}: the dot's centre");
             assert_eq!(at(21, 38), None, "{mark:?}: outside the dot diameter");
         }
-    }
-
-    #[test]
-    fn auto_centers_along_the_control_edge_even_when_the_click_is_elsewhere() {
-        let mut painter = among(&[BUTTON]);
-        let mut tag = auto_tag(BUTTON, "EA");
-        tag.target = Some(Point::new(155, 115));
-        let frame = Frame {
-            tags: vec![tag],
-            ..Frame::default()
-        };
-        let arranged = painter.arrange(&frame, (400.0, 300.0));
-        let rect = whole_px(
-            place(
-                arranged.tags[0].at,
-                Position::TopLeft,
-                painter.tags.size("EA"),
-                (400.0, 300.0),
-            )
-            .unwrap(),
-        );
-        assert_eq!(rect.right(), BUTTON.x - BESIDE);
-        assert_eq!(rect.center().y, BUTTON.center().y);
-        assert_eq!(arranged.tags[0].target, Some(Point::new(155, 115)));
     }
 
     #[test]
@@ -4238,819 +3589,12 @@ mod collision_tests {
             }
         }
     }
-
-    #[test]
-    fn a_boxed_in_shared_row_stays_centered_inside_its_targets() {
-        let controls = [
-            BoxRect::new(60, 120, 24, 20),
-            BoxRect::new(180, 120, 24, 20),
-        ];
-        let mut painter = among(&controls);
-        // Other controls surround both centers, blocking every side.
-        painter.controls.extend(controls.iter().flat_map(|r| {
-            let p = r.center();
-            [
-                BoxRect::new(r.x - 29, p.y - 10, 26, 20),
-                BoxRect::new(r.right() + 3, p.y - 10, 26, 20),
-                BoxRect::new(p.x - 13, r.y - 23, 26, 20),
-                BoxRect::new(p.x - 13, r.bottom() + 3, 26, 20),
-            ]
-        }));
-        let frame = Frame {
-            tags: controls.iter().map(|&r| auto_tag(r, "EA")).collect(),
-            ..Frame::default()
-        };
-        let arranged = painter.arrange(&frame, (400.0, 300.0));
-        for (tag, control) in arranged.tags.iter().zip(controls) {
-            let rect = whole_px(
-                place(
-                    tag.at,
-                    Position::TopLeft,
-                    painter.tags.size("EA"),
-                    (400.0, 300.0),
-                )
-                .unwrap(),
-            );
-            assert_eq!(rect.center(), control.center());
-        }
-    }
-
-    #[test]
-    fn independent_hints_keep_tolerated_overlap_and_move_above_the_limit() {
-        for max_cover in [0, 50, 100] {
-            let mut painter = among(&[]);
-            painter.tags.style.max_cover = max_cover;
-            let size = painter.tags.size("EA");
-            let width = whole_px(
-                place(
-                    Point::new(100, 100),
-                    Position::TopLeft,
-                    size,
-                    (400.0, 300.0),
-                )
-                .unwrap(),
-            )
-            .w;
-            let shift = width - width / 2;
-            let frame = Frame {
-                tags: [100, 100 + shift]
-                    .into_iter()
-                    .enumerate()
-                    .map(|(i, x)| Tag {
-                        at: Point::new(x, 100),
-                        position: Position::TopLeft,
-                        control: None,
-                        target: Some(Point::new(300 + i32::try_from(i).unwrap() * 40, 250)),
-                        ..auto_tag(BUTTON, "EA")
-                    })
-                    .collect(),
-                ..Frame::default()
-            };
-            let arranged = painter.arrange(&frame, (400.0, 300.0));
-            assert_eq!(arranged.tags[0].at, frame.tags[0].at);
-            assert_eq!(arranged.tags[1].at == frame.tags[1].at, max_cover >= 50);
-            let boxes: Vec<_> = arranged
-                .tags
-                .iter()
-                .map(|tag| whole_px(place(tag.at, tag.position, size, (400.0, 300.0)).unwrap()))
-                .collect();
-            assert!(!placement::overlaps(boxes[0], boxes[1], max_cover));
-        }
-    }
-
-    #[test]
-    fn shared_page_header_moves_below_browser_hints_before_the_visual_shift() {
-        let screen = BoxRect::new(0, 0, 2560, 1440);
-        let window = BoxRect::new(8, 38, 2095, 1394);
-        let controls = [
-            BoxRect::new(1950, 46, 20, 20),
-            BoxRect::new(1970, 46, 20, 20),
-            BoxRect::new(1999, 38, 32, 36),
-            BoxRect::new(2033, 42, 32, 28),
-            BoxRect::new(2067, 38, 36, 36),
-            BoxRect::new(1922, 82, 103, 40), // Create
-            BoxRect::new(2033, 85, 54, 34),  // Account
-        ];
-        let style = Style {
-            size: 11.0,
-            padding: [1.0, 3.0],
-            ..Style::default()
-        };
-        let mut painter =
-            Painter::new(&style, &Marks::new(&style), &style, &Info::default(), 1.0).unwrap();
-        painter.set_space(screen, &[], vec![(window, window)], controls.to_vec());
-        let frame = Frame {
-            tags: controls
-                .iter()
-                .enumerate()
-                .map(|(i, &r)| auto_tag(r, if i == 6 { "HM" } else { "HP" }))
-                .collect(),
-            ..Frame::default()
-        };
-        let arranged = painter.arrange(&frame, (2560.0, 1440.0));
-        for i in [5, 6] {
-            assert_eq!(
-                arranged.tags[i].at.y,
-                controls[i].bottom() + BESIDE,
-                "the whole header row must use the free side below"
-            );
-        }
-        let filtered = Frame {
-            tags: vec![frame.tags[6].clone()],
-            ..Frame::default()
-        };
-        assert_eq!(
-            painter.arrange(&filtered, (2560.0, 1440.0)).tags[0].at,
-            arranged.tags[6].at
-        );
-    }
-
-    #[test]
-    fn shared_side_survives_a_collision_and_filtering() {
-        for (controls, side) in [
-            (
-                [BoxRect::new(100, 80, 2, 12), BoxRect::new(100, 96, 2, 12)],
-                Side::Left,
-            ),
-            (
-                [BoxRect::new(100, 80, 2, 12), BoxRect::new(116, 80, 2, 12)],
-                Side::Above,
-            ),
-        ] {
-            let mut painter = among(&controls);
-            painter.tags.style.max_cover = 0;
-            let frame = Frame {
-                tags: controls.iter().map(|&r| auto_tag(r, "EA")).collect(),
-                ..Frame::default()
-            };
-            let arranged = painter.arrange(&frame, (400.0, 300.0));
-            for (tag, control) in arranged.tags.iter().zip(controls) {
-                assert_eq!(tag.at, on(side, control, "EA").origin());
-            }
-            let filtered = Frame {
-                tags: vec![frame.tags[1].clone()],
-                ..Frame::default()
-            };
-            assert_eq!(
-                painter.arrange(&filtered, (400.0, 300.0)).tags[0].at,
-                arranged.tags[1].at
-            );
-        }
-    }
-
-    #[test]
-    fn auto_tags_go_left_then_under_then_over_then_right_then_center() {
-        let left = BoxRect::new(80, 109, 1, 2);
-        let below = BoxRect::new(129, 133, 2, 1);
-        let above = BoxRect::new(129, 85, 2, 1);
-        // A list round the button is no neighbour.
-        let around = BoxRect::new(50, 50, 200, 200);
-        for (others, side) in [
-            (vec![around], Side::Left),
-            (vec![left], Side::Below),
-            (vec![left, below], Side::Above),
-            (vec![left, below, above], Side::Right),
-            (
-                vec![left, below, above, BoxRect::new(177, 109, 1, 2)],
-                Side::Center,
-            ),
-        ] {
-            let mut painter = among(&[[BUTTON].as_slice(), &others].concat());
-            let (got, moved) = auto(&mut painter, BUTTON, "EA");
-            assert_eq!(got, on(side, BUTTON, "EA"), "{side:?}");
-            assert!(!moved, "{side:?}: its own spot, no arrow");
-        }
-        let (left, _) = auto(&mut among(&[BUTTON]), BUTTON, "EA");
-        assert_eq!(
-            left.right(),
-            BUTTON.x - BESIDE,
-            "ends outside the left edge"
-        );
-        assert_eq!(left.center().y, BUTTON.center().y, "middles in line");
-    }
-
-    #[test]
-    fn auto_uses_right_when_left_bottom_and_top_are_blocked() {
-        let controls = [
-            BUTTON,
-            BoxRect::new(80, 109, 1, 2),
-            BoxRect::new(129, 133, 2, 1),
-            BoxRect::new(129, 85, 2, 1),
-        ];
-        let (got, moved) = auto(&mut among(&controls), BUTTON, "EA");
-        assert_eq!(got.x, BUTTON.right() + BESIDE);
-        assert_eq!(got.center().y, BUTTON.center().y);
-        assert!(!moved);
-    }
-
-    #[test]
-    fn auto_aligned_targets_share_the_side_toward_the_screen_edge() {
-        for (vertical, near) in [(true, true), (true, false), (false, true), (false, false)] {
-            let controls: Vec<_> = (0..3)
-                .map(|i| {
-                    if vertical {
-                        BoxRect::new(if near { 50 } else { 320 }, 60 + i * 60, 24, 20)
-                    } else {
-                        BoxRect::new(90 + i * 70, if near { 40 } else { 240 }, 24, 20)
-                    }
-                })
-                .collect();
-            let mut painter = among(&controls);
-            let frame = Frame {
-                tags: controls.iter().map(|&r| auto_tag(r, "EA")).collect(),
-                ..Frame::default()
-            };
-            let arranged = painter.arrange(&frame, (400.0, 300.0));
-            for (tag, control) in arranged.tags.iter().zip(&controls) {
-                let wh = painter.tags.size(&tag.text);
-                let rect = whole_px(place(tag.at, tag.position, wh, (400.0, 300.0)).unwrap());
-                match (vertical, near) {
-                    (true, true) => assert_eq!(rect.right(), control.x - BESIDE),
-                    (true, false) => assert_eq!(rect.x, control.right() + BESIDE),
-                    (false, true) => assert_eq!(rect.bottom(), control.y - BESIDE),
-                    (false, false) => assert_eq!(rect.y, control.bottom() + BESIDE),
-                }
-                assert_eq!(tag.target, Some(control.center()));
-            }
-        }
-    }
-
-    #[test]
-    fn auto_columns_take_the_side_without_text_beside_them() {
-        // Checkboxes on the right half with their labels after them, and
-        // the mirror: labels before checkboxes on the left half.
-        for (x, label_x, side) in [(320, 340, Side::Left), (60, 10, Side::Right)] {
-            let column: Vec<_> = (0..3)
-                .map(|i| BoxRect::new(x, 60 + i * 24, 16, 16))
-                .collect();
-            let labels: Vec<_> = column
-                .iter()
-                .map(|c| BoxRect::new(label_x, c.y + 2, 46, 12))
-                .collect();
-            let mut painter = among(&column);
-            painter.set_space(AREA, &labels, vec![(AREA, AREA)], column.clone());
-            let frame = Frame {
-                tags: column.iter().map(|&r| auto_tag(r, "EA")).collect(),
-                ..Frame::default()
-            };
-            let arranged = painter.arrange(&frame, (400.0, 300.0));
-            for (tag, &control) in arranged.tags.iter().zip(&column) {
-                assert_eq!(tag.at, on(side, control, "EA").origin(), "column at {x}");
-            }
-        }
-    }
-
-    #[test]
-    fn auto_flips_a_line_only_when_two_members_are_blocked() {
-        let column = [
-            BoxRect::new(100, 60, 24, 20),
-            BoxRect::new(100, 120, 24, 20),
-            BoxRect::new(100, 180, 24, 20),
-        ];
-        let blockers = [BoxRect::new(65, 60, 34, 20), BoxRect::new(65, 120, 34, 20)];
-        for blocked in 0..=2 {
-            let mut painter = among(&[column.as_slice(), &blockers[..blocked]].concat());
-            let frame = Frame {
-                tags: column.iter().map(|&r| auto_tag(r, "EA")).collect(),
-                ..Frame::default()
-            };
-            let arranged = painter.arrange(&frame, (400.0, 300.0));
-            for (i, (tag, &control)) in arranged.tags.iter().zip(&column).enumerate() {
-                let side = if blocked == 2 {
-                    Side::Below
-                } else {
-                    Side::Left
-                };
-                assert_eq!(
-                    tag.at,
-                    on(side, control, "EA").origin(),
-                    "{blocked} blocked, member {i}"
-                );
-            }
-            let filtered = Frame {
-                tags: vec![frame.tags[2].clone()],
-                ..Frame::default()
-            };
-            assert_eq!(
-                painter.arrange(&filtered, (400.0, 300.0)).tags[0].at,
-                arranged.tags[2].at
-            );
-        }
-    }
-
-    #[test]
-    fn auto_lines_allow_varied_sizes_but_do_not_join_windows_or_scattered_targets() {
-        let column = [
-            BoxRect::new(300, 60, 24, 20),
-            BoxRect::new(302, 120, 40, 20),
-            BoxRect::new(301, 180, 60, 20),
-        ];
-        let scattered = [
-            BoxRect::new(280, 40, 24, 20),
-            BoxRect::new(330, 110, 24, 20),
-            BoxRect::new(250, 220, 24, 20),
-        ];
-        let windows = [BoxRect::new(90, 40, 24, 20), BoxRect::new(230, 40, 24, 20)];
-        for (controls, regions, side) in [
-            (column.as_slice(), vec![AREA], Side::Right),
-            (scattered.as_slice(), vec![AREA], Side::Left),
-            (
-                windows.as_slice(),
-                vec![BoxRect::new(0, 0, 200, 300), BoxRect::new(200, 0, 200, 300)],
-                Side::Left,
-            ),
-        ] {
-            let mut painter = among(controls);
-            painter.set_space(
-                AREA,
-                &[],
-                regions.into_iter().map(|r| (r, r)).collect(),
-                controls.to_vec(),
-            );
-            let frame = Frame {
-                tags: controls.iter().rev().map(|&r| auto_tag(r, "EA")).collect(),
-                ..Frame::default()
-            };
-            let arranged = painter.arrange(&frame, (400.0, 300.0));
-            for (tag, &control) in arranged.tags.iter().zip(controls.iter().rev()) {
-                let (at, position) = side.anchor(control);
-                let expected =
-                    whole_px(place(at, position, painter.tags.size("EA"), (400.0, 300.0)).unwrap());
-                assert_eq!(tag.at, expected.origin());
-            }
-        }
-    }
-
-    #[test]
-    fn auto_rows_are_not_split_by_chance_columns() {
-        // Vial's tab words and layer digits, as the pixel detector found
-        // them, and a speck far below that ends where "Matrix tester" does.
-        let tabs = [
-            BoxRect::new(20, 104, 48, 16),
-            BoxRect::new(91, 104, 40, 16),
-            BoxRect::new(154, 103, 44, 14),
-            BoxRect::new(221, 103, 48, 18),
-            BoxRect::new(291, 103, 62, 14),
-            BoxRect::new(376, 103, 49, 13),
-            BoxRect::new(448, 104, 82, 16),
-            BoxRect::new(552, 104, 86, 16),
-            BoxRect::new(660, 104, 79, 16),
-            BoxRect::new(762, 103, 73, 14),
-        ];
-        let digits = [
-            BoxRect::new(61, 140, 9, 14),
-            BoxRect::new(93, 140, 9, 13),
-            BoxRect::new(125, 140, 9, 13),
-            BoxRect::new(157, 139, 9, 14),
-            BoxRect::new(189, 140, 9, 13),
-            BoxRect::new(221, 139, 9, 14),
-        ];
-        let speck = BoxRect::new(820, 991, 12, 13);
-        let area = BoxRect::new(0, 0, 2560, 1440);
-        let controls = [tabs.as_slice(), &digits, &[speck]].concat();
-        let mut painter = among(&controls);
-        painter.set_space(area, &[], vec![(area, area)], controls.clone());
-        let frame = Frame {
-            tags: controls.iter().map(|&r| auto_tag(r, "EA")).collect(),
-            ..Frame::default()
-        };
-        painter.arrange(&frame, (2560.0, 1440.0));
-        let side = |i: usize| painter.sides[&frame.tags[i].placement_key().unwrap()];
-        for (row, members) in [
-            ("tabs", 0..tabs.len()),
-            ("digits", tabs.len()..tabs.len() + digits.len()),
-        ] {
-            let first = side(members.start);
-            assert!(members.clone().all(|i| side(i) == first), "{row} split");
-        }
-    }
-
-    #[test]
-    fn auto_rows_keep_members_that_also_line_up_with_a_long_column() {
-        // Firefox: workspace icons over the vertical tabs, the first icon's
-        // left edge 4 px from theirs; Google's search bar over its results,
-        // the search box 1 px from their left edge.
-        let icons: Vec<_> = (0..6)
-            .map(|k| BoxRect::new(20 + 29 * k, 79, 28, 28))
-            .collect();
-        let tabs: Vec<_> = (0..8)
-            .map(|k| BoxRect::new(24, 121 + 29 * k, 270, 29))
-            .collect();
-        let header = [
-            BoxRect::new(635, 101, 20, 50),
-            BoxRect::new(655, 101, 658, 50),
-            BoxRect::new(1313, 101, 48, 50),
-            BoxRect::new(1366, 101, 40, 50),
-            BoxRect::new(1406, 101, 40, 50),
-            BoxRect::new(1450, 101, 44, 50),
-        ];
-        let results = [
-            BoxRect::new(654, 394, 652, 28),
-            BoxRect::new(654, 548, 124, 20),
-            BoxRect::new(654, 679, 196, 22),
-            BoxRect::new(654, 755, 652, 50),
-            BoxRect::new(654, 874, 579, 46),
-            BoxRect::new(654, 980, 70, 22),
-            BoxRect::new(654, 1009, 342, 18),
-            BoxRect::new(654, 1031, 321, 18),
-        ];
-        let area = BoxRect::new(0, 0, 2560, 1440);
-        let controls = [icons.as_slice(), &tabs, &header, &results].concat();
-        let mut painter = among(&controls);
-        painter.set_space(area, &[], vec![(area, area)], controls.clone());
-        let frame = Frame {
-            tags: controls.iter().map(|&r| auto_tag(r, "EA")).collect(),
-            ..Frame::default()
-        };
-        painter.arrange(&frame, (2560.0, 1440.0));
-        let key = |i: usize| frame.tags[i].placement_key().unwrap();
-        let mut start = 0;
-        for (line, len) in [
-            ("icons", icons.len()),
-            ("tabs", tabs.len()),
-            ("header", header.len()),
-            ("results", results.len()),
-        ] {
-            let members = start..start + len;
-            start += len;
-            let first = painter.sides[&key(members.start)];
-            assert!(
-                members
-                    .clone()
-                    .all(|i| painter.shared.contains(&key(i)) && painter.sides[&key(i)] == first),
-                "{line} split"
-            );
-        }
-    }
-
-    #[test]
-    fn auto_checks_clearance_after_applying_the_offset() {
-        let blocker = BoxRect::new(98, 108, 1, 4);
-        let mut painter = among(&[BUTTON, blocker]);
-        painter.tags.style.offset = [8, 0];
-        let (got, _) = auto(&mut painter, BUTTON, "EA");
-        assert_eq!(got.y, BUTTON.bottom() + BESIDE);
-        assert_eq!(got.x, on(Side::Below, BUTTON, "EA").x + 8);
-    }
-
-    #[test]
-    fn auto_top_bar_keeps_one_row_beside_the_surface() {
-        let style = Style {
-            size: 10.0,
-            padding: [0.0, 2.0],
-            ..Style::default()
-        };
-        let mut painter =
-            Painter::new(&style, &Marks::new(&style), &style, &Info::default(), 1.0).unwrap();
-        let screen = BoxRect::new(0, 0, 2560, 1440);
-        let bar = BoxRect::new(0, 0, 2560, 38);
-        let controls = [
-            BoxRect::new(10, 4, 20, 30),
-            BoxRect::new(30, 4, 20, 30),
-            BoxRect::new(50, 4, 20, 30),
-        ];
-        painter.set_space(
-            screen,
-            &controls,
-            vec![label_region(
-                bar,
-                crate::desktop::Kind::Layer { level: 1 },
-                screen,
-            )],
-            controls.to_vec(),
-        );
-        let frame = Frame {
-            tags: controls.iter().map(|&r| auto_tag(r, "EA")).collect(),
-            ..Frame::default()
-        };
-        let arranged = painter.arrange(&frame, (2560.0, 1440.0));
-        let wh = painter.tags.size("EA");
-        for (tag, control) in arranged.tags.iter().zip(controls) {
-            let rect = whole_px(place(tag.at, tag.position, wh, (2560.0, 1440.0)).unwrap());
-            assert_eq!(
-                rect.y,
-                control.bottom() + BESIDE,
-                "top bar hints must share the clear row below"
-            );
-        }
-    }
-
-    #[test]
-    fn a_lone_bar_control_puts_its_tag_off_the_bar() {
-        // The bar's media button, 2026-12-03: its track title is drawn
-        // beside it, where the tag went (left), but the bar has no picture.
-        let bar = BoxRect::new(0, 0, 400, 38);
-        let media = BoxRect::new(180, 0, 38, 38);
-        let mut painter = among(&[media]);
-        painter.regions = vec![label_region(
-            bar,
-            crate::desktop::Kind::Layer { level: 1 },
-            AREA,
-        )];
-        let (got, _) = auto(&mut painter, media, "WC");
-        assert_eq!(got.y, media.bottom() + BESIDE, "below the bar");
-        // A client's control keeps the first clear side: left.
-        let mut painter = among(&[media]);
-        let (got, _) = auto(&mut painter, media, "WC");
-        assert_eq!(got.right(), media.x - BESIDE);
-    }
-
-    #[test]
-    fn auto_bar_keeps_its_side_when_hints_cover_at_most_half_a_toolbar_target() {
-        let bar = BoxRect::new(0, 0, 400, 38);
-        let controls = [BoxRect::new(23, 4, 13, 30), BoxRect::new(40, 4, 13, 30)];
-        let toolbar = BoxRect::new(8, 38, 100, 36);
-        let frame = Frame {
-            tags: controls.iter().map(|&r| auto_tag(r, "EA")).collect(),
-            ..Frame::default()
-        };
-        for max_cover in [0, 50, 100] {
-            let mut painter = among(&[controls.as_slice(), &[toolbar]].concat());
-            painter.tags.style.max_cover = max_cover;
-            painter.regions = vec![label_region(
-                bar,
-                crate::desktop::Kind::Layer { level: 1 },
-                AREA,
-            )];
-            let arranged = painter.arrange(&frame, (400.0, 300.0));
-            assert!(
-                arranged
-                    .tags
-                    .iter()
-                    .all(|tag| (tag.at.y == 37) == (max_cover >= 50))
-            );
-        }
-    }
-
-    #[test]
-    fn single_hint_uses_the_configured_coverage_limit() {
-        let neighbour = on(Side::Left, BUTTON, "EA");
-        for max_cover in [0, 50, 100] {
-            let mut painter = among(&[BUTTON, neighbour]);
-            painter.tags.style.max_cover = max_cover;
-            let (got, _) = auto(&mut painter, BUTTON, "EA");
-            assert_eq!(got == neighbour, max_cover == 100);
-        }
-    }
-
-    #[test]
-    fn neighbouring_targets_allow_configured_coverage_but_not_more() {
-        let control = BoxRect::new(10, 10, 20, 20);
-        let neighbour = BoxRect::new(40, 10, 20, 20);
-        for max_cover in [0, 25, 50, 100] {
-            let around = Around {
-                controls: &[control, neighbour],
-                tags: &[],
-                bounds: AREA,
-                max_cover,
-            };
-            for width in 1..=20 {
-                assert_eq!(
-                    around.clear(BoxRect::new(40, 10, width, 20), control),
-                    width * 5 <= i32::from(max_cover),
-                    "{width}/20 covered with max_cover = {max_cover}"
-                );
-            }
-        }
-    }
-
-    #[test]
-    fn shared_toolbar_hints_limit_overlap_with_bar_labels() {
-        let bar = BoxRect::new(0, 0, 400, 38);
-        let window = BoxRect::new(8, 38, 392, 262);
-        let controls = [
-            BoxRect::new(23, 4, 13, 30),
-            BoxRect::new(95, 4, 14, 30),
-            BoxRect::new(49, 46, 20, 20),
-            BoxRect::new(49, 79, 28, 28),
-        ];
-        let mut painter = among(&controls);
-        painter.regions = vec![
-            label_region(bar, crate::desktop::Kind::Layer { level: 1 }, AREA),
-            (window, window),
-        ];
-        let frame = Frame {
-            tags: controls.iter().map(|&r| auto_tag(r, "EA")).collect(),
-            ..Frame::default()
-        };
-        let arranged = painter.arrange(&frame, (400.0, 300.0));
-        let boxes: Vec<_> = arranged
-            .tags
-            .iter()
-            .map(|tag| {
-                whole_px(
-                    place(
-                        tag.at,
-                        tag.position,
-                        painter.tags.size(&tag.text),
-                        (400.0, 300.0),
-                    )
-                    .unwrap(),
-                )
-            })
-            .collect();
-        for (i, &rect) in boxes.iter().enumerate() {
-            assert!(boxes[i + 1..].iter().all(|&other| !placement::overlaps(
-                rect,
-                other,
-                painter.tags.style.max_cover
-            )));
-        }
-    }
-
-    #[test]
-    fn auto_slightly_overlapping_hit_boxes_still_share_a_row() {
-        let controls = [
-            BoxRect::new(90, 240, 31, 30),
-            BoxRect::new(120, 240, 31, 30),
-            BoxRect::new(150, 240, 31, 30),
-        ];
-        let mut painter = among(&controls);
-        let frame = Frame {
-            tags: controls.iter().map(|&r| auto_tag(r, "EA")).collect(),
-            ..Frame::default()
-        };
-        let arranged = painter.arrange(&frame, (400.0, 300.0));
-        assert!(
-            arranged.tags.iter().all(|tag| tag.at.y == 273),
-            "one-pixel hit-box overlaps must not split the row"
-        );
-    }
-
-    #[test]
-    fn coincident_accessible_objects_keep_separate_placements_when_filtered() {
-        let config =
-            crate::config::Config::parse("", &crate::keys::Layout::named("us", "")).unwrap();
-        let targets: Vec<_> = ["/first", "/second"]
-            .into_iter()
-            .map(|path| crate::snapshot::Target {
-                object: Some(crate::desktop::tree::ObjectId {
-                    bus: ":1.2".into(),
-                    path: path.into(),
-                }),
-                window: 0,
-                rect: BUTTON,
-                visible: BUTTON,
-                hit: BUTTON.center(),
-                role: "section".into(),
-                name: String::new(),
-                editable: false,
-                clips: vec![],
-                opens: vec![],
-            })
-            .collect();
-        let frame = Frame {
-            tags: targets
-                .iter()
-                .zip(["EA", "ET"])
-                .map(|(t, text)| crate::pick::tag(t, text.into(), 0, &config))
-                .collect(),
-            ..Frame::default()
-        };
-        let mut painter = among(&[BUTTON]);
-        let arranged = painter.arrange(&frame, (400.0, 300.0));
-        assert_ne!(arranged.tags[0].at, arranged.tags[1].at);
-        let filtered = Frame {
-            tags: vec![frame.tags[1].clone()],
-            ..Frame::default()
-        };
-        assert_eq!(
-            painter.arrange(&filtered, (400.0, 300.0)).tags[0].at,
-            arranged.tags[1].at
-        );
-    }
-
-    #[test]
-    fn auto_tags_stay_in_their_window_and_keep_their_side() {
-        // At the window's left edge: no room on the left.
-        let edge = BoxRect::new(3, 100, 34, 20);
-        let (got, _) = auto(&mut among(&[edge]), edge, "EA");
-        assert_eq!(got, on(Side::Below, edge, "EA"));
-        // Room on the left for one letter, not two: the tag goes under, and
-        // stays there as typing shortens it.
-        let one = among(&[]).tags.size("A").0;
-        let two = among(&[]).tags.size("EA").0;
-        #[allow(clippy::cast_possible_truncation)]
-        let gap = f32::midpoint(one, two) as i32 + BESIDE;
-        let neighbour = BoxRect::new(BUTTON.x - gap - 2, 100, 2, 20);
-        let mut painter = among(&[BUTTON, neighbour]);
-        assert_eq!(
-            auto(&mut painter, BUTTON, "EA").0,
-            on(Side::Below, BUTTON, "EA")
-        );
-        assert_eq!(
-            auto(&mut painter, BUTTON, "A").0,
-            on(Side::Below, BUTTON, "A")
-        );
-        assert_eq!(
-            auto(&mut among(&[BUTTON, neighbour]), BUTTON, "A").0,
-            on(Side::Left, BUTTON, "A"),
-            "fresh, one letter fits"
-        );
-    }
-
-    #[test]
-    #[allow(clippy::cast_possible_truncation)]
-    fn production_painter_separates_sidebar_row_and_close() {
-        let style = Style {
-            size: 11.0,
-            padding: [1.0, 4.0],
-            offset: [3, 3],
-            max_cover: 0,
-            ..Style::default()
-        };
-        let mut painter =
-            Painter::new(&style, &Marks::new(&style), &style, &Info::default(), 1.0).unwrap();
-        let mut pixmap = Pixmap::new(300, 600).unwrap();
-        painter.set_space(
-            BoxRect::new(0, 0, 300, 600),
-            &[
-                BoxRect::new(30, 180, 160, 15),
-                BoxRect::new(246, 180, 26, 26),
-            ],
-            vec![],
-            vec![],
-        );
-        let frame = Frame {
-            tags: [
-                (Point::new(276, 211), Point::new(148, 193), "EA"),
-                (Point::new(275, 209), Point::new(259, 193), "ET"),
-            ]
-            .into_iter()
-            .map(|(at, hit, text)| Tag {
-                at,
-                target: Some(hit),
-                object: None,
-                position: Position::BottomRight,
-                control: None,
-                text: text.into(),
-                typed: 0,
-                kind: Kind::Plain,
-            })
-            .collect(),
-            ..Frame::default()
-        };
-        painter.paint(&mut pixmap, &frame);
-        let arranged = painter.arrange(&frame, (300.0, 600.0));
-        let boxes: Vec<_> = arranged
-            .tags
-            .iter()
-            .map(|t| place(t.at, t.position, painter.tags.size(&t.text), (300.0, 600.0)).unwrap())
-            .collect();
-        assert!(
-            boxes[0].intersect(&boxes[1]).is_none(),
-            "sidebar row and close must have readable labels"
-        );
-        assert_eq!(arranged.arrows.len(), 1);
-        assert_eq!(arranged.arrows[0].at, Point::new(259, 193));
-        let moved = BoxRect::new(
-            boxes[1].x() as i32,
-            boxes[1].y() as i32,
-            boxes[1].width() as i32,
-            boxes[1].height() as i32,
-        );
-        assert_eq!(painter.space.as_ref().unwrap().ink(moved), 0);
-        let one = Frame {
-            tags: vec![frame.tags[1].clone()],
-            ..Frame::default()
-        };
-        let filtered = painter.arrange(&one, (300.0, 600.0));
-        assert_eq!(
-            filtered.tags[0].at, arranged.tags[1].at,
-            "typing must keep displaced labels stable"
-        );
-        // A verb typed in front of the letters: the displaced tag stays off
-        // the row it would cover, and keeps its arrow; the other gets none.
-        let with_verb = |tag: &Tag| Frame {
-            tags: vec![Tag {
-                text: format!("r{}", tag.text),
-                typed: 2,
-                ..tag.clone()
-            }],
-            ..Frame::default()
-        };
-        let moved = painter.arrange(&with_verb(&frame.tags[1]), (300.0, 600.0));
-        assert_eq!(moved.tags[0].at.y, arranged.tags[1].at.y);
-        assert_eq!(moved.arrows.len(), 1, "still pointing back at its target");
-        let kept = painter.arrange(&with_verb(&frame.tags[0]), (300.0, 600.0));
-        assert_eq!(kept.arrows, [], "a tag never moved needs no arrow");
-        let nudged = Frame {
-            arrows: vec![ArrowTarget {
-                from: frame.tags[1].at,
-                at: Point::new(269, 203),
-                tag: Some(1),
-            }],
-            ..frame.clone()
-        };
-        let nudged = painter.arrange(&nudged, (300.0, 600.0));
-        assert_eq!(nudged.arrows.len(), 1);
-        assert_eq!(nudged.arrows[0].at, Point::new(269, 203));
-    }
 }
 
 #[cfg(test)]
 mod capture_replay {
     use super::*;
+    use crate::overlay::placement::label_region;
     use std::{path::Path, time::Instant};
 
     /// Text mode's marks over a saved picture, for looking at: the boxes
@@ -5241,7 +3785,7 @@ mod capture_replay {
             .arrows
             .iter()
             .filter_map(|d| d.tag)
-            .filter(|&i| painter.space.as_ref().unwrap().ink(after[i]) != 0)
+            .filter(|&i| painter.placer.space().unwrap().ink(after[i]) != 0)
             .count();
         assert_eq!(covered, 0, "a moved label covers captured content");
         let mut pixmap = Pixmap::new(area.w as u32, area.h as u32).unwrap();

@@ -37,7 +37,6 @@ mod keys;
 mod overlay;
 mod pick;
 mod pixels;
-mod placement;
 mod pointer;
 mod run;
 mod search;

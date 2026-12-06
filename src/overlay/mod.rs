@@ -26,6 +26,7 @@ mod gate;
 mod hold;
 mod icon;
 mod motion;
+mod placement;
 mod typing;
 mod wayland;
 
@@ -613,7 +614,7 @@ impl Overlay {
             .windows
             .iter()
             .map(|w| {
-                draw::label_region(
+                placement::label_region(
                     w.window.rect.offset(shift),
                     w.window.kind,
                     self.monitor.rect.offset(shift),
