@@ -64,7 +64,7 @@
 # restore_on_action = false  # Return to the pre-command position after an action, except hover; a drag restores after its drop. Default: false.
 # restore_on_exit = false  # Return the pointer to its launch position when Wayhint exits. Default: false.
 # move_on_select = false  # Move the cursor when the current text match changes; false moves only when acting. Default: false.
-# drag_hand = true  # While a drag is held, put a hand before each hint and the current match, and at the drag's start once the arrows move the pointer. Default: true.
+# drag_hand = true  # While a drag is held, leave a faded hand where it started and cap the current match with one. Default: true.
 # nudge_px = 10  # Logical pixels moved per arrow press; holding an arrow accelerates. Default: 10.
 # scroll_steps = 2  # Wheel notches per scroll_up or scroll_down action. Default: 2.
 # settle_ms = 150  # Wait this many milliseconds after acting before reading windows again. Default: 150.

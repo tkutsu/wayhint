@@ -59,7 +59,7 @@ use std::{
     collections::HashSet,
     path::Path,
     sync::mpsc::{self, RecvTimeoutError},
-    thread::{self, sleep},
+    thread,
     time::{Duration, Instant},
 };
 
@@ -132,6 +132,15 @@ struct Held {
     back: Option<Point>,
     /// The match's first line, for a drag started on a find match.
     text: Option<Rect>,
+}
+
+impl Held {
+    fn start(self) -> DragStart {
+        DragStart {
+            at: self.at,
+            text: self.text,
+        }
+    }
 }
 
 /// How a run ended.
@@ -256,11 +265,12 @@ impl Session {
                     mods: Mods::NONE,
                 },
             )?;
+            self.sync_hold()?;
             if once {
                 return Ok(Ended::Done);
             }
             self.overlay.grab_keyboard()?;
-            sleep(config.settle);
+            self.overlay.pause(config.settle);
         }
         self.rounds(config, once, fixed, start)
     }
@@ -316,10 +326,7 @@ impl Session {
                 let first = Start {
                     verb: start.verb.take(),
                     text: start.text,
-                    anchor: self.held.map(|held| DragStart {
-                        at: held.at,
-                        text: held.text,
-                    }),
+                    anchor: self.held.map(Held::start),
                 };
                 match pick::pick(
                     &mut self.overlay,
@@ -413,6 +420,7 @@ impl Session {
                     }
                 }
             };
+            self.sync_hold()?;
             match done {
                 // A drag's button waits for its drop, so the run goes
                 // on, even with `--once` or after a field.
@@ -428,7 +436,7 @@ impl Session {
             self.overlay.grab_keyboard()?;
             // A fixed pause for the app to react to the click: what it
             // changes after that, the next refresh picks up.
-            sleep(config.settle);
+            self.overlay.pause(config.settle);
         }
     }
 
@@ -609,6 +617,12 @@ impl Session {
             Some(home) if config.restore_on_action && self.held.is_none() => self.pointer.go(home),
             _ => Ok(()),
         }
+    }
+
+    /// Shows where a held drag went down, lifted, or lets its ghost fade
+    /// once it dropped.
+    fn sync_hold(&mut self) -> Result<()> {
+        self.overlay.hold(self.held.map(Held::start))
     }
 
     /// Cancels a drag, `Esc` while its button is down: the pointer glides

@@ -171,6 +171,15 @@ pub struct Overlay {
     caret: motion::Caret,
     /// The input box's spinner, while the windows are read.
     spinner: motion::Spinner,
+    /// Where a held drag went down, in global coordinates: kept after it
+    /// drops, while its ghost fades.
+    start: Option<DragStart>,
+    /// The drag's start lifting as its button goes down, and fading once
+    /// it comes up.
+    lift: motion::Lift,
+    /// How far open the current match's cap is, out of 255: shut while
+    /// the arrows aim a held drag.
+    cap: motion::Level,
     /// When the frame on screen was drawn: motion draws one a [`motion::FRAME`].
     drawn: Instant,
     /// The help key, named in the box's placeholder between rounds too.
@@ -314,6 +323,9 @@ impl Overlay {
             intro: motion::Intro::default(),
             caret: motion::Caret::new(Instant::now()),
             spinner: motion::Spinner::default(),
+            start: None,
+            lift: motion::Lift::default(),
+            cap: motion::Level::new(Instant::now()),
             drawn: Instant::now(),
             help: None,
         };
@@ -516,8 +528,8 @@ impl Overlay {
         self.state.scroll_keys = keys;
     }
 
-    /// Whether a held drag puts its hand on what it drops on:
-    /// `[pointer] drag_hand`.
+    /// Whether a held drag shows its hand, where it started and on the
+    /// current match: `[pointer] drag_hand`.
     pub fn set_drag_hand(&mut self, on: bool) {
         self.painter.drag_hand = on;
     }
@@ -692,10 +704,7 @@ impl Overlay {
             starts: frame.starts.iter().map(|r| r.offset(shift)).collect(),
             status: frame.status.visible(self.visible),
             refresh: frame.refresh,
-            start: frame.start.map(|start| DragStart {
-                at: to_local(start.at),
-                text: start.text.map(|rect| rect.offset(shift)),
-            }),
+            aimed: frame.aimed,
         };
         let current = local.highlights.iter().find(|h| h.current);
         self.pop.watch(
@@ -718,6 +727,47 @@ impl Overlay {
         self.frame = frame;
     }
 
+    /// A drag's button went down at `start`, or came up (`None`): its
+    /// start lifts, and stays as a ghost while it's held, then fades.
+    pub fn hold(&mut self, start: Option<DragStart>) -> Result<()> {
+        let down = start.is_some();
+        if down == self.lift.down() && (!down || start == self.start) {
+            return Ok(());
+        }
+        self.lift.watch(down, Instant::now());
+        if down {
+            self.start = start;
+        }
+        self.present_frame()
+    }
+
+    /// Waits `length`, drawing what moves meanwhile: a pause for an app
+    /// to react doesn't freeze a lift halfway.
+    pub fn pause(&mut self, length: Duration) {
+        let end = Instant::now() + length;
+        loop {
+            let now = Instant::now();
+            if now >= end {
+                return;
+            }
+            let next = self.animate().map_or(end, |due| due.min(end));
+            std::thread::sleep(next.saturating_duration_since(Instant::now()));
+        }
+    }
+
+    /// The drag's start on this monitor, while its ghost shows at `now`.
+    fn ghost(&mut self, now: Instant) -> Option<(DragStart, motion::Lifted)> {
+        let lifted = self.lift.at(now)?;
+        let start = self.start?;
+        let origin = self.monitor.rect.origin();
+        let shift = Point::new(-origin.x, -origin.y);
+        let local = DragStart {
+            at: start.at.offset(shift),
+            text: start.text.map(|rect| rect.offset(shift)),
+        };
+        Some((local, lifted))
+    }
+
     /// The box shows as it is when the run starts, without coming in:
     /// a run reopened for new settings is the same run to the user.
     pub fn skip_intro(&mut self) {
@@ -738,6 +788,10 @@ impl Overlay {
         self.painter.entrance = self.intro.at(now);
         self.painter.caret = self.blinking() && self.caret.shows(now);
         self.painter.spin = self.spinner.at(now);
+        self.painter.start = self.ghost(now);
+        self.cap
+            .toward(if self.frame.aimed { 0 } else { u8::MAX }, now);
+        self.painter.cap = f32::from(self.cap.at(now)) / f32::from(u8::MAX);
         self.painter.paint(&mut self.pixmap, &self.frame);
         self.drawn = now;
         self.state.present(&self.pixmap)?;
@@ -760,7 +814,9 @@ impl Overlay {
         let moving = self.shake.moving()
             || self.pop.moving()
             || self.fade.moving(now)
-            || self.intro.moving();
+            || self.intro.moving()
+            || self.lift.moving(now)
+            || self.cap.moving(now);
         let motion = moving.then(|| self.drawn + motion::FRAME);
         let blink = self.blinking().then(|| self.caret.flips(self.drawn));
         let spin = self.spinner.next(self.drawn);

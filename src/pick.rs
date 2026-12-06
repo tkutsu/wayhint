@@ -255,6 +255,11 @@ pub fn pick(
     if config.hint_skip_findable && !start.text {
         shown.drop_findable();
     }
+    // What a held drag went down on keeps its ghost, not a hint: a drop
+    // back on it is Enter, where the pointer already is.
+    if let Some(anchor) = start.anchor {
+        shown.targets.retain(|t| t.hit != anchor.at);
+    }
     shown.merge_nearby(config.merge_distance);
     overlay.set_layout(shown);
     overlay.set_scroll_keys(config.verbs.scroll_keys());
@@ -272,7 +277,7 @@ pub fn pick(
     // A scene per drawing: `shown` changes when a block opens, so nothing
     // may keep borrowing it in between.
     // Whether the arrows moved the pointer while a drag is held: Enter
-    // drops there, so the hand goes back to where the drag started.
+    // drops there, not on a match.
     let mut aimed = false;
     let tags = |selector: &Selector, shown: &Snapshot, said: &Said, aimed: bool| {
         let scene = Scene {
@@ -280,7 +285,7 @@ pub fn pick(
             holding: start.anchor.is_some(),
         };
         Frame {
-            start: start.anchor.filter(|_| aimed),
+            aimed,
             ..frame(selector, config, &scene, said)
         }
     };

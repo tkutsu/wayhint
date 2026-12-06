@@ -539,8 +539,8 @@ pub struct Config {
     pub restore_on_exit: bool,
     /// Move to the current text match before acting: `[pointer] move_on_select`.
     pub move_on_select: bool,
-    /// A held drag's hand before each hint's letters and the current
-    /// match: `[pointer] drag_hand`.
+    /// A held drag's faded hand where it started and its cap on the
+    /// current match: `[pointer] drag_hand`.
     pub drag_hand: bool,
     /// Px one arrow press moves the pointer: `[pointer] nudge_px`.
     pub nudge: i32,
@@ -1389,7 +1389,7 @@ impl Config {
         );
         let _ = writeln!(
             out,
-            "drag_hand = {}   # while a drag is held, a hand before each hint and the current match; at its start once the arrows aim",
+            "drag_hand = {}   # while a drag is held, a faded hand where it started and a cap on the current match",
             self.drag_hand
         );
         let _ = writeln!(

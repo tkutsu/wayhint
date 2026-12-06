@@ -39,6 +39,12 @@ impl Color {
         Self { a, ..self }
     }
 
+    /// This colour with `by` of its opacity, from 0 to 1.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // within 0-255
+    pub fn faded(self, by: f32) -> Self {
+        self.alpha((f32::from(self.a) * by.clamp(0.0, 1.0)).round() as u8)
+    }
+
     /// Whether dark text reads better on it than light: its perceived
     /// brightness is over half.
     fn light(self) -> bool {
@@ -462,6 +468,17 @@ pub struct Mark {
     pub radius: f32,
     /// Vertical, then horizontal, in px, around the text's box.
     pub padding: [f32; 2],
+}
+
+impl Mark {
+    /// This mark with `by` of its opacity, fill and border alike.
+    pub fn faded(self, by: f32) -> Self {
+        Self {
+            background: self.background.faded(by),
+            border: self.border.faded(by),
+            ..self
+        }
+    }
 }
 
 /// Every match's mark, the current one's, and the words' first letters'.
