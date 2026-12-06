@@ -15,8 +15,7 @@ const halves = p => { const i = P9.indexOf(p); return [i % 3, Math.floor(i / 3)]
 // (APCA).
 const HEAT = ['#cce3fd', '#b6d5f8', '#9dc8f7', '#84b9f3', '#6aabf1', '#519ced', '#338ced', '#257de0', '#2370cd', '#1b64be', '#1757ac', '#0f4a96', '#0e3d7e'];
 const heatInk = i => i < 5 ? '#1d1d1f' : '#fff';
-// The ramp left to right, most used first, as the alphabet's scale and the
-// keyboard's legend draw it.
+// The ramp left to right, most used first, as the alphabet's scale draws it.
 const RAMP = `linear-gradient(90deg,${HEAT.map((_, i) => `light-dark(${HEAT[12 - i]},${HEAT[i]})`).join()})`;
 // A segmented control's sliding selection: segment `i` of `n`.
 const thumb = (i, n) => `--i:${Math.max(i, 0)};--n:${n};--on:${i < 0 ? 0 : 1}`;
@@ -289,7 +288,7 @@ keys() {
     const heat = rank < 0 ? '' : ` in" title="${c.toUpperCase()}: hint letter ${rank + 1} of ${letters.length}" style="--hl:${HEAT[light]};--hd:${HEAT[dark]};--kl:${heatInk(light)};--kd:${heatInk(dark)}`;
     return `<div class="kc${heat}">${rank >= 0 ? `<i>${rank + 1}</i>` : ''}${esc(c.toUpperCase())}${under[c] ? `<em>${esc(under[c][0])}</em>` : ''}</div>`;
   }).join('')}</div>`).join('');
-  return `<div class="kb">${keyboard}</div><div class="heat"><span>Used most</span><i style="background:${RAMP}"></i><span>Used least</span></div><div class="nks">${named.map(([k, l]) => `<span><kbd>${esc(k)}</kbd>${l}</span>`).join('')}</div><p class="cap2">Each action shows under its key. Capitals include Shift.</p>`;
+  return `<div class="kb">${keyboard}</div><div class="nks">${named.map(([k, l]) => `<span><kbd>${esc(k)}</kbd>${l}</span>`).join('')}</div><p class="cap2">Each action shows under its key. Capitals include Shift.</p>`;
 },
 hints() {
   const c = st['hints.color'];
