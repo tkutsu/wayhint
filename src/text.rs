@@ -4,9 +4,12 @@
 //! both are folded the same way first:
 //!
 //! - Accents go: `é` is `e` plus a combining accent (Unicode's canonical
-//!   decomposition), and the accent is dropped, so `α` finds `άλλο`.
+//!   decomposition), and the accent is dropped, so `α` finds `άλλο`. So do
+//!   Hebrew points and Arabic vowel marks. Other scripts' marks, such as
+//!   Hindi vowel signs or Thai vowels, are letters to their readers and stay.
 //! - Case goes: a query finds text in any case. Shift is for verbs,
-//!   never for the text.
+//!   never for the text. A final letter (Greek `ς`, Hebrew `ם`) is the
+//!   letter it ends a word with.
 //! - Every run of white space is one space, so a space finds a line break.
 //!
 //! AT-SPI counts in characters, Rust strings in bytes, and folding changes
@@ -265,6 +268,50 @@ fn in_word(c: char) -> bool {
     c.is_alphanumeric() || c == '_'
 }
 
+/// Whether `c` is a mark that only decorates its letter, which matching
+/// drops: Latin, Greek and Cyrillic accents, Hebrew points, Arabic vowel
+/// marks. A Hindi vowel sign or a Japanese voicing mark changes the
+/// letter, so it stays.
+fn is_accent(c: char) -> bool {
+    is_combining_mark(c)
+        && matches!(c,
+            '\u{300}'..='\u{36F}'       // combining diacritics
+            | '\u{483}'..='\u{489}'     // Cyrillic
+            | '\u{591}'..='\u{5C7}'     // Hebrew
+            | '\u{610}'..='\u{61A}' | '\u{64B}'..='\u{65F}' | '\u{670}' | '\u{6D6}'..='\u{6ED}' // Arabic
+            | '\u{1AB0}'..='\u{1AFF}' | '\u{1DC0}'..='\u{1DFF}' // more diacritics
+            | '\u{20D0}'..='\u{20FF}' | '\u{FE20}'..='\u{FE2F}' // symbols', half marks
+        )
+}
+
+/// A word-final letter as the letter it is: Greek `ς` is `σ`, Hebrew `ם`
+/// is `מ`.
+fn unfinal(c: char) -> char {
+    match c {
+        'ς' => 'σ',
+        'ך' => 'כ',
+        'ם' => 'מ',
+        'ן' => 'נ',
+        'ף' => 'פ',
+        'ץ' => 'צ',
+        _ => c,
+    }
+}
+
+/// Whether `c` belongs to a script written without spaces between words:
+/// Thai, Lao, Tibetan, Myanmar, Khmer, and Chinese and Japanese.
+fn unspaced(c: char) -> bool {
+    matches!(c,
+        '\u{E00}'..='\u{FFF}'           // Thai, Lao, Tibetan
+        | '\u{1000}'..='\u{109F}'       // Myanmar
+        | '\u{1780}'..='\u{17FF}'       // Khmer
+        | '\u{3040}'..='\u{30FF}'       // kana
+        | '\u{3400}'..='\u{4DBF}' | '\u{4E00}'..='\u{9FFF}' | '\u{F900}'..='\u{FAFF}' // Han
+        | '\u{FF66}'..='\u{FF9F}'       // half-width kana
+        | '\u{20000}'..='\u{3FFFF}'     // rarer Han
+    )
+}
+
 /// A text folded for matching, with the way back to the original.
 #[derive(Debug, Clone)]
 pub struct Folded {
@@ -321,12 +368,11 @@ impl Folded {
             // The callback gets each character `c` decomposes into: `é`
             // gives `e` then U+0301, the accent, which is dropped.
             decompose_canonical(c, |part| {
-                if is_combining_mark(part) {
+                if is_accent(part) {
                     return;
                 }
                 for lower in part.to_lowercase() {
-                    // A word-final sigma is the same letter.
-                    folded.push(if lower == 'ς' { 'σ' } else { lower }, at);
+                    folded.push(unfinal(lower), at);
                 }
             });
         }
@@ -347,13 +393,14 @@ impl Folded {
     /// `con` finds `contact` and `Control`, not `falcon`; it may go on
     /// into a phrase (`save fi`). A query that starts with something other
     /// than a word character (`--help`, `/home`) can't start inside a word,
-    /// so word mode finds it anywhere. Line and sentence modes restrict
-    /// punctuation queries to their starts too. None for an empty query, which would match
-    /// between every two characters.
+    /// so word mode finds it anywhere; so is one in a script written
+    /// without spaces (Thai, Japanese), whose words nothing marks. Line and
+    /// sentence modes restrict these queries to their starts too. None for
+    /// an empty query, which would match between every two characters.
     pub fn find<'a>(&'a self, query: &'a str) -> impl Iterator<Item = Range<u32>> + 'a {
         let starts: Box<dyn Iterator<Item = usize>> = match query.chars().next() {
             None => Box::new(std::iter::empty()),
-            Some(c) if in_word(c) || self.boundary != MatchStart::Word => {
+            Some(c) if in_word(c) && !unspaced(c) || self.boundary != MatchStart::Word => {
                 Box::new(self.starts.iter().copied())
             }
             Some(_) => Box::new(self.text.match_indices(query).map(|(at, _)| at)),
@@ -787,6 +834,32 @@ mod tests {
     fn a_query_that_starts_with_punctuation_is_found_anywhere() {
         assert_eq!(find("run --help", "--help"), [(4, 10)]);
         assert_eq!(find("~/home", "/home"), [(1, 6)]);
+    }
+
+    #[test]
+    fn hebrew_points_and_final_letters_fold() {
+        assert_eq!(find("שָׁלוֹם", "שלום"), [(0, 7)], "points dropped");
+        assert_eq!(find("שלום עולם", "עולמ"), [(5, 9)], "final mem is mem");
+        assert_eq!(find("שלום", "של"), [(0, 2)]);
+    }
+
+    #[test]
+    fn vowel_signs_that_change_the_letter_stay() {
+        assert_eq!(find("किताब", "कि"), [(0, 2)]);
+        assert_eq!(find("किताब", "का"), [], "a different vowel");
+        assert_eq!(find("كِتَاب", "كتاب"), [(0, 6)], "Arabic vowel marks drop");
+        assert_eq!(find("がっこう", "かっ"), [], "voicing changes the kana");
+    }
+
+    #[test]
+    fn scripts_without_spaces_match_anywhere() {
+        assert_eq!(find("สวัสดีครับ", "ครับ"), [(6, 10)]);
+        assert_eq!(find("東京都に住む", "京都"), [(1, 3)]);
+        assert_eq!(
+            find_from("東京都", "京都", MatchStart::Line),
+            [],
+            "line mode keeps its starts"
+        );
     }
 
     #[test]

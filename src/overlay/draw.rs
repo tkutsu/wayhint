@@ -15,13 +15,14 @@
 //! The input box holds what's typed, and under it a message in its
 //! colour.
 
-use std::collections::HashMap;
+use std::{cell::RefCell, collections::HashMap, rc::Rc};
 
 use anyhow::Result;
 use tiny_skia::{
     BlendMode, FillRule, FilterQuality, IntRect, Mask, Paint, Path, PathBuilder, Pixmap,
     PixmapPaint, PremultipliedColorU8, Rect, Stroke, Transform,
 };
+use unicode_bidi::ParagraphBidiInfo;
 
 use crate::{
     action::Action,
@@ -629,9 +630,10 @@ impl Painter {
                 typed.faint = Some(0);
             }
             let shown = self.input.scrolled(&typed, room.max(0.0));
-            // Just before the placeholder, as the field is empty; else
-            // just after what's typed.
-            let end = if frame.status.placeholder() {
+            // Just before the placeholder, as the field is empty, or before
+            // Hebrew or Arabic, where the next letter goes; else just after
+            // what's typed.
+            let end = if frame.status.placeholder() || from_right(&shown.text) {
                 x - CARET - CARET_GAP
             } else {
                 x + self.input.width(&shown.text) + CARET_GAP
@@ -1121,11 +1123,21 @@ fn padded(r: BoxRect, [pad_y, pad_x]: [f32; 2]) -> Option<Rect> {
     )
 }
 
+/// The fonts a [`TextPainter`] borrows letters from, `None` where fontconfig
+/// has none: by letter, and by file, so a script's letters load its font once.
+#[derive(Default)]
+struct Fallbacks {
+    letters: HashMap<char, Option<Rc<fontdue::Font>>>,
+    files: HashMap<font::File, Option<Rc<fontdue::Font>>>,
+}
+
 /// A font and glyph cache for one look; the tags and the input box have
 /// their own.
 struct TextPainter {
     style: Style,
-    font: fontdue::Font,
+    font: Rc<fontdue::Font>,
+    /// Fonts for the letters `font` lacks, found on first use.
+    fallbacks: RefCell<Fallbacks>,
     /// Buffer px per logical px: glyphs are rasterized this much bigger.
     scale: f32,
     /// Distance from a line's top to its baseline, and its full height,
@@ -1146,7 +1158,8 @@ impl TextPainter {
             });
         Ok(Self {
             style: style.clone(),
-            font,
+            font: Rc::new(font),
+            fallbacks: RefCell::default(),
             scale,
             ascent,
             line_height,
@@ -1154,9 +1167,31 @@ impl TextPainter {
         })
     }
 
+    /// The font that has `letter`: the style's own, else the one fontconfig
+    /// picks for it in the same style, else the style's own again, to draw
+    /// its missing-letter box.
+    fn font_for(&self, letter: char) -> Rc<fontdue::Font> {
+        if self.font.has_glyph(letter) {
+            return Rc::clone(&self.font);
+        }
+        let mut fallbacks = self.fallbacks.borrow_mut();
+        let Fallbacks { letters, files } = &mut *fallbacks;
+        let size = self.style.size * self.scale;
+        let found = letters.entry(letter).or_insert_with(|| {
+            let file = font::covering(&self.style.font, letter).ok()?;
+            let font = files
+                .entry(file)
+                .or_insert_with_key(|file| font::open(file, size).ok().map(Rc::new));
+            font.clone().filter(|f| f.has_glyph(letter))
+        });
+        Rc::clone(found.as_ref().unwrap_or(&self.font))
+    }
+
     /// How far a letter moves the pen, in logical px.
     fn advance(&self, letter: char) -> f32 {
-        self.font.metrics(letter, self.style.size).advance_width
+        self.font_for(letter)
+            .metrics(letter, self.style.size)
+            .advance_width
     }
 
     /// How wide `text` is, in logical px.
@@ -1377,7 +1412,9 @@ impl TextPainter {
                 } else if row.keys && i > 0 {
                     pen += columns[i] - self.width(cell);
                 }
-                for letter in cell.chars() {
+                let first = index;
+                for (at, letter) in visual(cell) {
+                    let index = first + at;
                     let color = if row.faint.is_some_and(|from| index >= from) {
                         faint
                     } else if index < row.dimmed || row.keys && (i > 0 || note) {
@@ -1386,10 +1423,9 @@ impl TextPainter {
                         row.color
                     };
                     pen += self.letter(pixmap, (pen, baseline), letter, color);
-                    index += 1;
                 }
                 // The tab counts as a character.
-                index += 1;
+                index = first + cell.chars().count() + 1;
                 start += columns.get(i).copied().unwrap_or_default() + gap;
             }
             top += self.line_height;
@@ -1431,7 +1467,7 @@ impl TextPainter {
 
     /// A letter in `color`, rasterized on first use at the buffer's size.
     fn glyph(&mut self, letter: char, color: Color) -> &Glyph {
-        let (font, size) = (&self.font, self.style.size * self.scale);
+        let (font, size) = (self.font_for(letter), self.style.size * self.scale);
         // `entry().or_insert_with` looks the key up once and runs the closure
         // only when it's missing: the cache in one line.
         self.glyphs.entry((letter, color)).or_insert_with(|| {
@@ -1442,6 +1478,31 @@ impl TextPainter {
             }
         })
     }
+}
+
+/// `text`'s letters in the order they show, each with its place in `text`:
+/// Hebrew and Arabic run right to left, and a text that starts with them
+/// reads from the right as a whole, as Unicode's bidi rules have it.
+fn visual(text: &str) -> Vec<(usize, char)> {
+    let letters: Vec<_> = text.chars().enumerate().collect();
+    if text.is_ascii() {
+        return letters;
+    }
+    let bidi = ParagraphBidiInfo::new(text, None);
+    if bidi.is_pure_ltr {
+        return letters;
+    }
+    let levels = bidi.reordered_levels_per_char(0..text.len());
+    ParagraphBidiInfo::reorder_visual(&levels)
+        .into_iter()
+        .map(|at| letters[at])
+        .collect()
+}
+
+/// Whether `text` reads from the right: its first letter with a direction
+/// is Hebrew or Arabic.
+fn from_right(text: &str) -> bool {
+    !text.is_ascii() && unicode_bidi::get_base_direction(text) == unicode_bidi::Direction::Rtl
 }
 
 /// Where a tag of `size` goes with its `position` point on `at`, nudged to
@@ -2122,6 +2183,39 @@ mod tests {
     use crate::style::{Notice, StartMark};
 
     const BUTTON: BoxRect = BoxRect::new(100, 100, 60, 20);
+
+    #[test]
+    fn hebrew_and_arabic_show_right_to_left() {
+        let shown = |text: &str| visual(text).into_iter().map(|(_, c)| c).collect::<String>();
+        assert_eq!(shown("save as"), "save as");
+        assert_eq!(shown("שלום"), "םולש");
+        assert_eq!(
+            shown("go שלום"),
+            "go םולש",
+            "a stretch in a line from the left"
+        );
+        assert_eq!(shown("שלום 12"), "12 םולש", "a line from the right");
+        assert_eq!(visual("שב")[0], (1, 'ב'), "each letter keeps its place");
+        assert!(from_right("שלום go") && !from_right("go שלום") && !from_right("12"));
+    }
+
+    #[test]
+    fn a_letter_the_font_lacks_comes_from_another() {
+        let painter = TextPainter::new(&Style::default(), 1.0).unwrap();
+        for letter in ['ש', 'ก', 'あ'] {
+            // A machine with no font for the script draws the missing-letter box.
+            if font::covering("sans-serif", letter)
+                .and_then(|file| font::open(&file, 11.0))
+                .is_ok_and(|font| font.has_glyph(letter))
+            {
+                assert!(painter.font_for(letter).has_glyph(letter), "{letter}");
+            }
+        }
+        assert!(
+            Rc::ptr_eq(&painter.font_for('a'), &painter.font),
+            "its own letters"
+        );
+    }
 
     /// A painter over 400 x 300, with these `controls` as targets.
     fn among(controls: &[BoxRect]) -> Painter {
