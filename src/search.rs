@@ -1624,11 +1624,7 @@ mod tests {
             legend.contains("Scroll up\tPageUp\n"),
             "a scroll acts at once"
         );
-        assert!(legend.contains("Close\tEsc\n"), "{legend}");
-        assert!(
-            legend.ends_with("\nAction letters are uppercase"),
-            "{legend}"
-        );
+        assert!(legend.ends_with("Close\tEsc"), "{legend}");
         assert!(!legend.contains("Backspace"), "{legend}");
     }
 }

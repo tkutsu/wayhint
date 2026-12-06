@@ -62,7 +62,7 @@ const SECTIONS = [
     {k: 'keys.alphabet', label: 'Alphabet', t: 'text', mono: 1, wide: 1, scale: 1, d: 'fjdkslaghrueiwoqptyvmcxzbn'},
     {k: 'keys.default_action', label: 'Default action', t: 'sel', d: 'left', o: [['left', 'Left click'], ['right', 'Right click'], ['middle', 'Middle click'], ['double', 'Double click'], ['hover', 'Hover']],
      sub: 'What a hint does when you type it without an action key first.'}]},
-  {title: 'Actions', note: 'Press an action’s key, then type a hint. To change a key, click it and press the new one; Backspace turns it off. Capitals include Shift, so R is Shift+R.',
+  {title: 'Actions', note: 'Press an action’s key, then type a hint. To change a key, click it and press the new one; Backspace turns it off. Capital letters mean hold Shift: R is Shift+R.',
    rows: VERBS.map(([n, label, , d, sub]) => ({k: 'keys.' + n, label, t: 'cap', d, sub, nullable: n !== 'close'}))}]},
 {id: 'hints', name: 'Hint Mode', tile: '#f5b400', desc: 'A hint on every control. Type its letters to act.', groups: [
   {title: 'Behaviour', rows: [
@@ -288,7 +288,7 @@ keys() {
     const heat = rank < 0 ? '' : ` in" title="${c.toUpperCase()}: hint letter ${rank + 1} of ${letters.length}" style="--hl:${HEAT[light]};--hd:${HEAT[dark]};--kl:${heatInk(light)};--kd:${heatInk(dark)}`;
     return `<div class="kc${heat}">${rank >= 0 ? `<i>${rank + 1}</i>` : ''}${esc(c.toUpperCase())}${under[c] ? `<em>${esc(under[c][0])}</em>` : ''}</div>`;
   }).join('')}</div>`).join('');
-  return `<div class="kb">${keyboard}</div><div class="nks">${named.map(([k, l]) => `<span><kbd>${esc(k)}</kbd>${l}</span>`).join('')}</div><p class="cap2">Each action shows under its key. Capitals include Shift.</p>`;
+  return `<div class="kb">${keyboard}</div><div class="nks">${named.map(([k, l]) => `<span><kbd>${esc(k)}</kbd>${l}</span>`).join('')}</div><p class="cap2">Hold Shift for the actions shown under keys.</p>`;
 },
 hints() {
   const c = st['hints.color'];

@@ -887,8 +887,6 @@ impl Verbs {
             lines.push(line(Icon::Settings, "Settings", label));
         }
         lines.push(line(Icon::Close, "Close", &self.close.1));
-        lines.push((None, String::new()));
-        lines.push((None, "Action letters are uppercase".into()));
         Message::legend(lines)
     }
 
