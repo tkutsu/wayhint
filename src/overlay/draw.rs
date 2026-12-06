@@ -239,6 +239,10 @@ pub struct Painter {
     pub caret: bool,
     /// The spinner where the count goes, while the windows are read.
     pub spin: Option<Spin>,
+    /// How much of the arrows' glyph shows, from 0 to 1: it takes the
+    /// count's place while the arrows move the pointer, as a password
+    /// field marks Caps Lock.
+    pub steering: f32,
     /// The input box at rest in each mode, as it shows: the box keeps the
     /// widest one's width. Empty, it fits what it shows.
     pub resting: Vec<Status>,
@@ -337,6 +341,7 @@ impl Painter {
             entrance: Entrance::REST,
             caret: false,
             spin: None,
+            steering: 0.0,
             pop: 0.0,
             resting: Vec::new(),
             count: true,
@@ -543,9 +548,9 @@ impl Painter {
 
     /// The input box: the dot, the armed verb as a token, what's typed in
     /// `line`, and right-aligned the spinner, the no-match mark, the match
-    /// count or the placeholder's keys, with room for a `message` box
-    /// beside it. While the spinner turns, the placeholder fades: the keys
-    /// wait. It
+    /// count, or the arrows' glyph as it fades over the placeholder's
+    /// keys, with room for a `message` box beside it. While the spinner
+    /// turns, the placeholder fades: the keys wait. It
     /// keeps its resting width: a longer line scrolls, its start giving
     /// way, as a text field's does. Says where it went, before the shake.
     fn paint_input_box(
@@ -563,12 +568,19 @@ impl Painter {
         let mark = style.size * MISSED;
         let missed = frame.status.missed();
         let keys = &frame.status.keys;
+        // Where the arrows step between matches, the count already moves.
+        let steering = if self.spin.is_some() || missed || count.is_some() {
+            0.0
+        } else {
+            self.steering
+        };
         let reserved = if self.spin.is_some() || missed {
             mark + COUNT_GAP
         } else if count.is_some() {
             count_width + COUNT_GAP
-        } else if !keys.is_empty() {
-            self.caps_width(keys) + COUNT_GAP
+        } else if !keys.is_empty() || steering > 0.0 {
+            let glyph = if steering > 0.0 { mark } else { 0.0 };
+            self.caps_width(keys).max(glyph) + COUNT_GAP
         } else {
             0.0
         };
@@ -639,9 +651,17 @@ impl Painter {
             let row = self.input.row(&count, 0, count.chars().count());
             self.input
                 .draw_rows(pixmap, (right - count_width, top), &[row]);
-        } else if !keys.is_empty() {
-            let faint = frame.status.showing_help();
-            self.paint_keys(pixmap, (right - self.caps_width(keys), middle), keys, faint);
+        } else {
+            if !keys.is_empty() {
+                let faint = frame.status.showing_help();
+                let at = (right - self.caps_width(keys), middle);
+                self.paint_keys(pixmap, at, keys, faint, 1.0 - steering);
+            }
+            if steering > 0.0 {
+                let ink = self.input.style.dimmed.faded(steering);
+                let at = (right - mark, middle - mark / 2.0);
+                self.input.icon_sized(pixmap, Icon::Move, at, mark, ink);
+            }
         }
         Some(spot)
     }
@@ -704,20 +724,21 @@ impl Painter {
 
     /// The placeholder's `keys` as dimmed keycaps in the messages' smaller
     /// text, the first's left edge at `x`, centred on `y`: fainter while
-    /// the legend they lead to is up.
+    /// the legend they lead to is up, and `shown` of them as the arrows'
+    /// glyph takes their place.
     fn paint_keys(
         &mut self,
         pixmap: &mut Pixmap,
         (mut x, y): (f32, f32),
         keys: &[String],
         faint: bool,
+        shown: f32,
     ) {
-        let dimmed = self.input.style.dimmed;
-        let ink = if faint {
-            dimmed.alpha(dimmed.a / 2)
-        } else {
-            dimmed
-        };
+        let ink = self
+            .input
+            .style
+            .dimmed
+            .faded(if faint { shown / 2.0 } else { shown });
         let [pad_y, pad_x] = CAP_PAD;
         let height = self.messages.line_height + 2.0 * pad_y;
         let top = y - height / 2.0;
@@ -2382,6 +2403,43 @@ mod tests {
         assert!(
             typed[2] < from,
             "the text gives way before the count: {typed:?} {from}"
+        );
+    }
+
+    #[test]
+    fn the_arrows_glyph_takes_the_keys_place_unless_a_count_shows() {
+        let mut painter = boxed([10, 10]);
+        let idle = Status::idle(false, false).offering_help(Some("?"));
+        painter.resting = vec![idle.clone()];
+        let paint = |painter: &mut Painter, status: &Status, steering: f32| {
+            painter.steering = steering;
+            let mut pixmap = Pixmap::new(800, 200).unwrap();
+            let frame = Frame {
+                status: status.clone(),
+                ..Frame::default()
+            };
+            painter.paint(&mut pixmap, &frame);
+            pixmap
+        };
+        let still = paint(&mut painter, &idle, 0.0);
+        let steered = paint(&mut painter, &idle, 1.0);
+        let boxed = bounds(&still, |p| p.alpha() > 0x80);
+        assert_eq!(bounds(&steered, |p| p.alpha() > 0x80), boxed, "same box");
+        let differs: Vec<i32> = (0..800)
+            .filter(|&x| (0..200).any(|y| still.pixel(x, y) != steered.pixel(x, y)))
+            .filter_map(|x| i32::try_from(x).ok())
+            .collect();
+        assert!(!differs.is_empty(), "the glyph shows");
+        assert!(
+            differs[0] > i32::midpoint(boxed[0], boxed[2]),
+            "only the trailing slot changes: {differs:?} in {boxed:?}"
+        );
+
+        let counted = Status::text(None, false, Some("save"), Some((1, 3)));
+        assert_eq!(
+            paint(&mut painter, &counted, 1.0).data(),
+            paint(&mut painter, &counted, 0.0).data(),
+            "the count stays: the arrows step between matches"
         );
     }
 

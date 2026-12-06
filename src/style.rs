@@ -39,6 +39,12 @@ impl Color {
         Self { a, ..self }
     }
 
+    /// This colour with `shown` of its opacity, from 0 to 1.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // within 0-255
+    pub fn faded(self, shown: f32) -> Self {
+        self.alpha((f32::from(self.a) * shown.clamp(0.0, 1.0)).round() as u8)
+    }
+
     /// Whether dark text reads better on it than light: its perceived
     /// brightness is over half.
     fn light(self) -> bool {

@@ -171,6 +171,8 @@ pub struct Overlay {
     caret: motion::Caret,
     /// The input box's spinner, while the windows are read.
     spinner: motion::Spinner,
+    /// The arrows' glyph in the input box, while they move the pointer.
+    steering: motion::Level,
     /// When the frame on screen was drawn: motion draws one a [`motion::FRAME`].
     drawn: Instant,
     /// The help key, named in the box's placeholder between rounds too.
@@ -314,6 +316,7 @@ impl Overlay {
             intro: motion::Intro::default(),
             caret: motion::Caret::new(Instant::now()),
             spinner: motion::Spinner::default(),
+            steering: motion::Level::new(0, Instant::now()),
             drawn: Instant::now(),
             help: None,
         };
@@ -738,6 +741,8 @@ impl Overlay {
         self.painter.entrance = self.intro.at(now);
         self.painter.caret = self.blinking() && self.caret.shows(now);
         self.painter.spin = self.spinner.at(now);
+        self.steering.toward(self.steered(now), now);
+        self.painter.steering = f32::from(self.steering.at(now)) / f32::from(u8::MAX);
         self.painter.paint(&mut self.pixmap, &self.frame);
         self.drawn = now;
         self.state.present(&self.pixmap)?;
@@ -755,16 +760,38 @@ impl Overlay {
     }
 
     /// When the next frame is due: one a [`motion::FRAME`] while something
-    /// moves, else when the caret next shows or hides or the spinner steps.
+    /// moves, else when the caret next shows or hides, the spinner steps or
+    /// the arrows' glyph goes.
     fn next_frame(&self, now: Instant) -> Option<Instant> {
         let moving = self.shake.moving()
             || self.pop.moving()
             || self.fade.moving(now)
+            || self.steering.moving(now)
             || self.intro.moving();
         let motion = moving.then(|| self.drawn + motion::FRAME);
         let blink = self.blinking().then(|| self.caret.flips(self.drawn));
         let spin = self.spinner.next(self.drawn);
-        motion.into_iter().chain(blink).chain(spin).min()
+        let unsteer = self
+            .state
+            .holds
+            .stops()
+            .filter(|_| self.steering.target() > 0);
+        motion
+            .into_iter()
+            .chain(blink)
+            .chain(spin)
+            .chain(unsteer)
+            .min()
+    }
+
+    /// How much of the arrows' glyph shows at `now`, out of 255: all of
+    /// it while they move the pointer.
+    fn steered(&self, now: Instant) -> u8 {
+        if self.state.holds.steering(now) {
+            u8::MAX
+        } else {
+            0
+        }
     }
 
     /// Draws the frame that's due, if one is, while a scan keeps the run
@@ -783,9 +810,11 @@ impl Overlay {
     }
 
     /// Whether the frame on screen is out of date at `now`: the peek key
-    /// changed what it fades, or a frame of motion or the blink is due.
+    /// changed what it fades, an arrow went down, or a frame of motion or
+    /// the blink is due.
     fn redraw_due(&self, now: Instant) -> bool {
         self.state.peek.faded(now) != self.fade.target()
+            || self.steered(now) != self.steering.target()
             || self.next_frame(now).is_some_and(|due| due <= now)
     }
 

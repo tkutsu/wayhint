@@ -1,5 +1,5 @@
 //! The overlay's motion: the input box's entrance and shake, the peek's
-//! fade, the current match's pop, the caret's blink and the spinner. Each
+//! fade, the arrows' glyph, the current match's pop, the caret's blink and the spinner. Each
 //! is a pure function of time. All but the caret and the spinner settle
 //! within a fraction of a second; those two step a few times a second,
 //! so the overlay is never busy drawing for long, and holds still once
@@ -111,8 +111,9 @@ fn swing(elapsed: Duration) -> f32 {
 const FADE_OUT: Duration = Duration::from_millis(200);
 const FADE_IN: Duration = Duration::from_millis(120);
 
-/// The overlay's opacity out of 255, easing toward a peek's level and
-/// back. A change of mind halfway turns around from where it is.
+/// An opacity out of 255, easing toward a peek's level and back, or the
+/// arrows' glyph in and out. A change of mind halfway turns around from
+/// where it is.
 #[derive(Debug)]
 pub struct Level {
     from: f32,
@@ -121,12 +122,18 @@ pub struct Level {
 }
 
 impl Level {
-    pub fn new(now: Instant) -> Self {
+    /// At rest at `at`.
+    pub fn new(at: u8, now: Instant) -> Self {
         Self {
-            from: f32::from(u8::MAX),
-            to: u8::MAX,
+            from: f32::from(at),
+            to: at,
             since: now,
         }
+    }
+
+    /// What it's headed toward.
+    pub fn target(&self) -> u8 {
+        self.to
     }
 
     /// Heads toward `to`, unless it's already headed there.
@@ -178,8 +185,8 @@ impl Fade {
     pub fn new(now: Instant) -> Self {
         Self {
             faded: Faded::Nothing,
-            tags: Level::new(now),
-            input: Level::new(now),
+            tags: Level::new(u8::MAX, now),
+            input: Level::new(u8::MAX, now),
         }
     }
 
@@ -579,7 +586,7 @@ mod tests {
     #[test]
     fn the_level_eases_down_and_back_from_where_it_is() {
         let start = Instant::now();
-        let mut level = Level::new(start);
+        let mut level = Level::new(u8::MAX, start);
         assert!(!level.moving(start));
         level.toward(0x20, start);
         let halfway = level.at(start + ms(100));
@@ -587,7 +594,7 @@ mod tests {
         assert_eq!(level.at(start + ms(200)), 0x20);
         assert!(!level.moving(start + ms(200)));
         // Let go halfway: back up from there, without a jump.
-        let mut turned = Level::new(start);
+        let mut turned = Level::new(u8::MAX, start);
         turned.toward(0x20, start);
         let from = turned.at(start + ms(50));
         turned.toward(u8::MAX, start + ms(50));

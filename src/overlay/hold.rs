@@ -16,6 +16,9 @@ use crate::{geometry::Point, keys::KeyCode};
 const DELAY: Duration = Duration::from_millis(250);
 /// How often a held arrow ticks after that.
 const EVERY: Duration = Duration::from_millis(25);
+/// How long the arrows still count as moving the pointer once the last is
+/// let go: taps in a row read as one stretch of moving.
+const LINGER: Duration = Duration::from_millis(300);
 /// How often a held scroll key turns the wheel another notch after `DELAY`:
 /// the seat's key repeat (often 25-50 a second) would race down the page.
 const NOTCH_EVERY: Duration = Duration::from_millis(50);
@@ -82,6 +85,8 @@ pub struct Holds {
     /// Ticks so far: 0 until the first.
     ticks: u16,
     next: Option<Instant>,
+    /// When the last arrow came up, while none is down.
+    up: Option<Instant>,
 }
 
 impl Holds {
@@ -90,20 +95,24 @@ impl Holds {
         if self.keys.is_empty() {
             self.ticks = 0;
             self.next = Some(now + DELAY);
+            self.up = None;
         }
         if !self.keys.contains(&code) {
             self.keys.push(code);
         }
     }
 
-    /// A key was let go. True if it was a held arrow, which acted as it
-    /// went down, so its release does nothing more.
-    pub fn release(&mut self, code: KeyCode) -> bool {
+    /// A key was let go at `now`. True if it was a held arrow, which acted
+    /// as it went down, so its release does nothing more.
+    pub fn release(&mut self, code: KeyCode, now: Instant) -> bool {
         let before = self.keys.len();
         self.keys.retain(|&key| key != code);
         let released = self.keys.len() != before;
         if self.keys.is_empty() {
             self.clear();
+            if released {
+                self.up = Some(now);
+            }
         }
         released
     }
@@ -113,11 +122,23 @@ impl Holds {
         self.keys.is_empty()
     }
 
+    /// Whether the arrows are moving the pointer at `now`: one is down,
+    /// or the last came up less than [`LINGER`] ago.
+    pub fn steering(&self, now: Instant) -> bool {
+        !self.keys.is_empty() || self.stops().is_some_and(|stop| now < stop)
+    }
+
+    /// When the arrows stop counting as moving, once all are up.
+    pub fn stops(&self) -> Option<Instant> {
+        self.up.map(|up| up + LINGER)
+    }
+
     /// Forgets every arrow: new tags, or the keyboard handed back.
     pub fn clear(&mut self) {
         self.keys.clear();
         self.ticks = 0;
         self.next = None;
+        self.up = None;
     }
 
     /// When the next tick is due, if an arrow is down.
@@ -232,11 +253,11 @@ mod tests {
         );
         assert_eq!(holds.next(), Some(late + EVERY));
         assert!(
-            holds.release(KeyCode::UP),
+            holds.release(KeyCode::UP, start),
             "a held arrow's release does nothing"
         );
         assert_eq!(holds.next(), None);
-        assert!(!holds.release(KeyCode::UP));
+        assert!(!holds.release(KeyCode::UP, start));
     }
 
     #[test]
@@ -246,7 +267,7 @@ mod tests {
         holds.press(KeyCode::UP, start);
         holds.press(KeyCode::LEFT, start + EVERY);
         assert_eq!(holds.due(start + DELAY), Some((Point::new(-1, -1), 1)));
-        assert!(holds.release(KeyCode::UP));
+        assert!(holds.release(KeyCode::UP, start));
         let both = start + DELAY + EVERY;
         assert_eq!(
             holds.due(both),
@@ -265,11 +286,30 @@ mod tests {
         holds.press(KeyCode::DOWN, start);
         holds.press(KeyCode::UP, start);
         assert_eq!(holds.due(start + DELAY), Some((Point::default(), 1)));
-        holds.release(KeyCode::UP);
-        holds.release(KeyCode::DOWN);
+        holds.release(KeyCode::UP, start);
+        holds.release(KeyCode::DOWN, start);
         let again = start + DELAY + EVERY;
         holds.press(KeyCode::LEFT, again);
         assert_eq!(holds.next(), Some(again + DELAY));
         assert_eq!(holds.due(again + DELAY), Some((Point::new(-1, 0), 1)));
+    }
+
+    #[test]
+    fn the_arrows_steer_while_down_and_a_moment_after() {
+        let start = Instant::now();
+        let mut holds = Holds::default();
+        assert!(!holds.steering(start));
+        holds.press(KeyCode::UP, start);
+        assert!(holds.steering(start + Duration::from_secs(5)), "held");
+        assert_eq!(holds.stops(), None, "no end while one is down");
+        let up = start + DELAY;
+        holds.release(KeyCode::UP, up);
+        assert!(holds.steering(up + LINGER / 2), "a tap's gap");
+        assert!(!holds.steering(up + LINGER));
+        assert_eq!(holds.stops(), Some(up + LINGER));
+        holds.press(KeyCode::LEFT, up + LINGER / 2);
+        assert_eq!(holds.stops(), None, "a tap soon after carries on");
+        holds.clear();
+        assert!(!holds.steering(up), "the keyboard handed back");
     }
 }

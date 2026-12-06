@@ -381,7 +381,7 @@ impl State {
             self.peek.since = None;
             return;
         }
-        if self.holds.release(code) {
+        if self.holds.release(code, Instant::now()) {
             self.events
                 .retain(|event| !matches!(event, Event::Held(..)));
         }
