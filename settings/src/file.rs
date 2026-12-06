@@ -122,7 +122,7 @@ mod tests {
     #[test]
     fn the_real_defaults_file_lists_every_setting() {
         let found = defaults(include_str!("../../config.default.toml"));
-        assert_eq!(found["keys.alphabet"], json!("ehatincsulodypmgfxwbvqkzj"));
+        assert_eq!(found["keys.alphabet"], json!("fjdkslaghrueiwoqptyvmcxzbn"));
         assert_eq!(found["scan.refresh_ms"], json!(500));
         assert_eq!(found["input.visible"], json!(true));
         assert!(found.len() >= 40, "{}", found.len());
