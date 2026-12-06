@@ -470,6 +470,17 @@ pub struct Mark {
     pub padding: [f32; 2],
 }
 
+impl Mark {
+    /// This mark with `by` of its opacity, fill and border alike.
+    pub fn faded(self, by: f32) -> Self {
+        Self {
+            background: self.background.faded(by),
+            border: self.border.faded(by),
+            ..self
+        }
+    }
+}
+
 /// Every match's mark, the current one's, and the words' first letters'.
 #[derive(Debug, Clone, Copy, PartialEq)]
 pub struct Marks {

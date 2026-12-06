@@ -126,7 +126,7 @@ const SECTIONS = [
      sub: 'Moves the pointer to the selected match as you type. When off, it moves only when you act.'}]},
   {title: 'Drag', rows: [
     {k: 'pointer.drag_hand', label: 'Show drag hand', t: 'sw', d: true,
-     sub: 'While you drag, a hand marks each hint and the selected match. Once the arrows move the pointer, it marks where the drag started.'}]},
+     sub: 'While you drag, a faded hand stays where the drag started, and a hand caps the selected match.'}]},
   {title: 'Movement', rows: [
     {k: 'pointer.nudge_px', label: 'Arrow step', t: 'range', d: 10, min: 1, max: 50, unit: 'px',
      sub: 'How far one press of an arrow key moves the pointer. Holding an arrow speeds it up.'},

@@ -251,7 +251,7 @@ impl Typing {
         };
         let verb = self.selected_command().armed().map(Action::name);
         Frame {
-            start: self.anchor.filter(|_| self.aimed),
+            aimed: self.aimed && self.anchor.is_some(),
             ..frame(
                 Some(&self.search),
                 self.stale,
@@ -1298,20 +1298,19 @@ mod tests {
     }
 
     #[test]
-    fn a_drags_hand_goes_back_to_its_start_once_the_arrows_aim() {
+    fn a_held_drag_is_aimed_once_the_arrows_move_the_pointer() {
         let config = config("");
         let (_, mut now) = typing("save", Action::Left);
         now.aimed = true;
-        assert_eq!(now.draw(&config).start, None, "no drag held");
-        let from = DragStart {
+        assert!(!now.draw(&config).aimed, "no drag held");
+        now.anchor = Some(DragStart {
             at: Point::new(10, 10),
             text: None,
-        };
-        now.anchor = Some(from);
+        });
         now.aimed = false;
-        assert_eq!(now.draw(&config).start, None, "Enter drops on the match");
+        assert!(!now.draw(&config).aimed, "Enter drops on the match");
         now.aimed = true;
-        assert_eq!(now.draw(&config).start, Some(from));
+        assert!(now.draw(&config).aimed);
     }
 
     #[test]

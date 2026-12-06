@@ -1,9 +1,9 @@
 //! The overlay's motion: the input box's entrance and shake, the peek's
-//! fade, the arrows' glyph, the current match's pop, the caret's blink and the spinner. Each
-//! is a pure function of time. All but the caret and the spinner settle
-//! within a fraction of a second; those two step a few times a second,
-//! so the overlay is never busy drawing for long, and holds still once
-//! all is at rest.
+//! fade, the arrows' glyph, the current match's pop, a drag's lift, the
+//! caret's blink and the spinner. Each is a pure function of time. All
+//! but the caret and the spinner settle within a fraction of a second;
+//! those two step a few times a second, so the overlay is never busy
+//! drawing for long, and holds still once all is at rest.
 
 use std::{
     f32::consts::{PI, TAU},
@@ -313,8 +313,8 @@ impl Intro {
         let t = elapsed.as_secs_f32();
         let faded = (t / INTRO_FADE.as_secs_f32()).min(1.0);
         Entrance {
-            scale: INTRO_SCALE + (1.0 - INTRO_SCALE) * settle(t),
-            opacity: 1.0 - (1.0 - faded).powi(3),
+            scale: INTRO_SCALE + (1.0 - INTRO_SCALE) * settle(t, INTRO_RESPONSE, INTRO_DAMPING),
+            opacity: ease(faded),
         }
     }
 
@@ -323,12 +323,103 @@ impl Intro {
     }
 }
 
-/// A damped spring's way from 0 to 1, `t` s after it's let go.
-fn settle(t: f32) -> f32 {
-    let natural = TAU / INTRO_RESPONSE;
-    let decay = INTRO_DAMPING * natural;
-    let damped = natural * (1.0 - INTRO_DAMPING * INTRO_DAMPING).sqrt();
+/// A damped spring's way from 0 to 1, `t` s after it's let go, with a
+/// swing taking `response` s and `damping` of the bounce damped away.
+fn settle(t: f32, response: f32, damping: f32) -> f32 {
+    let natural = TAU / response;
+    let decay = damping * natural;
+    let damped = natural * (1.0 - damping * damping).sqrt();
     1.0 - (-decay * t).exp() * ((damped * t).cos() + decay / damped * (damped * t).sin())
+}
+
+/// Quick at first, gentle at the end: `t` from 0 to 1.
+fn ease(t: f32) -> f32 {
+    1.0 - (1.0 - t.clamp(0.0, 1.0)).powi(3)
+}
+
+/// How long a grab's lift takes to settle, and to fade to what's left
+/// behind; and how long that takes to fade away once it drops.
+const LIFT: Duration = Duration::from_millis(450);
+const LIFT_FADE: Duration = Duration::from_millis(250);
+const LAND: Duration = Duration::from_millis(200);
+/// The lift's spring: a small bounce, as a lifted item has.
+const LIFT_RESPONSE: f32 = 0.35;
+const LIFT_DAMPING: f32 = 0.65;
+
+/// A drag's start while its button is down: it grows on a spring from
+/// where it was picked to its own size, fading to a ghost of itself, as
+/// a lifted item leaves its place dimmed. When it drops, the ghost fades
+/// away.
+#[derive(Debug, Default)]
+pub struct Lift {
+    down: bool,
+    since: Option<Instant>,
+}
+
+impl Lift {
+    /// The button went down, or came up.
+    pub fn watch(&mut self, down: bool, now: Instant) {
+        if down != self.down {
+            self.down = down;
+            self.since = Some(now);
+        }
+    }
+
+    pub fn down(&self) -> bool {
+        self.down
+    }
+
+    /// How the start shows at `now`; `None` once it's gone.
+    pub fn at(&mut self, now: Instant) -> Option<Lifted> {
+        let elapsed = now.saturating_duration_since(self.since?);
+        let t = elapsed.as_secs_f32();
+        if !self.down {
+            let gone = t / LAND.as_secs_f32();
+            if gone >= 1.0 {
+                self.since = None;
+                return None;
+            }
+            return Some(Lifted {
+                grown: 1.0,
+                faded: 1.0,
+                shown: 1.0 - ease(gone),
+            });
+        }
+        if elapsed >= LIFT {
+            return Some(Lifted::REST);
+        }
+        Some(Lifted {
+            grown: settle(t, LIFT_RESPONSE, LIFT_DAMPING),
+            faded: ease(t / LIFT_FADE.as_secs_f32()),
+            shown: 1.0,
+        })
+    }
+
+    pub fn moving(&self, now: Instant) -> bool {
+        self.since.is_some_and(|since| {
+            let length = if self.down { LIFT } else { LAND };
+            now < since + length
+        })
+    }
+}
+
+/// A drag's start as it lifts: how far it has `grown` from its picked
+/// size to its own (past 1 as it bounces), how far it has `faded` to a
+/// ghost, from 0 to 1, and how much of that ghost is still `shown` as it
+/// goes once dropped.
+#[derive(Debug, Clone, Copy, PartialEq)]
+pub struct Lifted {
+    pub grown: f32,
+    pub faded: f32,
+    pub shown: f32,
+}
+
+impl Lifted {
+    pub const REST: Self = Self {
+        grown: 1.0,
+        faded: 1.0,
+        shown: 1.0,
+    };
 }
 
 /// How long the caret shows, and then hides, as it blinks: half a
@@ -488,6 +579,32 @@ mod tests {
         assert!(!intro.moving());
         intro.start(start + ms(400));
         assert!(!intro.moving(), "once only");
+    }
+
+    #[test]
+    fn a_grab_lifts_on_a_spring_to_a_ghost_and_fades_away_once_dropped() {
+        let start = Instant::now();
+        let mut lift = Lift::default();
+        assert_eq!(lift.at(start), None, "nothing held");
+        lift.watch(true, start);
+        let first = lift.at(start).unwrap();
+        assert_eq!((first.grown, first.faded, first.shown), (0.0, 0.0, 1.0));
+        let peak = (0..450)
+            .map(|n| lift.at(start + ms(n)).unwrap().grown)
+            .fold(0.0, f32::max);
+        assert!(peak > 1.0 && peak < 1.1, "a small bounce: {peak}");
+        assert_eq!(lift.at(start + ms(250)).unwrap().faded, 1.0);
+        assert_eq!(lift.at(start + ms(450)), Some(Lifted::REST));
+        assert!(!lift.moving(start + ms(450)));
+        lift.watch(true, start + ms(500));
+        assert!(!lift.moving(start + ms(500)), "still down: no new lift");
+
+        lift.watch(false, start + ms(600));
+        let landing = lift.at(start + ms(650)).unwrap();
+        assert!(landing.shown > 0.0 && landing.shown < 1.0, "{landing:?}");
+        assert_eq!((landing.grown, landing.faded), (1.0, 1.0));
+        assert_eq!(lift.at(start + ms(800)), None, "gone");
+        assert!(!lift.moving(start + ms(800)));
     }
 
     #[test]
