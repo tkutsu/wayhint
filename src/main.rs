@@ -57,7 +57,7 @@ use clap::Parser as _;
 
 use crate::{
     cli::{Cli, Command},
-    config::Config,
+    config::{Config, StartMode},
     geometry::Point,
     keys::Layout,
     overlay::Overlay,
@@ -103,9 +103,12 @@ fn dispatch(cli: &Cli) -> Result<()> {
     match &cli.command {
         None => {
             let settings = cli.config.clone().or_else(config::default_path);
+            // The config comes first: it says the mode a launch opens in,
+            // and the toggle needs that to know whether it's the off switch.
+            let mut config = load()?;
             let mut start = pick::Start {
                 verb: cli.verb,
-                text: !cli.hints,
+                text: !cli.hints && config.start == StartMode::Find,
                 anchor: None,
             };
             // A run reopens when the settings change, reading them again,
@@ -114,9 +117,9 @@ fn dispatch(cli: &Cli) -> Result<()> {
             let mut reopened = false;
             let mut said = Vec::new();
             while let Some(socket) = toggle::start_or_stop(start.text)? {
-                let (once, fixed) = (cli.once, cli.static_mode);
+                // `--hints` is a one-off screen: one scan, one action.
+                let (once, fixed) = (cli.once, cli.hints);
                 let settings = settings.as_deref();
-                let config = load()?;
                 if config.skipped != said {
                     say_skipped(&config.skipped);
                     said.clone_from(&config.skipped);
@@ -125,6 +128,7 @@ fn dispatch(cli: &Cli) -> Result<()> {
                     run::Ended::Done => break,
                     run::Ended::Reopen { text } => {
                         reopened = true;
+                        config = load()?;
                         start = pick::Start {
                             verb: None,
                             text,

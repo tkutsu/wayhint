@@ -54,6 +54,7 @@
 # color = "#66d4cfff"  # Find mode's colour: the matches, those marks and the input box's mode dot. Default: "#66d4cfff".
 
 [input]
+# start = "find"  # Mode Wayhint opens in: find or hints; Tab switches while open. Default: "find".
 # visible = true  # Draw the input box; false still sends updates to a listening bar. Default: true.
 # count = true  # Show find mode's match count, right-aligned in the input box. Default: true.
 # position = "bottom"  # Screen anchor, 40 px in: center, an edge or a corner; it moves to the other half while it would cover the current match. Default: "bottom".

@@ -20,15 +20,12 @@ pub struct Cli {
     #[arg(long)]
     pub once: bool,
 
-    /// Scan once, keep the hints fixed, and exit after one action
-    #[arg(long = "static")]
-    pub static_mode: bool,
-
     /// Arm an action for the first hint, as if its key were typed first
     #[arg(long, value_name = "ACTION")]
     pub verb: Option<Action>,
 
-    /// Start in hint mode, a hint on every control; Tab goes to find mode
+    /// One hint screen: a hint on every control, scanned once, gone after
+    /// one action
     #[arg(long)]
     pub hints: bool,
 

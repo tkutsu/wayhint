@@ -87,8 +87,8 @@ enum Refresh {
     Retag,
 }
 
-/// How a pick starts: with a verb armed (`--verb`), in text mode (unless
-/// `--hints`), and where a drag's button went down while it's held, so
+/// How a pick starts: with a verb armed (`--verb`), in text mode or hint
+/// mode, and where a drag's button went down while it's held, so
 /// the pick is its drop.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Start {
@@ -219,7 +219,7 @@ pub fn after_scroll(config: &Config) -> Instant {
 
 /// Shows tags for `shown`'s targets and reads keys until one is picked.
 /// `start.verb` (from `--verb`) is armed as if its key were the first one
-/// typed, and `start.text` (no `--hints`) makes it a text-mode pick
+/// typed, and `start.text` makes it a text-mode pick
 /// ([`text`]). The arrows move the pointer through `mouse`, held for
 /// faster, and Enter with nothing typed acts where it is.
 ///

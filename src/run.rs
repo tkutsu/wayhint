@@ -41,10 +41,12 @@
 //! found in the new scan by its accessibility object, not by its tag or
 //! where it was. A pixel target has none, so it can't be repeated.
 //!
-//! A run is in one of two modes at a time: find mode, unless `--hints`
-//! starts it in hint mode. Find mode shows no tags: typing searches the
-//! windows' text (`search.rs`), and `Enter` acts on the current match as
-//! on a tag, after its text is read again and found unchanged. Hint mode
+//! A run is in one of two modes at a time, opening in the one `[input]
+//! start` names, find mode by default. `--hints` is a one-off hint screen:
+//! one scan, one action, and the run ends. Find mode shows no tags: typing
+//! searches the windows' text (`search.rs`), and `Enter` acts on the
+//! current match as on a tag, after its text is read again and found
+//! unchanged. Hint mode
 //! tags every target, or with `[hints] skip_findable` only those find mode
 //! can't reach by their text. Tab with nothing typed goes over to the other mode
 //! on the same scan, and the mode stays for the rounds after. The close
@@ -147,13 +149,13 @@ enum Done {
     Refused,
 }
 
-/// The run: `start` says how its picks start (`--verb` the first, text
-/// mode or `--hints` every one); static mode never scans again. A run
+/// The run: `start` says how its picks start (`--verb` the first, the
+/// mode every one); a `fixed` run (`--hints`) never scans again. A run
 /// `reopened` for new settings shows its input box without the entrance.
 pub fn run(
     mut config: Config,
     once: bool,
-    static_mode: bool,
+    fixed: bool,
     start: Start,
     toggle: std::os::unix::net::UnixDatagram,
     settings: Option<&Path>,
@@ -164,7 +166,7 @@ pub fn run(
     } else {
         None
     };
-    if static_mode {
+    if fixed {
         config.refresh = None;
     }
     let monitors = desktop::monitors()?;
@@ -225,7 +227,7 @@ pub fn run(
         conn,
     };
 
-    let result = session.start(&config, once || static_mode, static_mode, start);
+    let result = session.start(&config, once || fixed, fixed, start);
     let cleaned = session.clean_up();
     let ended = result.and_then(|ended| cleaned.map(|()| ended))?;
     if session.settings {
@@ -240,7 +242,7 @@ impl Session {
         &mut self,
         config: &Config,
         once: bool,
-        static_mode: bool,
+        fixed: bool,
         mut start: Start,
     ) -> Result<Ended> {
         if let Some(action) = start.verb.filter(|action| action.scrolls()) {
@@ -258,7 +260,7 @@ impl Session {
             self.overlay.grab_keyboard()?;
             sleep(config.settle);
         }
-        self.rounds(config, once, static_mode, start)
+        self.rounds(config, once, fixed, start)
     }
 
     /// Scroll immediately, without retaining a target for repeat.
@@ -279,7 +281,7 @@ impl Session {
         &mut self,
         config: &Config,
         once: bool,
-        static_mode: bool,
+        fixed: bool,
         mut start: Start,
     ) -> Result<Ended> {
         loop {
@@ -350,7 +352,7 @@ impl Session {
                     return Ok(Ended::Reopen { text: start.text });
                 }
                 // Frozen hints belong only to the workspace first scanned.
-                Pick::Rescan if static_mode => return Ok(Ended::Done),
+                Pick::Rescan if fixed => return Ok(Ended::Done),
                 // Nothing was done, so `--once` goes on too, and the letters
                 // typed so far go with the old tags.
                 // A switch is taken by the loop above, which picks again.

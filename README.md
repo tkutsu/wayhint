@@ -59,7 +59,9 @@ which open apps miss what, and `wayhint doctor --fix <setting>` adds the line.
 
 Type a capital anywhere before `Enter` to change the click: `R` right,
 `M` middle, `D` double, `H` hover, `G` drag (the next pick drops, `Esc`
-cancels). `wayhint --hints` starts in hint mode.
+cancels). wayhint opens in find mode, or in hint mode with `[input]
+start = "hints"`. `wayhint --hints` shows one hint screen: one action, and
+it's gone.
 
 wayhint stays open after a click. It closes on `Esc`, on its shortcut again,
 after a click into a text field, or when you click with the mouse yourself

@@ -103,7 +103,10 @@ const SECTIONS = [
      sub: 'Marks where each word starts while nothing is typed, so you can see what to type.'},
     {k: 'words.cursor', label: 'Pointer lands at', t: 'seg', d: 'center', o: [['start', 'Start'], ['center', 'Center'], ['end', 'End']],
      sub: 'Where on a match the pointer goes when you act on it.'}]}]},
-{id: 'input', name: 'Input Box', tile: '#5e5ce6', desc: 'What you type, the mode dot and the match count.', groups: [
+{id: 'input', name: 'Input Box', tile: '#5e5ce6', desc: 'The mode Wayhint opens in, what you type and the match count.', groups: [
+  {title: 'Mode', rows: [
+    {k: 'input.start', label: 'Open in', t: 'seg', d: 'find', o: [['find', 'Find'], ['hints', 'Hints']],
+     sub: 'The mode your Wayhint shortcut opens. Tab switches while it’s open.'}]},
   {title: 'Input box', rows: [
     {k: 'input.visible', label: 'Show input box', t: 'sw', d: true,
      sub: 'Shows the mode and what you type. Turn it off if your bar shows them instead.'},
@@ -297,7 +300,9 @@ input() {
   const [h, v] = halves(st['input.position']), [ox, oy] = st['input.offset'], cq = px => px / 19.2 + 'cqw';
   const side = ['start', 'center', 'end'];
   const keys = ['Tab', st['keys.help']].filter(Boolean).map(k => `<kbd>${esc(k)}</kbd>`).join('');
-  const box = st['input.visible'] ? `<div class="ib2"><span class="dot" style="background:${st['hints.color']}"></span>Type a hint<span class="kc2">${keys}</span></div>` : '';
+  // The box as a launch opens it, in the mode `start` names.
+  const [dot, hint] = st['input.start'] === 'hints' ? [st['hints.color'], 'Type a hint'] : [st['words.color'], 'Type to find'];
+  const box = st['input.visible'] ? `<div class="ib2"><span class="dot" style="background:${dot}"></span>${hint}<span class="kc2">${keys}</span></div>` : '';
   return `<div class="scr"><div class="win" style="left:6%;top:8%;width:52%;height:58%"></div><div class="win" style="left:48%;top:30%;width:46%;height:56%;opacity:.85"></div><div class="ibl"><div class="ibw" style="justify-self:${side[h]};align-self:${side[v]};left:${cq(ox)};top:${cq(oy)}">${box || '<div class="hid">Hidden · your bar can still show it</div>'}</div></div></div>`;
 },
 advanced() {

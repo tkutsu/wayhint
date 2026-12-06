@@ -128,6 +128,8 @@ struct FileWords {
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct FileInput {
+    /// The mode a launch opens in, which the box's dot shows.
+    start: StartMode,
     visible: Option<bool>,
     /// Find mode's match count, right-aligned in the box.
     count: Option<bool>,
@@ -433,6 +435,25 @@ pub enum TextCursor {
     End,
 }
 
+/// The mode `wayhint` opens in: `[input] start`. `--hints` always opens
+/// hint mode, as a one-off screen.
+#[derive(Debug, Default, Clone, Copy, PartialEq, Eq, Serialize, Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum StartMode {
+    #[default]
+    Find,
+    Hints,
+}
+
+impl StartMode {
+    pub const fn name(self) -> &'static str {
+        match self {
+            Self::Find => "find",
+            Self::Hints => "hints",
+        }
+    }
+}
+
 /// Default shortcuts by position on the first layout. Capitals leave
 /// their lowercase letters available for hints and text.
 const DEFAULT_VERBS: [(Action, Option<KeyCode>, bool); 10] = [
@@ -496,6 +517,8 @@ pub struct Config {
     pub marks: Marks,
     /// The box for an armed verb, `drop` and text mode's query: `[input]`.
     pub input: Input,
+    /// The mode `wayhint` opens in: `[input] start`.
+    pub start: StartMode,
     /// The box for what wayhint has to say beside the input box.
     pub info: Info,
     /// Where an action lands within a text match: `[words] cursor`.
@@ -1204,6 +1227,7 @@ impl Config {
         style.validate()?;
         let find_color = file.words.color.unwrap_or(style::FIND);
         let marks = Marks::tinted(find_color, style.radius, file.words.first_character);
+        let start = file.input.start;
         let input = file.input.resolve(&style)?;
         let nudge = file.pointer.nudge.unwrap_or(NUDGE);
         if nudge == 0 {
@@ -1228,6 +1252,7 @@ impl Config {
             find_color,
             marks,
             input,
+            start,
             info: Info::default(),
             text_cursor: file.words.cursor,
             text_auto_accept: file.words.auto_accept,
@@ -1319,10 +1344,12 @@ impl Config {
         let style = &self.input.style;
         format!(
             "\n[input]\n\
+             start = \"{}\"   # the mode wayhint opens in: find or hints; Tab switches\n\
              visible = {}   # false: not drawn, still sent to a listener such as a bar\n\
              count = {}   # find mode's match count, right-aligned in the box\n\
              position = \"{}\"   # on the screen: center, top, bottom, left, right, or a corner as top-left\n\
              offset = [{}, {}]   # px from there, right and down\n",
+            self.start.name(),
             self.input.visible,
             self.input.count,
             style.position.name(),
@@ -2069,8 +2096,8 @@ mod tests {
 
     #[test]
     fn text_mode_has_no_key() {
-        // Text mode is what `wayhint` runs, and `--hints` runs tags alone,
-        // each on a compositor shortcut: no key switches between them.
+        // Tab switches modes, and `[input] start` picks the first: no
+        // key of its own goes to text mode.
         let skipped = Config::parse("[keys]\ntext = \"q\"", &us())
             .unwrap()
             .skipped;
@@ -2080,6 +2107,17 @@ mod tests {
         );
         let legend = Config::parse("", &us()).unwrap().verbs.legend(true).text;
         assert!(!legend.contains("text mode"), "{legend}");
+    }
+
+    #[test]
+    fn a_launch_opens_in_find_mode_unless_the_file_says_hints() {
+        let start = |text: &str| Config::parse(text, &us()).map(|config| config.start);
+        assert_eq!(start("").unwrap(), StartMode::Find);
+        assert_eq!(
+            start("[input]\nstart = \"hints\"").unwrap(),
+            StartMode::Hints
+        );
+        assert!(start("[input]\nstart = \"tags\"").is_err());
     }
 
     #[test]

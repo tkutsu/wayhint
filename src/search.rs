@@ -1,4 +1,4 @@
-//! Text mode, what `wayhint` runs (`--hints` runs tags alone): typing
+//! Text mode, what `wayhint` opens in by default (`[input] start`): typing
 //! finds text on screen, and Enter acts on the current match. The glue
 //! between `overlay` (keys and pixels), `text` (what the keys find) and the
 //! apps ([`Source`]), as `pick` is for tags.
