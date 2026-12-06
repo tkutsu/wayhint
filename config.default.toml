@@ -6,7 +6,7 @@
 [keys]
 # Keys use their positions in your keyboard's first layout.
 # The alphabet is ordered from easiest to press to hardest.
-# alphabet = "ehatincsulodypmgfxwbvqkzj"  # Hint letters, ordered from easiest to hardest to press. Default: "ehatincsulodypmgfxwbvqkzj".
+# alphabet = "fjdkslaghrueiwoqptyvmcxzbn"  # Hint letters, ordered from easiest to hardest to press. Default: "fjdkslaghrueiwoqptyvmcxzbn".
 # default_action = "left"  # Action for a hint typed alone, or Enter with nothing typed. Default: "left".
 # Shortcut values are a key or false (disabled). Omit to use the default.
 # Actions, repeat, help and settings accept capitals, symbols or named keys. Shift belongs to the key.

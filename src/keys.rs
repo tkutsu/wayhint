@@ -136,33 +136,19 @@ pub fn names() -> impl Iterator<Item = &'static str> {
 /// above `q`.
 const MAIN_BLOCK: [std::ops::RangeInclusive<u32>; 4] = [2..=13, 16..=27, 30..=41, 43..=53];
 
-/// Default hint positions, ordered from easiest to hardest to press.
-pub const DEFAULT_ALPHABET: [KeyCode; 25] = [
-    KeyCode(18),
-    KeyCode(35),
-    KeyCode(30),
-    KeyCode(20),
-    KeyCode(23),
-    KeyCode(49),
-    KeyCode(46),
-    KeyCode(31),
-    KeyCode(22),
-    KeyCode(38),
-    KeyCode(24),
-    KeyCode(32),
-    KeyCode(21),
-    KeyCode(25),
-    KeyCode(50),
-    KeyCode(34),
-    KeyCode(33),
-    KeyCode(45),
-    KeyCode(17),
-    KeyCode(48),
-    KeyCode(47),
-    KeyCode(16),
-    KeyCode(37),
-    KeyCode(44),
-    KeyCode(36),
+/// Default hint positions, ordered from easiest to hardest to press: on
+/// QWERTY, `fjdkslaghrueiwoqptyvmcxzbn`. The home-row finger keys come first,
+/// then the index stretches, then the top and bottom rows by finger strength.
+#[rustfmt::skip]
+pub const DEFAULT_ALPHABET: [KeyCode; 26] = [
+    // f j d k s l a, then g h
+    KeyCode(33), KeyCode(36), KeyCode(32), KeyCode(37), KeyCode(31), KeyCode(38), KeyCode(30),
+    KeyCode(34), KeyCode(35),
+    // r u e i w o q p, then t y
+    KeyCode(19), KeyCode(22), KeyCode(18), KeyCode(23), KeyCode(17), KeyCode(24), KeyCode(16),
+    KeyCode(25), KeyCode(20), KeyCode(21),
+    // v m c x z, then b n
+    KeyCode(47), KeyCode(50), KeyCode(46), KeyCode(45), KeyCode(44), KeyCode(48), KeyCode(49),
 ];
 
 fn main_block() -> impl Iterator<Item = KeyCode> {

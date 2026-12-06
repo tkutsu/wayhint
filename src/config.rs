@@ -1480,7 +1480,7 @@ mod tests {
     #[test]
     fn empty_file_is_all_defaults() {
         let config = Config::parse("", &us()).unwrap();
-        assert_eq!(labels(&config), "ehatincsulodypmgfxwbvqkzj");
+        assert_eq!(labels(&config), "fjdkslaghrueiwoqptyvmcxzbn");
         assert_eq!(config.layout, "English (US)");
     }
 
@@ -1625,7 +1625,7 @@ mod tests {
         assert!(config.verbs.is_repeat(key(57, false)));
         assert_eq!(
             labels(&config),
-            "ehatincsulodypmgfxwbvqkzj",
+            "fjdkslaghrueiwoqptyvmcxzbn",
             "nothing left out"
         );
         assert!(!config.restore_on_action, "the arrows' moves stay");

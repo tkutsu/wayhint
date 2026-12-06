@@ -946,7 +946,7 @@ mod tests {
         assert_eq!(input(12, false), None, "- alone is nothing");
         assert_eq!(
             input(30, true),
-            Some(Input::Letter(2, Mods::NONE)),
+            Some(Input::Letter(6, Mods::NONE)),
             "Shift on a is still a, and no Shift-click"
         );
         assert_eq!(input(105, false), None, "an arrow is no input");
@@ -1268,7 +1268,7 @@ mod tests {
         };
         let frame = frame(&selector, &config, &scene, &Said::Nothing);
         assert_eq!(frame.tags.len(), 1);
-        assert_eq!((frame.tags[0].text.as_str(), frame.tags[0].typed), ("E", 1));
+        assert_eq!((frame.tags[0].text.as_str(), frame.tags[0].typed), ("F", 1));
         assert_eq!(frame.tags[0].target, Some(targets[0].hit));
     }
 
