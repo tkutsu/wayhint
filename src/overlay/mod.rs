@@ -686,6 +686,7 @@ impl Overlay {
             starts: frame.starts.iter().map(|r| r.offset(shift)).collect(),
             status: frame.status.visible(self.visible),
             refresh: frame.refresh,
+            pointer: frame.pointer.map(to_local),
         };
         let current = local.highlights.iter().find(|h| h.current);
         self.pop.watch(

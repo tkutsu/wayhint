@@ -206,8 +206,8 @@ impl pick::Source for Saved {
 /// No pointer to move: the overlay alone clicks nothing, so the arrows do
 /// nothing either.
 impl pick::Mouse for Saved {
-    fn move_by(&mut self, _: Point, _: &mut dyn FnMut() -> Result<bool>) -> Result<()> {
-        Ok(())
+    fn move_by(&mut self, _: Point, _: &mut dyn FnMut() -> Result<bool>) -> Result<Option<Point>> {
+        Ok(None)
     }
 
     fn move_to(&mut self, _: Point) -> Result<()> {

@@ -70,6 +70,9 @@ const TOKEN_TINT: u8 = 0x47;
 const BADGE: f32 = 12.0;
 const BADGE_ICON: f32 = 8.0;
 const BADGE_RING: f32 = 1.5;
+/// The pointer's badge centre from its tip: below and right, clear of the
+/// arrow, as a dragged item's badge rides the pointer.
+const POINTER_BADGE: (f32, f32) = (16.0, 20.0);
 /// The placeholder's keycaps: side and top padding, corner radius and the
 /// gap between two, in px.
 const CAP_PAD: [f32; 2] = [1.0, 5.0];
@@ -98,6 +101,9 @@ pub struct Frame {
     /// Drawn for a refresh, not a key: the current match moving with its
     /// text (a terminal's output, a scroll) doesn't pop.
     pub refresh: bool,
+    /// Where the arrows took the pointer while a drag is held: Enter drops
+    /// there, so it gets the drop badge, and the current match none.
+    pub pointer: Option<Point>,
 }
 
 impl Frame {
@@ -932,18 +938,28 @@ impl Painter {
     /// While a drag is held, the drag's hand on each of `tags` and on the
     /// current match: what the next pick drops on. In the mode's colour,
     /// ringed in the tags' ink to part it from a tag of the same colour.
+    #[allow(clippy::cast_precision_loss)] // screen coordinates are far below 2^24
     fn paint_drop_badges(&self, pixmap: &mut Pixmap, frame: &Frame, tags: &[Rect]) {
-        let current = frame.highlights.iter().find(|h| h.current).and_then(|h| {
-            let [pad_y, pad_x] = self.marks.current.padding;
-            padded(h.rect, [pad_y + self.pop, pad_x + self.pop])
-        });
+        // Centred just past a box's top-right corner, mostly on the box.
+        let corner = |rect: Rect| (rect.right() + 1.0, rect.top() - 1.0);
+        let last = if let Some(p) = frame.pointer {
+            Some((p.x as f32 + POINTER_BADGE.0, p.y as f32 + POINTER_BADGE.1))
+        } else {
+            frame
+                .highlights
+                .iter()
+                .find(|h| h.current)
+                .and_then(|h| {
+                    let [pad_y, pad_x] = self.marks.current.padding;
+                    padded(h.rect, [pad_y + self.pop, pad_x + self.pop])
+                })
+                .map(corner)
+        };
         let fill = self.accent(frame.status.mode);
         let ink = self.tags.style.text;
         let hand = icon::path(Icon::Action(Action::Drag));
         let s = self.scale;
-        for rect in tags.iter().chain(&current) {
-            // Centred just past the top-right corner, mostly on the box.
-            let (x, y) = (rect.right() + 1.0, rect.top() - 1.0);
+        for (x, y) in tags.iter().copied().map(corner).chain(last) {
             let scaled = Transform::from_scale(s, s);
             for (radius, color) in [(BADGE / 2.0 + BADGE_RING, ink), (BADGE / 2.0, fill)] {
                 if let Some(disc) = PathBuilder::from_circle(x, y, radius) {
@@ -2044,6 +2060,40 @@ mod tests {
         let (tag_badge, match_badge) = badge(Status::tags(String::new(), None, false));
         assert_eq!(tag_badge.alpha(), 0);
         assert_eq!(match_badge.alpha(), 0);
+    }
+
+    #[test]
+    fn arrows_aimed_during_a_drag_move_the_badge_from_the_match_to_the_pointer() {
+        let mut painter = among(&[]);
+        let current = BoxRect::new(200, 150, 40, 14);
+        let [pad_y, pad_x] = painter.marks.current.padding;
+        let find = painter.marks.current.border;
+        let tip = Point::new(80, 60);
+        let frame = Frame {
+            highlights: vec![Highlight {
+                rect: current,
+                current: true,
+            }],
+            status: Status::text(None, true, Some("x"), Some((1, 1))),
+            pointer: Some(tip),
+            ..Frame::default()
+        };
+        let mut pixmap = Pixmap::new(400, 300).unwrap();
+        painter.paint(&mut pixmap, &frame);
+        // Inside each badge's disc, above its hand.
+        #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+        let at = |x: f32, y: f32| pixmap.pixel(x as u32, (y - 5.0) as u32).unwrap();
+        let (x, y) = (80.0 + POINTER_BADGE.0, 60.0 + POINTER_BADGE.1);
+        assert_eq!(
+            at(x, y),
+            tiny_skia::ColorU8::from_rgba(find.r, find.g, find.b, find.a).premultiply()
+        );
+        let on_match = (240.0 + pad_x + 1.0, 150.0 - pad_y - 1.0);
+        assert_eq!(
+            at(on_match.0, on_match.1).alpha(),
+            0,
+            "the match drops nothing now"
+        );
     }
 
     #[test]

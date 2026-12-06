@@ -107,6 +107,10 @@ struct Typing {
     /// action point, and whether the arrows moved the pointer since.
     jumped: Option<((usize, u32), Point)>,
     aimed: bool,
+    /// Where the arrows last took the pointer: while a drag is held and
+    /// they `aimed`, the drop goes there, and it's marked instead of the
+    /// match.
+    pointer: Option<Point>,
     /// A scroll moved the page under the tags and marks, so they're
     /// hidden until the next refresh.
     scrolled: bool,
@@ -244,14 +248,17 @@ impl Typing {
             None
         };
         let verb = self.selected_command().armed().map(Action::name);
-        frame(
-            Some(&self.search),
-            self.stale,
-            verb,
-            self.anchor.is_some(),
-            config.verbs.help_label(),
-            info,
-        )
+        Frame {
+            pointer: self.pointer.filter(|_| self.aimed && self.anchor.is_some()),
+            ..frame(
+                Some(&self.search),
+                self.stale,
+                verb,
+                self.anchor.is_some(),
+                config.verbs.help_label(),
+                info,
+            )
+        }
     }
 
     /// What a refresh shows: [`Self::draw`], with the current match
@@ -390,6 +397,7 @@ fn keys(
         anchor,
         jumped: None,
         aimed: false,
+        pointer: None,
         scrolled: false,
     };
     overlay.update(&now.draw(config))?;
@@ -436,13 +444,14 @@ fn keys(
                 if matched {
                     now.follow(mouse, shown, config)?;
                 } else {
-                    mouse.move_by(
+                    now.pointer = mouse.move_by(
                         pick::held_arrow(direction, ticks, config),
                         &mut overlay.motion(),
                     )?;
                     now.aimed = true;
                 }
-                if matched || stale {
+                // A drag's mark follows the pointer.
+                if matched || stale || now.anchor.is_some() {
                     overlay.update(&now.draw(config))?;
                 }
                 continue;
@@ -474,10 +483,10 @@ fn keys(
             if matched {
                 now.follow(mouse, shown, config)?;
             } else {
-                mouse.move_by(by, &mut overlay.motion())?;
+                now.pointer = mouse.move_by(by, &mut overlay.motion())?;
                 now.aimed = true;
             }
-            if matched || stale {
+            if matched || stale || now.anchor.is_some() {
                 overlay.update(&now.draw(config))?;
             }
             continue;
@@ -1275,9 +1284,28 @@ mod tests {
             anchor: None,
             jumped: None,
             aimed: false,
+            pointer: None,
             scrolled: false,
         };
         (shown, now)
+    }
+
+    #[test]
+    fn a_drag_marks_the_pointer_only_once_the_arrows_aim_it() {
+        let config = config("");
+        let (_, mut now) = typing("save", Action::Left);
+        let at = Point::new(300, 200);
+        now.pointer = Some(at);
+        now.aimed = true;
+        assert_eq!(now.draw(&config).pointer, None, "no drag held");
+        now.anchor = Some(Point::new(10, 10));
+        assert_eq!(now.draw(&config).pointer, Some(at));
+        now.aimed = false;
+        assert_eq!(
+            now.draw(&config).pointer,
+            None,
+            "back on a match, the drop goes there"
+        );
     }
 
     #[test]
@@ -1368,7 +1396,11 @@ mod tests {
         #[derive(Default)]
         struct Pointer(Vec<Point>);
         impl Mouse for Pointer {
-            fn move_by(&mut self, _: Point, _: &mut dyn FnMut() -> Result<bool>) -> Result<()> {
+            fn move_by(
+                &mut self,
+                _: Point,
+                _: &mut dyn FnMut() -> Result<bool>,
+            ) -> Result<Option<Point>> {
                 unreachable!("matched arrows select a match instead of nudging")
             }
             fn move_to(&mut self, at: Point) -> Result<()> {

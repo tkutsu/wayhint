@@ -747,16 +747,22 @@ impl<'a> Hand<'a> {
 }
 
 impl pick::Mouse for Hand<'_> {
-    fn move_by(&mut self, by: Point, keep_going: &mut dyn FnMut() -> Result<bool>) -> Result<()> {
+    fn move_by(
+        &mut self,
+        by: Point,
+        keep_going: &mut dyn FnMut() -> Result<bool>,
+    ) -> Result<Option<Point>> {
         if by == Point::default() {
-            return Ok(());
+            return Ok(desktop::cursor().ok());
         }
         let from = desktop::cursor()?;
         if self.home.is_none() {
             *self.home = Some(from);
         }
         let at = moved(from, by, self.screens);
-        self.pointer.nudge(from, at, keep_going)
+        self.pointer.nudge(from, at, keep_going)?;
+        // A released arrow stops the glide short of `at`.
+        Ok(desktop::cursor().ok())
     }
 
     fn move_to(&mut self, at: Point) -> Result<()> {

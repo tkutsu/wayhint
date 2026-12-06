@@ -167,8 +167,13 @@ pub trait Source {
 /// The pointer, as the arrows move it and text mode's matches take it. A
 /// button a drag keeps down stays down through both.
 pub trait Mouse {
-    /// Moves it `by` px, stopping inside its monitor's edge (see `moved`).
-    fn move_by(&mut self, by: Point, keep_going: &mut dyn FnMut() -> Result<bool>) -> Result<()>;
+    /// Moves it `by` px, stopping inside its monitor's edge (see `moved`),
+    /// and says where it went, if that can be read.
+    fn move_by(
+        &mut self,
+        by: Point,
+        keep_going: &mut dyn FnMut() -> Result<bool>,
+    ) -> Result<Option<Point>>;
     /// Moves it to `at`.
     fn move_to(&mut self, at: Point) -> Result<()>;
     /// Turns the wheel where it is: `notches` down, or up for a `way` of -1.
@@ -270,12 +275,18 @@ pub fn pick(
     let mut said = Said::Nothing;
     // A scene per drawing: `shown` changes when a block opens, so nothing
     // may keep borrowing it in between.
-    let tags = |selector: &Selector, shown: &Snapshot, said: &Said| {
+    // Where the arrows took the pointer while a drag is held: Enter drops
+    // there, so it's marked as the tags are.
+    let mut pointer = None;
+    let tags = |selector: &Selector, shown: &Snapshot, said: &Said, pointer: Option<Point>| {
         let scene = Scene {
             targets: &shown.targets,
             holding: start.anchor.is_some(),
         };
-        frame(selector, config, &scene, said)
+        Frame {
+            pointer: pointer.filter(|_| scene.holding),
+            ..frame(selector, config, &scene, said)
+        }
     };
     if start.text {
         return search::search(
@@ -288,7 +299,7 @@ pub fn pick(
             config,
         );
     }
-    overlay.show(&tags(&selector, shown, &said))?;
+    overlay.show(&tags(&selector, shown, &said, pointer))?;
     // When the tags are next brought up to date. The wait starts once a
     // scan is done, so a slow scan never runs back to back with the next.
     let mut every = config.refresh;
@@ -313,7 +324,7 @@ pub fn pick(
             // A source that can't change is asked once.
             due = None;
             // The spinner only while a scroll has the tags hidden.
-            let slow = scrolled.then(|| tags(&selector, shown, &said).bare());
+            let slow = scrolled.then(|| tags(&selector, shown, &said, pointer).bare());
             let refresh = rescan(
                 config,
                 shown,
@@ -328,7 +339,7 @@ pub fn pick(
             let hidden = std::mem::take(&mut scrolled);
             if refresh != Refresh::Unchanged || hidden {
                 overlay.set_layout(shown);
-                let frame = tags(&selector, shown, &said);
+                let frame = tags(&selector, shown, &said, pointer);
                 if refresh == Refresh::Retag {
                     overlay.show(&frame)?;
                 } else {
@@ -352,7 +363,12 @@ pub fn pick(
             ),
             Event::Key(key, mods) => (key, mods),
             Event::Held(direction, ticks) => {
-                mouse.move_by(held_arrow(direction, ticks, config), &mut overlay.motion())?;
+                let at =
+                    mouse.move_by(held_arrow(direction, ticks, config), &mut overlay.motion())?;
+                if start.anchor.is_some() {
+                    pointer = at;
+                    overlay.update(&tags(&selector, shown, &said, pointer))?;
+                }
                 continue;
             }
             Event::Wheel(key, mods) => {
@@ -375,7 +391,7 @@ pub fn pick(
             } else {
                 Said::Help
             };
-            overlay.update(&tags(&selector, shown, &said))?;
+            overlay.update(&tags(&selector, shown, &said, pointer))?;
             continue;
         }
         if config.verbs.is_settings(key) {
@@ -384,7 +400,11 @@ pub fn pick(
         if !config.verbs.is_close(key)
             && let Some(by) = arrow(key.code, config)
         {
-            mouse.move_by(by, &mut overlay.motion())?;
+            let at = mouse.move_by(by, &mut overlay.motion())?;
+            if start.anchor.is_some() {
+                pointer = at;
+                overlay.update(&tags(&selector, shown, &said, pointer))?;
+            }
             continue;
         }
         // Tab with no letter typed: find mode, the verb going along.
@@ -419,7 +439,7 @@ pub fn pick(
                 });
             }
             if scroll(action, config, mouse, source)? {
-                overlay.update(&tags(&selector, shown, &said).bare())?;
+                overlay.update(&tags(&selector, shown, &said, pointer).bare())?;
                 scrolled = true;
                 due = Some(after_scroll(config));
                 every = config.refresh;
@@ -447,7 +467,7 @@ pub fn pick(
         };
         match step {
             Step::Typing => {
-                overlay.update(&tags(&selector, shown, &said))?;
+                overlay.update(&tags(&selector, shown, &said, pointer))?;
             }
             Step::Picked { index, .. } if !shown.targets[index].opens.is_empty() => {
                 selector = before;
@@ -460,7 +480,7 @@ pub fn pick(
                 due = None;
                 // The lines have new labels: discard taps queued for the
                 // block before accepting keys for those lines.
-                overlay.show(&tags(&selector, shown, &said))?;
+                overlay.show(&tags(&selector, shown, &said, pointer))?;
             }
             Step::Picked { index, act } => return Ok(Pick::Target { index, act }),
             Step::Here(act) => return Ok(Pick::Here { act }),
@@ -472,7 +492,7 @@ pub fn pick(
                 {
                     said = Said::Missed("No matching hint".into());
                 }
-                overlay.update(&tags(&selector, shown, &said))?;
+                overlay.update(&tags(&selector, shown, &said, pointer))?;
             }
             Step::Exit if start.anchor.is_some() => return Ok(Pick::Cancel),
             Step::Exit => return Ok(Pick::Leave),
