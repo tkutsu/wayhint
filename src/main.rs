@@ -100,13 +100,7 @@ fn dispatch(cli: &Cli) -> Result<()> {
         let layout = Layout::from_keymap(&keyboard::seat_keymap()?)?;
         Config::load(cli.config.as_deref(), &layout)
     };
-    let config = || {
-        load().inspect(|config| {
-            if !config.skipped.is_empty() {
-                desktop::warn(&format!("wayhint: {}", config.skipped.join("\n")));
-            }
-        })
-    };
+    let config = || load().inspect(|config| say_skipped(&config.skipped));
     match &cli.command {
         None => {
             let settings = cli.config.clone().or_else(config::default_path);
@@ -116,12 +110,19 @@ fn dispatch(cli: &Cli) -> Result<()> {
                 holding: false,
             };
             // A run reopens when the settings change, reading them again,
-            // its input box already up.
+            // its input box already up. Skipped keys are said again only
+            // when they change: not on every save while one stays.
             let mut reopened = false;
+            let mut said = Vec::new();
             while let Some(socket) = toggle::start_or_stop(start.text)? {
                 let (once, fixed) = (cli.once, cli.static_mode);
                 let settings = settings.as_deref();
-                match run::run(config()?, once, fixed, start, socket, settings, reopened)? {
+                let config = load()?;
+                if config.skipped != said {
+                    say_skipped(&config.skipped);
+                    said.clone_from(&config.skipped);
+                }
+                match run::run(config, once, fixed, start, socket, settings, reopened)? {
                     run::Ended::Done => break,
                     run::Ended::Reopen { text } => {
                         reopened = true;
@@ -155,6 +156,13 @@ fn dispatch(cli: &Cli) -> Result<()> {
         Some(Command::Settings) => settings::open(),
         Some(Command::Overlay { from }) => overlay_from(&config()?, from),
         Some(Command::Click { at, verb }) => run::click_at(*at, *verb),
+    }
+}
+
+/// Says the config keys that were skipped, in one notification.
+fn say_skipped(skipped: &[String]) {
+    if !skipped.is_empty() {
+        desktop::warn(&format!("wayhint: {}", skipped.join("\n")));
     }
 }
 

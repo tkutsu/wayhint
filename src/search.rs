@@ -249,6 +249,15 @@ impl Typing {
         )
     }
 
+    /// What a refresh shows: [`Self::draw`], with the current match
+    /// carried by its text rather than moved by a key.
+    fn refreshed(&self, config: &Config) -> Frame {
+        Frame {
+            refresh: true,
+            ..self.draw(config)
+        }
+    }
+
     /// Scans the windows and reads their text again, and if either
     /// changed, finds what's typed in it again and draws that. Whether
     /// they changed; `None` from a source that never does.
@@ -277,7 +286,7 @@ impl Typing {
             || texts != self.search.texts();
         if !changed {
             if scrolled {
-                overlay.update(&self.draw(config))?;
+                overlay.update(&self.refreshed(config))?;
             }
             return Ok(Some(false));
         }
@@ -306,7 +315,7 @@ impl Typing {
         {
             self.jumped = Some(((found.span.text, found.span.start), at));
         }
-        overlay.update(&self.draw(config))?;
+        overlay.update(&self.refreshed(config))?;
         Ok(Some(true))
     }
 }

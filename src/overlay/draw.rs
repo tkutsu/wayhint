@@ -91,6 +91,9 @@ pub struct Frame {
     /// wrapped to fit. One with tabs, the key list, is shown whole, its
     /// columns lined up.
     pub status: Status,
+    /// Drawn for a refresh, not a key: the current match moving with its
+    /// text (a terminal's output, a scroll) doesn't pop.
+    pub refresh: bool,
 }
 
 impl Frame {

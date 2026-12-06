@@ -435,9 +435,11 @@ impl Overlay {
     /// Watches the settings file at `path`, which comes as
     /// [`Event::Settings`] once it has been still for [`SETTLED`]. Its
     /// folder is watched, not the file: the settings window saves by
-    /// renaming a new file over it.
+    /// renaming a new file over it. A link is followed to the file it
+    /// names, whose folder that new file goes in.
     pub fn watch_config(&mut self, path: &Path) -> Result<()> {
         use rustix::fs::inotify::{self, CreateFlags, Reader, WatchFlags};
+        let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_owned());
         let (Some(folder), Some(name)) = (path.parent(), path.file_name()) else {
             bail!("{} names no file in a folder", path.display());
         };
@@ -682,10 +684,14 @@ impl Overlay {
                 .collect(),
             starts: frame.starts.iter().map(|r| r.offset(shift)).collect(),
             status: frame.status.visible(self.visible),
+            refresh: frame.refresh,
         };
         let current = local.highlights.iter().find(|h| h.current);
-        self.pop
-            .watch(current.map(|h| h.rect.origin()), Instant::now());
+        self.pop.watch(
+            current.map(|h| h.rect.origin()),
+            local.refresh,
+            Instant::now(),
+        );
         self.set_frame(local);
         self.present_frame()
     }

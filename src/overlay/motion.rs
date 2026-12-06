@@ -215,9 +215,10 @@ impl Fade {
 const POP: Duration = Duration::from_millis(240);
 const POP_PX: f32 = 3.0;
 
-/// The current match's mark growing and settling back when the match
-/// moves somewhere new, as the Find indicator bounces: the eye follows it
-/// there. Typing more of the same match leaves it be.
+/// The current match's mark growing and settling back when a key moves
+/// the match somewhere new, as the Find indicator bounces: the eye follows
+/// it there. Typing more of the same match leaves it be, and so does a
+/// refresh that finds its text moved.
 #[derive(Debug, Default)]
 pub struct Pop {
     /// Where the current match last started.
@@ -226,13 +227,15 @@ pub struct Pop {
 }
 
 impl Pop {
-    /// Pops if the current match now starts somewhere new. No current
-    /// match keeps the last place: the match a rescan brings back where
-    /// it was doesn't pop.
-    pub fn watch(&mut self, current: Option<Point>, now: Instant) {
+    /// Pops if the current match now starts somewhere new, unless a
+    /// `refresh` moved it there. No current match keeps the last place:
+    /// the match a rescan brings back where it was doesn't pop.
+    pub fn watch(&mut self, current: Option<Point>, refresh: bool, now: Instant) {
         if current.is_some() && current != self.at {
             self.at = current;
-            self.since = Some(now);
+            if !refresh {
+                self.since = Some(now);
+            }
         }
     }
 
@@ -615,17 +618,33 @@ mod tests {
         let start = Instant::now();
         let mut pop = Pop::default();
         let here = Some(Point::new(10, 20));
-        pop.watch(here, start);
+        pop.watch(here, false, start);
         let peak = (0..240)
             .filter_map(|n| pop.grow(start + ms(n)))
             .fold(0.0, f32::max);
         assert!(peak > 2.5 && peak <= POP_PX, "{peak}");
         assert_eq!(pop.grow(start + ms(240)), None);
         // Gone between rounds and back in the same place: no pop.
-        pop.watch(None, start + ms(300));
-        pop.watch(here, start + ms(400));
+        pop.watch(None, false, start + ms(300));
+        pop.watch(here, false, start + ms(400));
         assert!(!pop.moving());
-        pop.watch(Some(Point::new(10, 60)), start + ms(500));
+        pop.watch(Some(Point::new(10, 60)), false, start + ms(500));
         assert!(pop.grow(start + ms(560)).is_some());
+    }
+
+    #[test]
+    fn a_match_its_text_carries_does_not_pop() {
+        let start = Instant::now();
+        let mut pop = Pop::default();
+        pop.watch(Some(Point::new(10, 20)), false, start);
+        assert_eq!(pop.grow(start + ms(240)), None);
+        // A terminal printed a line: the refresh finds the match higher up.
+        pop.watch(Some(Point::new(10, 4)), true, start + ms(500));
+        assert!(!pop.moving());
+        // A key back to where it is now doesn't pop either; one elsewhere does.
+        pop.watch(Some(Point::new(10, 4)), false, start + ms(600));
+        assert!(!pop.moving());
+        pop.watch(Some(Point::new(10, 40)), false, start + ms(700));
+        assert!(pop.moving());
     }
 }
