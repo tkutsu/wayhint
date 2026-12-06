@@ -23,7 +23,7 @@
 # drag = "G"  # Press and hold the mouse button; the next hint, match or Enter drops it there, Esc cancels. Default: "G".
 # repeat = "Space"  # Repeat the last command on its target; false disables the shortcut. Default: "Space".
 # help = "?"  # Show available keys and their actions. Default: "?".
-# peek = "P"  # Hold to fade the input box, and after a second the hints, to see what's under them; hints still work meanwhile. Default: "P".
+# peek = "P"  # Hold to fade the input box, and after half a second the hints, to see what's under them; hints still work meanwhile. Default: "P".
 # settings = "/"  # Close Wayhint and open the settings window. Default: "/".
 # close = "Esc"  # Exit Wayhint; cannot be disabled and can override a built-in key. Default: "Esc".
 

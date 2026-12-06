@@ -2,7 +2,7 @@ use super::*;
 
 #[test]
 #[ignore = "briefly shows the live overlay and grabs the keyboard; run alone"]
-fn a_held_peek_key_fades_the_box_at_once_and_the_tags_after_a_second() -> Result<()> {
+fn a_held_peek_key_fades_the_box_at_once_and_the_tags_after_half_a_second() -> Result<()> {
     let monitors = desktop::monitors()?;
     let monitor = monitors
         .iter()
@@ -28,7 +28,7 @@ fn a_held_peek_key_fades_the_box_at_once_and_the_tags_after_a_second() -> Result
         event.is_none() && faded == draw::Faded::Input.opacity(),
         "pressed, only the box fades; got {faded:?}"
     );
-    overlay.next_event(Some(start + Duration::from_millis(1300)))?;
+    overlay.next_event(Some(start + Duration::from_millis(800)))?;
     let faded = overlay.painter.opacity;
     anyhow::ensure!(
         faded == draw::Faded::All.opacity(),

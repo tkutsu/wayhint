@@ -92,7 +92,7 @@ pub struct Peek {
 }
 
 /// How long the peek key is held before the tags fade after the box.
-const PEEK_DELAY: Duration = Duration::from_secs(1);
+const PEEK_DELAY: Duration = Duration::from_millis(500);
 
 impl Peek {
     /// What's faded at `now`.
