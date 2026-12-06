@@ -66,9 +66,14 @@ const TOKEN_RADIUS: f32 = 6.0;
 const TOKEN_GAP: f32 = 6.0;
 const TOKEN_TINT: u8 = 0x47;
 /// While a drag is held, the gap after the hand that leads a tag's
-/// letters, and between a hand chip and the text it stands before, in px.
+/// letters, and between the hand's chip and the drag's start, in px.
 const HAND_GAP: f32 = 1.0;
 const CHIP_GAP: f32 = 3.0;
+/// While a drag is held, the current match's mark leads with a solid
+/// cap: its hand this share of the mark's height, so it follows the
+/// text's size, with this share of the hand's size on each side.
+const CAP_HAND: f32 = 0.8;
+const CAP_SIDE: f32 = 0.2;
 /// The placeholder's keycaps: side and top padding, corner radius and the
 /// gap between two, in px.
 const CAP_PAD: [f32; 2] = [1.0, 5.0];
@@ -417,7 +422,7 @@ impl Painter {
             self.tags.paint_tag(pixmap, tag, area, to, hand);
         }
         if hand {
-            self.paint_hand_chip(pixmap, frame);
+            self.paint_start_chip(pixmap, frame);
         }
         let Opacity { tags, input } = self.opacity;
         if tags < u8::MAX {
@@ -927,40 +932,72 @@ impl Painter {
 
     /// One line of a match: its box grown by the mark's padding, filled
     /// and bordered as a tag is, with no letters.
-    fn paint_highlight(&self, pixmap: &mut Pixmap, highlight: Highlight, scaled: Transform) {
+    /// One line of a match's mark; `capped`, led by the held drag's hand
+    /// on a solid cap in the ring's colour, as tall as the mark.
+    fn paint_highlight(
+        &self,
+        pixmap: &mut Pixmap,
+        highlight: Highlight,
+        capped: bool,
+        scaled: Transform,
+    ) {
         let (mark, grow) = if highlight.current {
             (self.marks.current, self.pop)
         } else {
             (self.marks.all, 0.0)
         };
         let [pad_y, pad_x] = mark.padding;
-        if let Some(rect) = padded(highlight.rect, [pad_y + grow, pad_x + grow]) {
+        let Some(rect) = padded(highlight.rect, [pad_y + grow, pad_x + grow]) else {
+            return;
+        };
+        if !capped {
             paint_box(pixmap, rect, &mark, scaled);
+            return;
         }
+        let hand = rect.height() * CAP_HAND;
+        let side = hand * CAP_SIDE;
+        let width = hand + 2.0 * side;
+        let Some(rect) =
+            Rect::from_ltrb(rect.left() - width, rect.top(), rect.right(), rect.bottom())
+        else {
+            return;
+        };
+        paint_box(pixmap, rect, &mark, scaled);
+        let cap = Rect::from_xywh(rect.left(), rect.top(), width, rect.height());
+        if let Some(path) = cap.and_then(|cap| left_rounded(cap, mark.radius)) {
+            pixmap.fill_path(&path, &paint(mark.border), FillRule::Winding, scaled, None);
+        }
+        let at = (
+            rect.left() + side,
+            rect.top() + (rect.height() - hand) / 2.0,
+        );
+        self.tags
+            .icon_sized(pixmap, Icon::Grab, at, hand, mark.border.ink());
     }
 
-    /// What goes under the tags: the words' first letters and the matches.
+    /// What goes under the tags: the words' first letters and the matches,
+    /// the current one's first line capped by a held drag's hand, unless
+    /// the arrows took the pointer off the matches.
     fn paint_marks(&self, pixmap: &mut Pixmap, frame: &Frame, scaled: Transform) {
         for &letter in &frame.starts {
             self.paint_start(pixmap, letter, scaled);
         }
+        let mut cap = self.hand(frame) && frame.start.is_none();
         for highlight in &frame.highlights {
-            self.paint_highlight(pixmap, *highlight, scaled);
+            let capped = cap && highlight.current;
+            cap &= !capped;
+            self.paint_highlight(pixmap, *highlight, capped, scaled);
         }
     }
 
-    /// While a drag is held, a chip with its hand just before what it's
-    /// about: the current match, the drop, or once the arrows took the
-    /// pointer off the matches, the drag's start, what's held. In the
-    /// mode's colour, as tall as a tag.
-    fn paint_hand_chip(&self, pixmap: &mut Pixmap, frame: &Frame) {
-        let before = frame.start.map(centre).or_else(|| {
-            let current = frame.highlights.iter().find(|h| h.current)?;
-            let [pad_y, pad_x] = self.marks.current.padding;
-            let rect = padded(current.rect, [pad_y + self.pop, pad_x + self.pop])?;
-            Some((rect.left(), f32::midpoint(rect.top(), rect.bottom())))
-        });
-        let Some((x, y)) = before else { return };
+    /// While a drag is held and the arrows took the pointer off the
+    /// matches, a chip with its hand just before the drag's start, what's
+    /// held: Enter drops at the pointer. In the mode's colour, as tall as
+    /// a tag.
+    fn paint_start_chip(&self, pixmap: &mut Pixmap, frame: &Frame) {
+        let Some((x, y)) = frame.start.map(centre) else {
+            return;
+        };
         let style = &self.tags.style;
         let line = self.tags.line_height;
         let side = (line + 2.0 * style.padding[0]).ceil();
@@ -984,8 +1021,7 @@ impl Painter {
         paint_box(pixmap, rect, &look, scaled);
         let inset = (side - line) / 2.0;
         let at = (rect.left() + inset, rect.top() + inset);
-        self.tags
-            .icon(pixmap, Icon::Action(Action::Drag), at, style.text);
+        self.tags.icon(pixmap, Icon::Grab, at, style.text);
     }
 
     /// A word's first letter, at `letter`, as `[words.first_character]` marks it: a
@@ -1129,12 +1165,24 @@ impl TextPainter {
 
     /// `icon` in `color`, in a line-high square at `(x, top)`, in logical
     /// px.
-    fn icon(&self, pixmap: &mut Pixmap, icon: Icon, (x, top): (f32, f32), color: Color) {
+    fn icon(&self, pixmap: &mut Pixmap, icon: Icon, at: (f32, f32), color: Color) {
+        self.icon_sized(pixmap, icon, at, self.line_height, color);
+    }
+
+    /// `icon` on a `size` px square whose top-left is at `(x, top)`.
+    fn icon_sized(
+        &self,
+        pixmap: &mut Pixmap,
+        icon: Icon,
+        (x, top): (f32, f32),
+        size: f32,
+        color: Color,
+    ) {
         let Some(path) = icon::path(icon) else {
             return;
         };
         let s = self.scale;
-        let unit = self.line_height / icon::GRID * s;
+        let unit = size / icon::GRID * s;
         let place = Transform::from_row(unit, 0.0, 0.0, unit, x * s, top * s);
         pixmap.fill_path(&path, &paint(color), FillRule::Winding, place, None);
     }
@@ -1186,7 +1234,7 @@ impl TextPainter {
     /// while one is held.
     fn tag_row(&self, tag: &Tag, hand: bool) -> Row {
         Row {
-            icon: hand.then_some(Icon::Action(Action::Drag)),
+            icon: hand.then_some(Icon::Grab),
             ..self.row(&tag.text, 0, tag.typed)
         }
     }
@@ -1862,6 +1910,20 @@ fn rounded_rect(rect: Rect, radius: f32) -> Option<Path> {
     bubble_path(rect, radius, None)
 }
 
+/// `rect` rounded only at its left corners: a cap leading a mark.
+fn left_rounded(rect: Rect, radius: f32) -> Option<Path> {
+    let right = Rect::from_ltrb(
+        rect.left() + rect.width() / 2.0,
+        rect.top(),
+        rect.right(),
+        rect.bottom(),
+    )?;
+    let mut path = PathBuilder::new();
+    path.push_path(&rounded_rect(rect, radius)?);
+    path.push_rect(right);
+    path.finish()
+}
+
 /// A single closed perimeter shared by the box and its optional pointer.
 fn bubble_path(rect: Rect, radius: f32, pointer: Option<&Pointer>) -> Option<Path> {
     const KAPPA: f32 = 0.552_284_8;
@@ -2060,17 +2122,21 @@ mod tests {
     }
 
     #[test]
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // a few hundred px, all inside the screen
-    fn a_held_drag_leads_the_hints_with_its_hand_and_chips_the_current_match() {
+    #[allow(
+        clippy::cast_possible_truncation,
+        clippy::cast_sign_loss,
+        clippy::cast_precision_loss
+    )] // a few hundred px, all inside the screen
+    fn a_held_drag_leads_the_hints_and_caps_the_current_match_with_its_hand() {
         let mut painter = among(&[]);
         let opaque = |c: Color| tiny_skia::ColorU8::from_rgba(c.r, c.g, c.b, c.a).premultiply();
         let (hint, find) = (
             opaque(painter.tags.style.background),
             opaque(painter.marks.current.border),
         );
-        let current = BoxRect::new(300, 30, 40, 14);
+        let (small, big) = (BoxRect::new(300, 30, 40, 14), BoxRect::new(300, 50, 40, 28));
         let from = Point::new(60, 240);
-        let draw = |painter: &mut Painter, status: Status, start: Option<Point>| {
+        let draw_at = |painter: &mut Painter, current, status: Status, start: Option<Point>| {
             let frame = Frame {
                 tags: vec![plain_tag(100, 100, "f")],
                 highlights: vec![Highlight {
@@ -2085,6 +2151,17 @@ mod tests {
             painter.paint(&mut pixmap, &frame);
             pixmap
         };
+        let draw = |painter: &mut Painter, status, start| draw_at(painter, small, status, start);
+        // Where the match's mark starts: its ring's colour first met across
+        // the middle of `rect`.
+        let edge = |pixmap: &Pixmap, rect: BoxRect| {
+            let y = (rect.y + rect.h / 2) as u32;
+            (0..pixmap.width())
+                .find(|&x| pixmap.pixel(x, y) == Some(find))
+                .map(|x| x as f32)
+        };
+        // How far a cap reaches left of a mark `height` px tall.
+        let cap = |height: f32| height * CAP_HAND * (1.0 + 2.0 * CAP_SIDE);
         // How much of the mode's colour fills the chip's square before `x`,
         // centred on `y`.
         let side = (painter.tags.line_height + 2.0 * painter.tags.style.padding[0]).ceil();
@@ -2095,8 +2172,7 @@ mod tests {
                 .filter(|&(x, y)| pixmap.pixel(x as u32, y as u32) == Some(color))
                 .count()
         };
-        let mark = padded(current, painter.marks.current.padding).unwrap();
-        let before_match = (mark.left(), f32::midpoint(mark.top(), mark.bottom()));
+        let mark = padded(small, painter.marks.current.padding).unwrap();
         let before_start = centre(from);
         let held = Status::text(None, true, Some("x"), Some((1, 1)));
         let enough = (side * side / 3.0) as usize;
@@ -2116,25 +2192,37 @@ mod tests {
         let room = (painter.tags.line_height + HAND_GAP).round() as i32;
         assert!((led[2] - plain[2] - room).abs() <= 1, "{plain:?} {led:?}");
 
+        let free = Status::text(None, false, Some("x"), Some((1, 1)));
+        let unheld = edge(&draw(&mut painter, free, None), small).unwrap();
+        assert!((unheld - mark.left()).abs() <= 1.0, "{unheld} {mark:?}");
+
+        // The cap grows the mark leftward, the text left uncovered.
         let pixmap = draw(&mut painter, held.clone(), None);
+        let capped = edge(&pixmap, small).unwrap();
         assert!(
-            chip(&pixmap, before_match, find) > enough,
-            "before the match"
+            (unheld - capped - cap(mark.height())).abs() <= 1.5,
+            "{unheld} {capped}"
         );
         assert_eq!(chip(&pixmap, before_start, find), 0);
 
+        // Taller text, a larger hand.
+        let tall = padded(big, painter.marks.current.padding).unwrap();
+        let pixmap = draw_at(&mut painter, big, held.clone(), None);
+        let grown = tall.left() - edge(&pixmap, big).unwrap();
+        assert!(
+            (grown - cap(tall.height())).abs() <= 1.5,
+            "{grown} {tall:?}"
+        );
+
         let pixmap = draw(&mut painter, held.clone(), Some(from));
-        assert_eq!(chip(&pixmap, before_match, find), 0, "the arrows aimed");
+        assert_eq!(edge(&pixmap, small), Some(unheld), "the arrows aimed");
         assert!(
             chip(&pixmap, before_start, find) > enough,
             "back at the start"
         );
 
-        let free = Status::text(None, false, Some("x"), Some((1, 1)));
-        assert_eq!(chip(&draw(&mut painter, free, None), before_match, find), 0);
-
         painter.drag_hand = false;
-        assert_eq!(chip(&draw(&mut painter, held, None), before_match, find), 0);
+        assert_eq!(edge(&draw(&mut painter, held, None), small), Some(unheld));
         assert_eq!(hints(&mut painter, true), plain, "[pointer] drag_hand off");
     }
 

@@ -45,6 +45,11 @@ impl Color {
         let [r, g, b] = [self.r, self.g, self.b].map(f32::from);
         0.2126 * r + 0.7152 * g + 0.0722 * b > 127.5
     }
+
+    /// Near-black or white, whichever reads on this colour.
+    pub fn ink(self) -> Self {
+        if self.light() { INK } else { PAPER }
+    }
 }
 
 /// Find mode's colour, `[words] color`: the matches, the words' first
@@ -407,6 +412,9 @@ pub enum Icon {
     Peek,
     Settings,
     Close,
+    /// A held drag's hand on the hints and the current match: lighter
+    /// than the legend's, as it sits among text.
+    Grab,
 }
 
 /// The messages in a box beside the input box: which are said, and how large.

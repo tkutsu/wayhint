@@ -1,5 +1,6 @@
 //! The icons of the legend and the input box's token: Phosphor's bold
-//! set, from `assets/icons` (MIT, its licence beside them). Each is one
+//! set, from `assets/icons` (MIT, its licence beside them), and a held
+//! drag's hand in its regular weight. Each is one
 //! path on a [`GRID`]-unit square, filled nonzero in its line's colour.
 
 use svgtypes::{SimplePathSegment as Segment, SimplifyingPathParser};
@@ -41,6 +42,7 @@ fn svg(icon: Icon) -> &'static str {
         Icon::Peek => file!("eye"),
         Icon::Settings => file!("gear-six"),
         Icon::Close => file!("x"),
+        Icon::Grab => file!("hand-grabbing-regular"),
     }
 }
 
@@ -88,6 +90,7 @@ mod tests {
             Icon::Peek,
             Icon::Settings,
             Icon::Close,
+            Icon::Grab,
         ]);
         for icon in icons {
             let b = path(icon)
