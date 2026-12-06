@@ -133,13 +133,18 @@ struct FileInput {
     visible: Option<bool>,
     /// Find mode's match count, right-aligned in the box.
     count: Option<bool>,
+    /// A see-through box and drag ghost, for a compositor's blur.
+    translucent: Option<bool>,
     position: Option<Position>,
     offset: Option<[i32; 2]>,
 }
 
 impl FileInput {
     fn resolve(self, tags: &Style) -> Result<Input> {
-        let base = Input::new(tags);
+        let mut base = Input::new(tags);
+        if self.translucent.unwrap_or(base.translucent) {
+            base = base.glass();
+        }
         let style = Style {
             position: self.position.unwrap_or(base.style.position),
             offset: self.offset.unwrap_or(base.style.offset),
@@ -154,6 +159,7 @@ impl FileInput {
         Ok(Input {
             visible: self.visible.unwrap_or(base.visible),
             count: self.count.unwrap_or(base.count),
+            translucent: base.translucent,
             style,
         })
     }
@@ -539,7 +545,7 @@ pub struct Config {
     pub restore_on_exit: bool,
     /// Move to the current text match before acting: `[pointer] move_on_select`.
     pub move_on_select: bool,
-    /// A held drag's faded hand where it started and its cap on the
+    /// A held drag's hand where it started and its cap on the
     /// current match: `[pointer] drag_hand`.
     pub drag_hand: bool,
     /// Px one arrow press moves the pointer: `[pointer] nudge_px`.
@@ -1353,11 +1359,13 @@ impl Config {
              start = \"{}\"   # the mode wayhint opens in: find or hints; Tab switches\n\
              visible = {}   # false: not drawn, still sent to a listener such as a bar\n\
              count = {}   # find mode's match count, right-aligned in the box\n\
+             translucent = {}   # see-through box and drag ghost, for a compositor that blurs behind them\n\
              position = \"{}\"   # on the screen: center, top, bottom, left, right, or a corner as top-left\n\
              offset = [{}, {}]   # px from there, right and down\n",
             self.start.name(),
             self.input.visible,
             self.input.count,
+            self.input.translucent,
             style.position.name(),
             style.offset[0],
             style.offset[1],
@@ -1389,7 +1397,7 @@ impl Config {
         );
         let _ = writeln!(
             out,
-            "drag_hand = {}   # while a drag is held, a faded hand where it started and a cap on the current match",
+            "drag_hand = {}   # while a drag is held, a hand where it started and a cap on the current match",
             self.drag_hand
         );
         let _ = writeln!(
@@ -2563,5 +2571,18 @@ mod tests {
         assert!(!hidden.input.visible);
         let again = Config::parse(&hidden.render(), &us()).unwrap();
         assert!(!again.input.visible);
+    }
+
+    #[test]
+    fn the_input_box_is_solid_unless_translucent() {
+        let solid = Config::parse("", &us()).unwrap().input;
+        assert!(!solid.translucent);
+        assert_eq!(solid.style.background.a, 0xff, "solid by default");
+        let glass = Config::parse("[input]\ntranslucent = true", &us()).unwrap();
+        assert!(glass.input.translucent);
+        let a = glass.input.style.background.a;
+        assert!(a > 0x8c && a < 0xff, "over Hyprland's 0.55 blur floor: {a}");
+        let again = Config::parse(&glass.render(), &us()).unwrap();
+        assert!(again.input.translucent);
     }
 }

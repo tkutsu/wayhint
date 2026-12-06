@@ -362,24 +362,31 @@ pub struct Input {
     pub visible: bool,
     /// Whether find mode's match count shows, right-aligned in the box.
     pub count: bool,
+    /// Whether the box, and a held drag's ghost, let the desktop show
+    /// through for a compositor to blur: `[input] translucent`.
+    pub translucent: bool,
     pub style: Style,
 }
 
+/// A translucent box's fill alpha, 64%: thin enough for a compositor's
+/// blur behind it to show, and over Hyprland's `ignore_alpha` 0.55, which
+/// blurs only what's more opaque than that.
+const GLASS: u8 = 0xa3;
+
 impl Input {
-    /// A neutral dark glass box at the bottom of the screen, in the hints'
-    /// font: the colour belongs to the tags and the matches, and the box
-    /// shows the mode only by its dot. Its fill is 64% opaque: thin enough
-    /// for a compositor's blur behind it to show, and over Hyprland's
-    /// `ignore_alpha` 0.55, which blurs only what's more opaque than that.
+    /// A neutral dark box at the bottom of the screen, in the hints' font:
+    /// the colour belongs to the tags and the matches, and the box shows
+    /// the mode only by its dot. Solid until [`Input::glass`].
     pub fn new(tags: &Style) -> Self {
         Self {
             visible: true,
             count: true,
+            translucent: false,
             style: Style {
                 size: 18.0,
                 text: PAPER,
                 dimmed: SECONDARY,
-                background: Color::rgba(0x1c, 0x1c, 0x1e, 0xa3),
+                background: Color::rgba(0x1c, 0x1c, 0x1e, 0xff),
                 border: Color::rgba(0xff, 0xff, 0xff, 0x1a),
                 border_width: 1.0,
                 shadow: Color::rgba(0, 0, 0, 0x59),
@@ -392,6 +399,14 @@ impl Input {
                 ..tags.clone()
             },
         }
+    }
+
+    /// This box with its fill thinned to glass, so a compositor that blurs
+    /// behind wayhint frosts it.
+    pub fn glass(mut self) -> Self {
+        self.translucent = true;
+        self.style.background = self.style.background.alpha(GLASS);
+        self
     }
 }
 

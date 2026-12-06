@@ -57,6 +57,7 @@
 # start = "find"  # Mode Wayhint opens in: find or hints; Tab switches while open. Default: "find".
 # visible = true  # Draw the input box; false still sends updates to a listening bar. Default: true.
 # count = true  # Show find mode's match count, right-aligned in the input box. Default: true.
+# translucent = false  # Let the desktop show through the input box and a drag's ghost, for a compositor that blurs behind them. Default: false.
 # position = "bottom"  # Screen anchor, 40 px in: center, an edge or a corner; it moves to the other half while it would cover the current match. Default: "bottom".
 # offset = [0, 0]  # Move the input box from its anchor by [right, down]. Default: [0, 0].
 
@@ -64,7 +65,7 @@
 # restore_on_action = false  # Return to the pre-command position after an action, except hover; a drag restores after its drop. Default: false.
 # restore_on_exit = false  # Return the pointer to its launch position when Wayhint exits. Default: false.
 # move_on_select = false  # Move the cursor when the current text match changes; false moves only when acting. Default: false.
-# drag_hand = true  # While a drag is held, leave a faded hand where it started and cap the current match with one. Default: true.
+# drag_hand = true  # While a drag is held, leave a hand where it started and cap the current match with one. Default: true.
 # nudge_px = 10  # Logical pixels moved per arrow press; holding an arrow accelerates. Default: 10.
 # scroll_steps = 2  # Wheel notches per scroll_up or scroll_down action. Default: 2.
 # settle_ms = 150  # Wait this many milliseconds after acting before reading windows again. Default: 150.

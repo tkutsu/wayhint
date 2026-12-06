@@ -66,10 +66,10 @@ const TOKEN_PAD: f32 = 6.0;
 const TOKEN_RADIUS: f32 = 6.0;
 const TOKEN_GAP: f32 = 6.0;
 const TOKEN_TINT: u8 = 0x47;
-/// While a drag is held, what it went down on is left as a ghost at this
-/// opacity: over a compositor's blur floor (Hyprland's `ignore_alpha`, as
-/// the input box's glass), so what's behind it is blurred, not legible
-/// through it. A hint's ghost is a chip with the hand, this many times a
+/// While a drag is held, what it went down on is left as a ghost, at this
+/// opacity when `[input] translucent`: over a compositor's blur floor
+/// (Hyprland's `ignore_alpha`, as the input box's glass), so what's behind
+/// it is blurred, not legible through it; else solid. A hint's ghost is a chip with the hand, this many times a
 /// tag's height, the hand's outline inset by this share of it on each
 /// side; a find match's is its mark, capped.
 const GHOST: f32 = 0.56;
@@ -256,6 +256,9 @@ pub struct Painter {
     /// Whether a held drag shows its hand: on the current match, and on
     /// the ghost of what it went down on. `[pointer] drag_hand`.
     pub drag_hand: bool,
+    /// How opaque a held drag's ghost settles: [`GHOST`] when
+    /// `[input] translucent`, else solid.
+    ghost_rest: f32,
     /// Where a drag went down, while it's held or its ghost fades once
     /// dropped, and how far it has lifted.
     pub start: Option<(DragStart, Lifted)>,
@@ -357,6 +360,7 @@ impl Painter {
             resting: Vec::new(),
             count: true,
             drag_hand: true,
+            ghost_rest: 1.0,
             start: None,
             cap: 1.0,
         })
@@ -381,6 +385,12 @@ impl Painter {
             .map(|t| self.tags.size_of(&[self.tags.tag_row(t)]))
             .collect();
         self.placer.arrange(frame, &sizes, area)
+    }
+
+    /// Whether a held drag's ghost lets the desktop show through, as the
+    /// input box does: `[input] translucent`.
+    pub fn set_translucent(&mut self, on: bool) {
+        self.ghost_rest = if on { GHOST } else { 1.0 };
     }
 
     /// The size of a tag reading `text`, in logical px.
@@ -989,7 +999,7 @@ impl Painter {
         ghost: Option<Lifted>,
         scaled: Transform,
     ) {
-        let opacity = ghost.map_or(1.0, ghostly);
+        let opacity = ghost.map_or(1.0, |lifted| ghostly(lifted, self.ghost_rest));
         let look = mark.faded(opacity);
         if cap <= 0.0 {
             paint_box(pixmap, rect, &look, scaled);
@@ -1079,7 +1089,7 @@ impl Painter {
             radius: style.radius * ratio,
             padding: style.padding,
         };
-        let opacity = ghostly(lifted);
+        let opacity = ghostly(lifted, self.ghost_rest);
         let scaled = Transform::from_scale(self.scale, self.scale);
         paint_box(pixmap, rect, &look.faded(opacity), scaled);
         let inset = side * HELD_INSET;
@@ -1139,9 +1149,9 @@ impl Painter {
 }
 
 /// A ghost's opacity as it has `lifted`: from solid, as it was picked, to
-/// [`GHOST`], and gone once it has faded out after the drop.
-fn ghostly(lifted: Lifted) -> f32 {
-    (1.0 - (1.0 - GHOST) * lifted.faded) * lifted.shown
+/// `rest`, and gone once it has faded out after the drop.
+fn ghostly(lifted: Lifted, rest: f32) -> f32 {
+    (1.0 - (1.0 - rest) * lifted.faded) * lifted.shown
 }
 
 /// `r` grown by `[vertical, horizontal]` px each side, as a mark pads its
@@ -2297,6 +2307,7 @@ mod tests {
     )] // a few hundred px, all inside the screen
     fn a_held_drag_caps_the_current_match_and_leaves_a_ghost_where_it_went_down() {
         let mut painter = among(&[]);
+        painter.set_translucent(true);
         let opaque = |c: Color| tiny_skia::ColorU8::from_rgba(c.r, c.g, c.b, c.a).premultiply();
         let (hint, find) = (
             opaque(painter.tags.style.background),
@@ -2428,6 +2439,16 @@ mod tests {
             ((bottom - top) as f32 - hand).abs() <= 2.0,
             "{top} {bottom} {hand}"
         );
+        // Without `[input] translucent` the chip stays in the hint's solid
+        // fill.
+        painter.set_translucent(false);
+        let pixmap = draw(&mut painter, hinted.clone());
+        let [left, _, right, _] = within(&pixmap, near, &|p| p == hint);
+        assert!(
+            (right - left - full).abs() <= 2,
+            "solid: {left} {right} {full}"
+        );
+        painter.set_translucent(true);
 
         // Started on a find match: its ghost is the match's capped mark,
         // standing in for it, while the current match elsewhere is capped.

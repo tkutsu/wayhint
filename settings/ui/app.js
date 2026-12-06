@@ -112,6 +112,8 @@ const SECTIONS = [
      sub: 'Shows the mode and what you type. Turn it off if your bar shows them instead.'},
     {k: 'input.count', label: 'Show match count', t: 'sw', d: true,
      sub: 'Shows which match is selected and how many there are, as in 2 of 5.'},
+    {k: 'input.translucent', label: 'Translucent', t: 'sw', d: false,
+     sub: 'Lets the desktop show through the box and a drag’s starting point. Turn it on if your compositor blurs behind Wayhint.'},
     {k: 'input.position', label: 'Position', t: 'anchor', d: 'bottom',
      sub: 'Where on the screen the box sits. It moves aside while it covers a match.'},
     {k: 'input.offset', label: 'Offset', t: 'offset', d: [0, 0],
@@ -126,7 +128,7 @@ const SECTIONS = [
      sub: 'Moves the pointer to the selected match as you type. When off, it moves only when you act.'}]},
   {title: 'Drag', rows: [
     {k: 'pointer.drag_hand', label: 'Show drag hand', t: 'sw', d: true,
-     sub: 'While you drag, a faded hand stays where the drag started, and a hand caps the selected match.'}]},
+     sub: 'While you drag, a hand stays where the drag started, and a hand caps the selected match.'}]},
   {title: 'Movement', rows: [
     {k: 'pointer.nudge_px', label: 'Arrow step', t: 'range', d: 10, min: 1, max: 50, unit: 'px',
      sub: 'How far one press of an arrow key moves the pointer. Holding an arrow speeds it up.'},
@@ -305,7 +307,7 @@ input() {
   const keys = ['Tab', st['keys.help']].filter(Boolean).map(k => `<kbd>${esc(k)}</kbd>`).join('');
   // The box as a launch opens it, in the mode `start` names.
   const [dot, hint] = st['input.start'] === 'hints' ? [st['hints.color'], 'Type a hint'] : [st['words.color'], 'Type to find'];
-  const box = st['input.visible'] ? `<div class="ib2"><span class="dot" style="background:${dot}"></span>${hint}<span class="kc2">${keys}</span></div>` : '';
+  const box = st['input.visible'] ? `<div class="ib2${st['input.translucent'] ? ' glassy' : ''}"><span class="dot" style="background:${dot}"></span>${hint}<span class="kc2">${keys}</span></div>` : '';
   return `<div class="scr"><div class="win" style="left:6%;top:8%;width:52%;height:58%"></div><div class="win" style="left:48%;top:30%;width:46%;height:56%;opacity:.85"></div><div class="ibl"><div class="ibw" style="justify-self:${side[h]};align-self:${side[v]};left:${cq(ox)};top:${cq(oy)}">${box || '<div class="hid">Hidden · your bar can still show it</div>'}</div></div></div>`;
 },
 advanced() {

@@ -211,6 +211,7 @@ impl Overlay {
         #[allow(clippy::cast_possible_truncation)] // a monitor's scale fits an f32
         let mut painter = Painter::new(style, marks, &input.style, info, scale as f32)?;
         painter.count = input.count;
+        painter.set_translucent(input.translucent);
         let compositor = CompositorState::bind(&globals, &qh).context("wl_compositor")?;
         let layer_shell =
             LayerShell::bind(&globals, &qh).context("the compositor has no layer-shell")?;

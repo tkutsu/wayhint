@@ -186,7 +186,7 @@ footer .sp{flex:1}
    so it sits on whole pixels, never on a transform's half. */
 .ibl{position:absolute;inset:0;display:grid;padding:calc(40cqw / 19.2)}
 .ibw{position:relative;display:grid;justify-items:center}
-.ib2{display:flex;align-items:center;gap:7px;height:30px;padding:0 12px;border-radius:10px;background:linear-gradient(180deg,rgba(255,255,255,.07),rgba(255,255,255,0) 60%),rgba(28,28,30,.85);backdrop-filter:blur(14px) saturate(1.6);box-shadow:inset 0 .5px 0 rgba(255,255,255,.2),0 0 0 .5px rgba(0,0,0,.5),0 6px 18px rgba(0,0,0,.35);color:rgba(235,235,245,.6);font-size:12px;white-space:nowrap}
+.ib2{display:flex;align-items:center;gap:7px;height:30px;padding:0 12px;border-radius:10px;background:linear-gradient(180deg,rgba(255,255,255,.07),rgba(255,255,255,0) 60%),rgb(28,28,30);box-shadow:inset 0 .5px 0 rgba(255,255,255,.2),0 0 0 .5px rgba(0,0,0,.5),0 6px 18px rgba(0,0,0,.35);color:rgba(235,235,245,.6);font-size:12px;white-space:nowrap}
 .hid{border:1.5px dashed rgba(255,255,255,.6);border-radius:10px;padding:6px 10px;color:#fff;font-size:12px}
 .kb{display:grid;gap:5px}
 .kr{display:grid;grid-template-columns:repeat(10,minmax(0,1fr));gap:5px}
@@ -274,5 +274,6 @@ aside nav{margin-bottom:18px}
 .tip.on{opacity:1}
 #status[data-tip]{cursor:help;text-decoration:underline dotted;text-underline-offset:2px}
 /* The input box preview's keycaps, where the count goes. */
+.ib2.glassy{background-color:rgba(28,28,30,.64);backdrop-filter:blur(14px) saturate(1.6)}
 .ib2 .kc2{display:flex;gap:3px;margin-left:10px}
 .ib2 kbd{font-size:10.5px;line-height:1;font-family:inherit;color:rgba(235,235,245,.6);background:rgba(235,235,245,.08);box-shadow:inset 0 0 0 1px rgba(235,235,245,.2);border-radius:4px;padding:2px 5px;margin:0}

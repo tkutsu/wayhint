@@ -24,6 +24,13 @@ fix what fails. Then bind it in your Hyprland config:
 hl.bind("SUPER + W", hl.dsp.exec_cmd("wayhint"))
 ```
 
+For a frosted input box, turn on Translucent in the settings
+(`translucent = true` under `[input]`) and let Hyprland blur behind it:
+
+```lua
+hl.layer_rule({ match = { namespace = "^wayhint$" }, blur = true, blur_popups = true, ignore_alpha = 0.55 })
+```
+
 On Sway, `bindsym $mod+w exec wayhint`. Bars, and apps that hide their
 controls, get no hints there: Sway doesn't list its bars or share what windows
 show.
