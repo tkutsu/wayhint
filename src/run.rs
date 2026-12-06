@@ -30,8 +30,9 @@
 //! Ctrl or Alt held on the last key are held through the click; Shift
 //! never is, since it types the capitals that are verbs.
 //! A drag presses the left button on its start and keeps it down through
-//! the next round, a ring on the start: the next pick is where it drops,
-//! and Esc cancels, back on the start. The arrows move the pointer itself,
+//! the next round: the app's own selection or dragged item shows it, the
+//! input box says Drop. The next pick is where it drops, and Esc
+//! cancels, back on the start. The arrows move the pointer itself,
 //! a drag's button still down, and Enter with nothing typed acts (or
 //! drops) where they took it. In text mode the
 //! pointer optionally follows the current match, and Enter acts on the
@@ -526,7 +527,6 @@ impl Session {
     fn act(&mut self, action: Action, mods: Mods, at: Point, restore: bool) -> Result<()> {
         let home = self.home.take();
         if let Some(held) = self.held.take() {
-            self.overlay.set_anchor(None);
             self.overlay.clear_tags(false)?;
             let from = desktop::cursor().unwrap_or(held.at);
             self.pointer.drag(from, at)?;
@@ -575,7 +575,6 @@ impl Session {
         clicked?;
         if action == Action::Drag {
             self.held = Some(Held { at, back });
-            self.overlay.set_anchor(Some(at));
             return Ok(());
         }
         match back {

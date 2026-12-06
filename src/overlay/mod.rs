@@ -369,14 +369,6 @@ impl Overlay {
         self.state.text_run = text;
     }
 
-    /// Rings `at`, where a drag's button went down, until `None`: from
-    /// the next frame, under the tags.
-    pub fn set_anchor(&mut self, at: Option<Point>) {
-        let origin = self.monitor.rect.origin();
-        let shift = Point::new(-origin.x, -origin.y);
-        self.painter.anchor = at.map(|at| at.offset(shift));
-    }
-
     /// Listens to the compositor for this monitor showing another workspace,
     /// which comes as [`Event::Workspace`]. Changes heard while one is
     /// still waiting to be taken make no second one.

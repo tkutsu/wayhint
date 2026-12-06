@@ -70,11 +70,6 @@ const TOKEN_TINT: u8 = 0x47;
 const CAP_PAD: [f32; 2] = [1.0, 5.0];
 const CAP_RADIUS: f32 = 4.0;
 const CAP_GAP: f32 = 4.0;
-/// The ring on a drag's start: its radius and line width, in px, and the
-/// dark halo under it that keeps it seen on a light page.
-const ANCHOR: f32 = 7.0;
-const ANCHOR_WIDTH: f32 = 2.0;
-const HALO: Color = Color::rgba(0, 0, 0, 0x59);
 /// The input box's least resting width, in ems of its text: a short
 /// placeholder still leaves room to type.
 const REST_WIDTH: f32 = 18.0;
@@ -227,9 +222,6 @@ pub struct Painter {
     pub resting: Vec<Status>,
     /// Whether find mode's match count shows in the box: `[input] count`.
     pub count: bool,
-    /// Where a drag's button went down, on the monitor, while it's held:
-    /// ringed under the tags.
-    pub anchor: Option<Point>,
 }
 
 /// What a held peek key fades, out of the way of what's under it: the
@@ -323,7 +315,6 @@ impl Painter {
             pop: 0.0,
             resting: Vec::new(),
             count: true,
-            anchor: None,
         })
     }
 
@@ -351,8 +342,7 @@ impl Painter {
 
     /// Clears `pixmap` and draws `frame` on it, in overlay coordinates.
     ///
-    /// Words' first letters, highlights and a drag's ring go under arrows
-    /// and tags.
+    /// Words' first letters and highlights go under arrows and tags.
     pub fn paint(&mut self, pixmap: &mut Pixmap, frame: &Frame) {
         pixmap.fill(tiny_skia::Color::TRANSPARENT);
         let scaled = Transform::from_scale(self.scale, self.scale);
@@ -920,17 +910,13 @@ impl Painter {
         }
     }
 
-    /// What goes under the tags: the words' first letters, the matches,
-    /// and the ring on a drag's start, in the mode's colour.
+    /// What goes under the tags: the words' first letters and the matches.
     fn paint_marks(&self, pixmap: &mut Pixmap, frame: &Frame, scaled: Transform) {
         for &letter in &frame.starts {
             self.paint_start(pixmap, letter, scaled);
         }
         for highlight in &frame.highlights {
             self.paint_highlight(pixmap, *highlight, scaled);
-        }
-        if let Some(at) = self.anchor {
-            paint_anchor(pixmap, at, self.accent(frame.status.mode), scaled);
         }
     }
 
@@ -974,21 +960,6 @@ impl Painter {
         if let Some(rect) = rect {
             paint_box(pixmap, rect, &mark, scaled);
         }
-    }
-}
-
-/// The ring on a drag's start, `at`, in `color`, on its halo.
-#[allow(clippy::cast_precision_loss)] // screen coordinates are far below 2^24
-fn paint_anchor(pixmap: &mut Pixmap, at: Point, color: Color, scaled: Transform) {
-    let Some(ring) = PathBuilder::from_circle(at.x as f32, at.y as f32, ANCHOR) else {
-        return;
-    };
-    for (width, color) in [(ANCHOR_WIDTH + 2.0, HALO), (ANCHOR_WIDTH, color)] {
-        let stroke = Stroke {
-            width,
-            ..Stroke::default()
-        };
-        pixmap.stroke_path(&ring, &paint(color), &stroke, scaled, None);
     }
 }
 
@@ -3520,23 +3491,6 @@ mod tests {
             assert_eq!(at(25, 38), dot, "{mark:?}: the dot's centre");
             assert_eq!(at(21, 38), None, "{mark:?}: outside the dot diameter");
         }
-    }
-
-    #[test]
-    fn a_drags_start_is_ringed_until_it_ends() {
-        let style = Style::default();
-        let mut painter =
-            Painter::new(&style, &Marks::new(&style), &style, &Info::default(), 1.0).unwrap();
-        let mut pixmap = Pixmap::new(60, 60).unwrap();
-        let at = |pixmap: &Pixmap, x, y| pixmap.pixel(x, y).unwrap().alpha();
-        painter.anchor = Some(Point::new(30, 30));
-        painter.paint(&mut pixmap, &Frame::default());
-        assert!(at(&pixmap, 37, 30) > 0, "on the ring");
-        assert_eq!(at(&pixmap, 30, 30), 0, "the start itself stays clear");
-        assert_eq!(at(&pixmap, 45, 30), 0, "nothing past the halo");
-        painter.anchor = None;
-        painter.paint(&mut pixmap, &Frame::default());
-        assert_eq!(at(&pixmap, 37, 30), 0, "gone once it drops");
     }
 
     #[test]
