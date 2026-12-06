@@ -30,9 +30,9 @@ pub enum Action {
     /// The wheel, `[pointer] scroll_steps` notches down.
     #[value(name = "scroll_down")]
     ScrollDown,
-    /// Press the left button and keep it down: the next command lets go
-    /// where it points, so a drag, or a long press where it was.
-    Hold,
+    /// Press the left button and keep it down: the next pick drops it
+    /// there, Enter drops it where the pointer is, and Esc cancels.
+    Drag,
 }
 
 impl Action {
@@ -47,7 +47,7 @@ impl Action {
         Self::Forward,
         Self::ScrollUp,
         Self::ScrollDown,
-        Self::Hold,
+        Self::Drag,
     ];
 
     /// The action's `[keys]` field, and what the status pill shows.
@@ -62,7 +62,7 @@ impl Action {
             Self::Forward => "forward",
             Self::ScrollUp => "scroll_up",
             Self::ScrollDown => "scroll_down",
-            Self::Hold => "hold",
+            Self::Drag => "drag",
         }
     }
 
@@ -83,7 +83,9 @@ impl Action {
             Self::ScrollDown => {
                 "scroll the focused window down immediately, [pointer] scroll_steps notches; held, it keeps going"
             }
-            Self::Hold => "press and keep down; the next hint or Enter lets go there",
+            Self::Drag => {
+                "press and keep down; the next hint, match or Enter drops there, Esc cancels"
+            }
         }
     }
 
@@ -100,7 +102,7 @@ impl Action {
             Self::Forward => "Forward",
             Self::ScrollUp => "Scroll up",
             Self::ScrollDown => "Scroll down",
-            Self::Hold => "Hold, release on next",
+            Self::Drag => "Drag",
         }
     }
 
@@ -117,10 +119,10 @@ impl Action {
     }
 
     /// Whether Ctrl and Alt are held through it: a Ctrl-scroll
-    /// zooms. A hover holds nothing, and a hold keeps its button down past
+    /// zooms. A hover holds nothing, and a drag keeps its button down past
     /// the command, which a held modifier mustn't.
     pub const fn takes_mods(self) -> bool {
-        !matches!(self, Self::Hover | Self::Hold)
+        !matches!(self, Self::Hover | Self::Drag)
     }
 
     /// Whether the cursor may go back afterwards (`[pointer] restore_on_action`): not

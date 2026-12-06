@@ -32,7 +32,7 @@ fn svg(icon: Icon) -> &'static str {
             Action::Forward => file!("caret-right"),
             Action::ScrollUp => file!("arrow-up"),
             Action::ScrollDown => file!("arrow-down"),
-            Action::Hold => file!("hand-grabbing"),
+            Action::Drag => file!("hand-grabbing"),
         },
         Icon::Repeat => file!("arrow-clockwise"),
         Icon::Pointer => file!("cursor-click"),

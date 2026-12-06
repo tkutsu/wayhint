@@ -369,6 +369,14 @@ impl Overlay {
         self.state.text_run = text;
     }
 
+    /// Rings `at`, where a drag's button went down, until `None`: from
+    /// the next frame, under the tags.
+    pub fn set_anchor(&mut self, at: Option<Point>) {
+        let origin = self.monitor.rect.origin();
+        let shift = Point::new(-origin.x, -origin.y);
+        self.painter.anchor = at.map(|at| at.offset(shift));
+    }
+
     /// Listens to the compositor for this monitor showing another workspace,
     /// which comes as [`Event::Workspace`]. Changes heard while one is
     /// still waiting to be taken make no second one.
@@ -796,7 +804,7 @@ impl Overlay {
     /// Takes the tags down between rounds, while the windows are read
     /// again or a command is done, and leaves the input box up with
     /// nothing typed: a workspace switch or a click doesn't make it blink,
-    /// nor a hold's `Release` (`holding`) drop out of it.
+    /// nor a drag's `Drop` (`holding`) drop out of it.
     /// Keys are refused until the next `show`, as with [`Self::clear`].
     pub fn clear_tags(&mut self, holding: bool) -> Result<()> {
         let idle = self.idle(holding);

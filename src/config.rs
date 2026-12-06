@@ -344,7 +344,7 @@ struct FileKeys {
     forward: Option<Binding>,
     scroll_up: Option<Binding>,
     scroll_down: Option<Binding>,
-    hold: Option<Binding>,
+    drag: Option<Binding>,
     repeat: Option<Binding>,
     help: Option<Binding>,
     /// Held, fades the overlay to see what's under it.
@@ -388,7 +388,7 @@ impl FileKeys {
             Action::Forward => &self.forward,
             Action::ScrollUp => &self.scroll_up,
             Action::ScrollDown => &self.scroll_down,
-            Action::Hold => &self.hold,
+            Action::Drag => &self.drag,
         }
         .as_ref()
     }
@@ -440,13 +440,18 @@ const DEFAULT_VERBS: [(Action, Option<KeyCode>, bool); 10] = [
     (Action::Right, Some(KeyCode::from_evdev(19)), true),
     (Action::Middle, Some(KeyCode::from_evdev(50)), true),
     (Action::Double, Some(KeyCode::from_evdev(32)), true),
-    (Action::Hover, Some(KeyCode::from_evdev(24)), true),
+    (Action::Hover, Some(KeyCode::from_evdev(35)), true),
     (Action::Back, Some(KeyCode::from_evdev(48)), true),
     (Action::Forward, Some(KeyCode::from_evdev(33)), true),
     (Action::ScrollUp, Some(KeyCode::from_evdev(104)), false),
     (Action::ScrollDown, Some(KeyCode::from_evdev(109)), false),
-    (Action::Hold, Some(KeyCode::from_evdev(35)), true),
+    (Action::Drag, Some(KeyCode::from_evdev(34)), true),
 ];
+
+/// What picks a hint: its letters, and Enter without `auto_accept`.
+const fn hint_pick(auto_accept: bool) -> &'static str {
+    if auto_accept { "hint" } else { "hint Enter" }
+}
 
 /// The help key is `?` on US: shifted, so the settings key keeps `/`.
 const HELP_KEY: KeyCode = KeyCode::from_evdev(53);
@@ -772,7 +777,7 @@ impl Verbs {
     /// Hint mode's legend (see [`Self::legend_with`]): a hint picks, or a
     /// hint and Enter without `auto_accept`.
     pub fn legend(&self, auto_accept: bool) -> Message {
-        let pick = if auto_accept { "hint" } else { "hint Enter" };
+        let pick = hint_pick(auto_accept);
         self.legend_with(pick, &[(Icon::Move, "arrows", "Move the pointer")])
     }
 
@@ -786,6 +791,28 @@ impl Verbs {
                 (Icon::Move, "arrows", "Next match / move pointer"),
             ],
         )
+    }
+
+    /// The legend while a drag holds the button down: only the keys that
+    /// end it, a drop picked as find mode (`text`) or hint mode picks.
+    pub fn drag_legend(&self, text: bool, auto_accept: bool) -> Message {
+        let pick = if text {
+            "text Enter"
+        } else {
+            hint_pick(auto_accept)
+        };
+        let line = |icon, what: &str, key: &str| (Some(icon), format!("{what}\t{key}"));
+        let built_in = [
+            (Icon::Pointer, "Enter", "Drop at pointer"),
+            (Icon::Move, "arrows", "Move the pointer"),
+        ]
+        .into_iter()
+        .filter(|(_, key, _)| keys::named(key) != Some(self.close.0.code))
+        .map(|(icon, key, what)| line(icon, what, key));
+        let lines = std::iter::once(line(Icon::Action(Action::Drag), "Drop", pick))
+            .chain(built_in)
+            .chain([line(Icon::Close, "Cancel", &self.close.1)]);
+        Message::legend(lines)
     }
 
     /// The help key's legend, one `what\tkey` line each, as a menu lists
@@ -1314,7 +1341,7 @@ impl Config {
         out.push_str(&self.render_box());
         let _ = write!(
             out,
-            "\n[pointer]\nrestore_on_action = {}   # return to the pre-command cursor position after an action, except hover; defer during a hold\nnudge_px = {}   # px one arrow press moves the pointer; held, it goes on, faster\n",
+            "\n[pointer]\nrestore_on_action = {}   # return to the pre-command cursor position after an action, except hover; after a drag, once it drops\nnudge_px = {}   # px one arrow press moves the pointer; held, it goes on, faster\n",
             self.restore_on_action, self.nudge
         );
         let _ = writeln!(
@@ -1742,8 +1769,8 @@ mod tests {
     fn capital_defaults_keep_their_lowercase_hint_letters() {
         let config = Config::parse("[keys]\nalphabet = \"asdfghjkl;\"", &us()).unwrap();
         assert_eq!(labels(&config), "asdfghjkl;");
-        assert_eq!(config.verbs.action_of(key(35, true)), Some(Action::Hold));
-        assert_eq!(config.verbs.action_of(key(35, false)), None);
+        assert_eq!(config.verbs.action_of(key(34, true)), Some(Action::Drag));
+        assert_eq!(config.verbs.action_of(key(34, false)), None);
         let again = Config::parse(&config.render(), &us()).unwrap();
         assert_eq!(again.verbs, config.verbs);
     }
@@ -2216,7 +2243,7 @@ mod tests {
             assert_eq!(again.verbs, config.verbs, "{name}({variant})");
         }
         let config = Config::parse("", &Layout::named("fr", "")).unwrap();
-        assert_eq!(config.verbs.label(Action::Hold), Some("H"));
+        assert_eq!(config.verbs.label(Action::Drag), Some("G"));
     }
 
     #[test]
@@ -2263,7 +2290,7 @@ mod tests {
     }
 
     #[test]
-    fn scrolling_and_hold_use_the_personal_defaults() {
+    fn scrolling_hover_and_drag_use_the_personal_defaults() {
         let config = Config::parse("", &us()).unwrap();
         let verbs = &config.verbs;
         assert_eq!(
@@ -2272,15 +2299,17 @@ mod tests {
             "PageUp"
         );
         assert_eq!(verbs.action_of(key(109, false)), Some(Action::ScrollDown));
-        assert_eq!(verbs.action_of(key(35, true)), Some(Action::Hold), "H");
+        assert_eq!(verbs.action_of(key(35, true)), Some(Action::Hover), "H");
+        assert_eq!(verbs.action_of(key(34, true)), Some(Action::Drag), "G");
+        assert_eq!(verbs.action_of(key(32, true)), Some(Action::Double), "D");
         assert_eq!(config.scroll, 2);
         let mine = Config::parse(
-            "[keys]\nscroll_up = \"PgUp\"\nscroll_down = \"pagedown\"\nhold = \"_\"\n[pointer]\nscroll_steps = 3",
+            "[keys]\nscroll_up = \"PgUp\"\nscroll_down = \"pagedown\"\ndrag = \"_\"\n[pointer]\nscroll_steps = 3",
             &us(),
         )
         .unwrap();
         assert_eq!(mine.verbs.label(Action::ScrollUp), Some("PageUp"));
-        assert_eq!(mine.verbs.action_of(key(12, true)), Some(Action::Hold));
+        assert_eq!(mine.verbs.action_of(key(12, true)), Some(Action::Drag));
         assert_eq!(mine.scroll, 3);
         let err = |text: &str| format!("{:#}", Config::parse(text, &us()).unwrap_err());
         assert!(err("[pointer]\nscroll_steps = 0").contains("1-50"));
@@ -2410,6 +2439,28 @@ mod tests {
         let off = Config::parse("[keys]\nsettings = false", &us()).unwrap();
         assert!(!off.verbs.is_settings(key(53, false)));
         assert!(!off.verbs.legend(true).text.contains("Settings"));
+    }
+
+    #[test]
+    fn a_drag_lists_only_what_ends_it() {
+        let verbs = Config::parse("", &us()).unwrap().verbs;
+        assert_eq!(
+            verbs.drag_legend(false, true).text,
+            "Drop\thint\nDrop at pointer\tEnter\nMove the pointer\tarrows\nCancel\tEsc"
+        );
+        assert!(
+            verbs
+                .drag_legend(false, false)
+                .text
+                .starts_with("Drop\thint Enter\n")
+        );
+        assert!(
+            verbs
+                .drag_legend(true, true)
+                .text
+                .starts_with("Drop\ttext Enter\n")
+        );
+        assert!(verbs.legend(true).text.contains("Drag\tG hint"));
     }
 
     #[test]

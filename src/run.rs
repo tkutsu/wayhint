@@ -29,10 +29,11 @@
 //! pointer (`[verb] Enter` with nothing typed), which skips the re-check.
 //! Ctrl or Alt held on the last key are held through the click; Shift
 //! never is, since it types the capitals that are verbs.
-//! A hold presses a button and keeps it down through the next round: the
-//! next command, whatever its verb, lets go where it points.
-//! The arrows move the pointer itself: after a hold they drag, and
-//! Enter with nothing typed acts where they took it. In text mode the
+//! A drag presses the left button on its start and keeps it down through
+//! the next round, a ring on the start: the next pick is where it drops,
+//! and Esc cancels, back on the start. The arrows move the pointer itself,
+//! a drag's button still down, and Enter with nothing typed acts (or
+//! drops) where they took it. In text mode the
 //! pointer optionally follows the current match, and Enter acts on the
 //! match unless the arrows aimed the pointer elsewhere.
 //! The repeat key does the last command on a target again: the target is
@@ -100,7 +101,7 @@ struct Session {
     home: Option<Point>,
     /// The launch position, independent of per-command pointer restoration.
     return_to: Option<Point>,
-    /// The button a hold keeps down, until the next command lets go.
+    /// The button a drag keeps down, until its drop or cancel.
     held: Option<Held>,
     /// What the scans have warned about so far: each rescan finds the same
     /// unreadable window again, and once a run is enough to say so.
@@ -120,8 +121,8 @@ struct Command {
     act: Act,
 }
 
-/// A hold's button, down at `at`, and where the cursor goes back to once
-/// it's let go, if `[pointer] restore_on_action` puts it back.
+/// A drag's button, down at `at`, and where the cursor goes back to once
+/// it drops, if `[pointer] restore_on_action` puts it back.
 #[derive(Debug, Clone, Copy)]
 struct Held {
     at: Point,
@@ -310,7 +311,7 @@ impl Session {
                 let first = Start {
                     verb: start.verb.take(),
                     text: start.text,
-                    holding: self.held.is_some(),
+                    anchor: self.held.map(|held| held.at),
                 };
                 match pick::pick(
                     &mut self.overlay,
@@ -362,8 +363,8 @@ impl Session {
                     self.act(act.action, act.mods, desktop::cursor()?, false)?;
                     Done::Acted { ends: false }
                 }
-                Pick::Release => {
-                    self.release()?;
+                Pick::Cancel => {
+                    self.cancel()?;
                     Done::Acted { ends: false }
                 }
                 Pick::Target { index, act } => {
@@ -405,8 +406,8 @@ impl Session {
                 }
             };
             match done {
-                // A held button waits for the next command to let go, so
-                // the run goes on, even with `--once` or after a field.
+                // A drag's button waits for its drop, so the run goes
+                // on, even with `--once` or after a field.
                 _ if self.held.is_some() => {}
                 // Loop around: a fresh scan, fresh tags. A refusal never let
                 // go of the keyboard.
@@ -517,14 +518,15 @@ impl Session {
     /// spike test 9 did it, and so does the focus fallback, the path tests
     /// 2 and 3 proved; `rounds` takes the keyboard back.
     ///
-    /// While a hold keeps a button down, any command lets go of it at `at`
-    /// instead, whatever its verb: a drag there, from where the cursor is,
-    /// on the hold or where the arrows took it. A hold itself keeps its
-    /// button down and the cursor on it, and puts the cursor back only once
-    /// it's let go.
+    /// While a drag keeps a button down, any command drops it at `at`
+    /// instead (a pick can't arm a verb then): the pointer glides there
+    /// from where it is, on the start or where the arrows took it, and lets
+    /// go. A drag itself keeps its button down and the cursor on it, and
+    /// puts the cursor back only once it drops.
     fn act(&mut self, action: Action, mods: Mods, at: Point, restore: bool) -> Result<()> {
         let home = self.home.take();
         if let Some(held) = self.held.take() {
+            self.overlay.set_anchor(None);
             self.overlay.clear_tags(false)?;
             let from = desktop::cursor().unwrap_or(held.at);
             self.pointer.drag(from, at)?;
@@ -538,7 +540,7 @@ impl Session {
         } else {
             Mods::NONE
         };
-        self.overlay.clear_tags(action == Action::Hold)?;
+        self.overlay.clear_tags(action == Action::Drag)?;
         if !mods.is_empty() || !self.overlay.grabs_without_focus() {
             self.overlay.release_keyboard()?;
         }
@@ -571,8 +573,9 @@ impl Session {
             keyboard.release_all();
         }
         clicked?;
-        if action == Action::Hold {
+        if action == Action::Drag {
             self.held = Some(Held { at, back });
+            self.overlay.set_anchor(Some(at));
             return Ok(());
         }
         match back {
@@ -583,8 +586,8 @@ impl Session {
 
     /// Puts the pointer back where it was before wayhint moved it, as
     /// `[pointer] restore_on_action = true` does after a click: leaving undoes the
-    /// arrows and the jumps to matches. Not while a hold keeps a button
-    /// down: that would drag.
+    /// arrows and the jumps to matches. Not while a drag keeps a button
+    /// down: that would drop it.
     fn go_home(&mut self, config: &Config) -> Result<()> {
         match self.home.take() {
             Some(home) if config.restore_on_action && self.held.is_none() => self.pointer.go(home),
@@ -592,15 +595,13 @@ impl Session {
         }
     }
 
-    /// Lets go of a hold's button where the cursor is, `Esc` while it's
-    /// down: a long press, or the end of a drag the arrows made.
-    fn release(&mut self) -> Result<()> {
+    /// Cancels a drag, `Esc` while its button is down: the pointer glides
+    /// back to the start and lets go there, as a dragged item snaps back,
+    /// so nothing moves.
+    fn cancel(&mut self) -> Result<()> {
         match self.held {
-            // With a button held, `act` lets go: here, in place.
-            Some(held) => {
-                let at = desktop::cursor().unwrap_or(held.at);
-                self.act(Action::Left, Mods::NONE, at, false)
-            }
+            // With a button held, `act` drops it: on the start.
+            Some(held) => self.act(Action::Left, Mods::NONE, held.at, false),
             None => Ok(()),
         }
     }
@@ -901,7 +902,7 @@ fn group_warnings(
     groups.into_iter().map(|(_, body)| body).collect()
 }
 
-/// `wayhint click --at X,Y`: the pointer alone, one action. A hold lets go
+/// `wayhint click --at X,Y`: the pointer alone, one action. A drag lets go
 /// as the command ends, and a scroll turns the default notches.
 pub fn click_at(at: Point, action: Action) -> Result<()> {
     let monitors = desktop::monitors()?;

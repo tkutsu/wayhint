@@ -15,12 +15,12 @@
 # right = "R"  # Right-click shortcut. Default: "R".
 # middle = "M"  # Middle-click shortcut. Default: "M".
 # double = "D"  # Double-click shortcut. Default: "D".
-# hover = "O"  # Move to a target without clicking. Default: "O".
+# hover = "H"  # Move to a target without clicking. Default: "H".
 # back = "B"  # Mouse back-button shortcut. Default: "B".
 # forward = "F"  # Mouse forward-button shortcut. Default: "F".
 # scroll_up = "PageUp"  # Scroll the focused window up immediately by pointer.scroll_steps notches; held, it keeps scrolling. Default: "PageUp".
 # scroll_down = "PageDown"  # Scroll the focused window down immediately by pointer.scroll_steps notches; held, it keeps scrolling. Default: "PageDown".
-# hold = "H"  # Hold the mouse button; the next hint or Enter releases it on that target. Default: "H".
+# drag = "G"  # Press and hold the mouse button; the next hint, match or Enter drops it there, Esc cancels. Default: "G".
 # repeat = "Space"  # Repeat the last command on its target; false disables the shortcut. Default: "Space".
 # help = "?"  # Show available keys and their actions. Default: "?".
 # peek = "P"  # Hold to fade the input box, and after a second the hints, to see what's under them; hints still work meanwhile. Default: "P".
@@ -60,7 +60,7 @@
 # offset = [0, 0]  # Move the input box from its anchor by [right, down]. Default: [0, 0].
 
 [pointer]
-# restore_on_action = false  # Return to the pre-command position after an action, except hover; a hold restores after release. Default: false.
+# restore_on_action = false  # Return to the pre-command position after an action, except hover; a drag restores after its drop. Default: false.
 # restore_on_exit = false  # Return the pointer to its launch position when Wayhint exits. Default: false.
 # move_on_select = false  # Move the cursor when the current text match changes; false moves only when acting. Default: false.
 # nudge_px = 10  # Logical pixels moved per arrow press; holding an arrow accelerates. Default: 10.

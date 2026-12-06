@@ -26,8 +26,9 @@ pub const NO_HINTS: &str = "No hints here";
 /// placeholder.
 pub const SWITCH: &str = "Tab";
 
-/// What a held button says it waits for: whatever is picked next lets go.
-pub const RELEASE: &str = "Release";
+/// What a drag's held button says it waits for: whatever is picked next
+/// is where it drops.
+pub const DROP: &str = "Drop";
 
 /// The input box, whole: which mode, what's typed, its first line, the
 /// match count, the message.
@@ -40,7 +41,7 @@ pub struct Status {
     pub input: String,
     /// The armed verb's name.
     pub verb: Option<&'static str>,
-    /// A hold keeps a button down: whatever is picked next lets go.
+    /// A drag keeps a button down: whatever is picked next is the drop.
     pub holding: bool,
     /// The first line as the box shows it.
     pub segments: Vec<Segment>,
@@ -77,7 +78,7 @@ pub enum Role {
     /// The armed verb's name, capitalised, and a space when letters
     /// follow: the box draws it as a token.
     Verb,
-    /// [`RELEASE`], while a hold keeps a button down.
+    /// [`DROP`], while a drag keeps a button down.
     Drop,
     /// The tag letters typed.
     TagInput,
@@ -134,11 +135,11 @@ impl Segment {
         }
     }
 
-    /// The armed verb, or [`RELEASE`] while `holding`, capitalised as the
+    /// The armed verb, or [`DROP`] while `holding`, capitalised as the
     /// box's token, with `gap` after it.
     fn lead(verb: Option<&str>, holding: bool, gap: &str) -> Option<Self> {
         let (role, name) = if holding {
-            (Role::Drop, RELEASE)
+            (Role::Drop, DROP)
         } else {
             (Role::Verb, verb?)
         };
@@ -159,7 +160,7 @@ impl Segment {
 
 impl Status {
     /// Nothing typed or armed, in find mode if `text`, else in hint mode:
-    /// the box between rounds. [`RELEASE`] stays in it while `holding`.
+    /// the box between rounds. [`DROP`] stays in it while `holding`.
     pub fn idle(text: bool, holding: bool) -> Self {
         if text {
             Self::text(None, holding, Some(""), None)
@@ -169,16 +170,21 @@ impl Status {
     }
 
     /// With the tags up: `typed`, the letters typed so far, show after
-    /// [`RELEASE`] while `holding`, else after the armed `verb`, both
-    /// dimmed. With nothing typed or armed, [`HINTS`].
+    /// [`DROP`] while `holding`, else after the armed `verb`, both
+    /// dimmed. With nothing typed, [`HINTS`], unless a verb is armed: a
+    /// drop is still to be picked, a verb is already input.
     pub fn tags(typed: String, verb: Option<&'static str>, holding: bool) -> Self {
-        let gap = if typed.is_empty() { "" } else { " " };
+        let gap = if typed.is_empty() && !holding {
+            ""
+        } else {
+            " "
+        };
         let mut segments: Vec<Segment> = Segment::lead(verb, holding, gap).into_iter().collect();
         if !typed.is_empty() {
             segments.push(Segment::new(Role::TagInput, typed.as_str(), false));
         }
         let mut keys = Vec::new();
-        if segments.is_empty() && typed.is_empty() {
+        if typed.is_empty() && (segments.is_empty() || holding) {
             let (placeholder, offered) = Segment::placeholder(HINTS);
             segments.push(placeholder);
             keys = offered;
@@ -194,11 +200,11 @@ impl Status {
         }
     }
 
-    /// Text mode: [`RELEASE`] while `holding`, else the armed `verb`, dimmed,
+    /// Text mode: [`DROP`] while `holding`, else the armed `verb`, dimmed,
     /// then the `query`. Its `position` is the match count ([`Self::count`]);
     /// `None` while matches are being found. With nothing typed or armed,
-    /// [`FIND`], dimmed. `query` is `None` while the windows' text is being
-    /// read.
+    /// or nothing typed for a drop, [`FIND`], dimmed. `query` is `None`
+    /// while the windows' text is being read.
     pub fn text(
         verb: Option<&'static str>,
         holding: bool,
@@ -214,7 +220,7 @@ impl Status {
         };
         let matches = match query {
             None | Some("") => {
-                if segments.is_empty() {
+                if segments.is_empty() || holding {
                     let (placeholder, offered) = Segment::placeholder(FIND);
                     segments.push(placeholder);
                     keys = offered;
@@ -315,7 +321,7 @@ impl Status {
     }
 
     /// How many of the first line's leading characters name the armed
-    /// verb, or [`RELEASE`] while a hold is down: drawn as a token.
+    /// verb, or [`DROP`] while a drag is down: drawn as a token.
     pub fn verb_len(&self) -> usize {
         self.segments
             .iter()
@@ -405,11 +411,19 @@ mod tests {
         assert_eq!(roles(&empty), [(Role::Placeholder, NO_HINTS, true)]);
         let typed = Status::tags("A".into(), None, false);
         assert_eq!(typed.clone().nothing_to_hint(), typed);
-        // A hold's Release stays between rounds, so it doesn't blink.
-        for text in [true, false] {
-            let held = Status::idle(text, true);
-            assert_eq!(held.segments[0].role, Role::Drop);
-            assert!(held.segments[0].text.starts_with(RELEASE));
+        // A drag's Drop stays between rounds, so it doesn't blink, with
+        // the mode's placeholder after it: the drop is still to be picked.
+        for (text, placeholder) in [(true, FIND), (false, HINTS)] {
+            let held = Status::idle(text, true).offering_help(Some("?"));
+            assert_eq!(
+                roles(&held),
+                [
+                    (Role::Drop, "Drop ", true),
+                    (Role::Placeholder, placeholder, true)
+                ]
+            );
+            assert_eq!(held.keys, ["Tab", "?"]);
+            assert_eq!(held.verb_len(), DROP.len() + 1);
         }
     }
 
@@ -435,7 +449,7 @@ mod tests {
     }
 
     #[test]
-    fn tag_letters_follow_the_verb_or_release() {
+    fn tag_letters_follow_the_verb_or_drop() {
         let armed = Status::tags("AB".into(), Some("right"), false);
         assert_eq!(
             roles(&armed),
@@ -445,8 +459,8 @@ mod tests {
         let held = Status::tags("AB".into(), Some("right"), true);
         assert_eq!(
             held.line(),
-            Some(("Release AB".into(), 8)),
-            "a hold beats a verb"
+            Some(("Drop AB".into(), 5)),
+            "a drag beats a verb"
         );
         assert_eq!(held.verb, Some("right"), "still armed underneath");
         assert_eq!(
@@ -469,8 +483,8 @@ mod tests {
         let holding = Status::text(Some("double"), true, Some(""), None);
         assert_eq!(
             holding.line(),
-            Some(("Release ".into(), 8)),
-            "a hold beats a verb"
+            Some((format!("Drop {FIND}"), 5 + FIND.chars().count())),
+            "a drag beats a verb"
         );
         assert!(holding.holding);
         let empty = Status::text(None, false, Some(""), Some((0, 0)));

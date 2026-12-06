@@ -61,7 +61,7 @@ const DRAG: Duration = Duration::from_millis(96);
 /// none.
 const fn presses(action: Action) -> (u32, u32) {
     match action {
-        Action::Left | Action::Hold => (BTN_LEFT, 1),
+        Action::Left | Action::Drag => (BTN_LEFT, 1),
         Action::Double => (BTN_LEFT, 2),
         Action::Right => (BTN_RIGHT, 1),
         Action::Middle => (BTN_MIDDLE, 1),
@@ -131,14 +131,14 @@ impl Pointer {
 
     /// Moves to `at` and does `action` there. The cursor stays; put it back
     /// with [`Pointer::put_back`], after letting go of any modifiers. A
-    /// hold leaves its button down, for [`Pointer::drag`] to let go.
+    /// drag leaves its button down, for [`Pointer::drag`] to let go.
     pub fn act(&mut self, action: Action, at: Point) -> Result<()> {
         self.glide(at)?;
         sleep(ARRIVE);
         match action {
             Action::ScrollUp => self.wheel(-1, self.notches)?,
             Action::ScrollDown => self.wheel(1, self.notches)?,
-            Action::Hold => self.button(BTN_LEFT, true)?,
+            Action::Drag => self.button(BTN_LEFT, true)?,
             _ => {
                 let (button, count) = presses(action);
                 for i in 0..count {
@@ -155,7 +155,7 @@ impl Pointer {
     }
 
     /// Moves from `from` to `to` with the held button still down, in
-    /// steps, and lets go there: the end of a hold. From a point to
+    /// steps, and lets go there: a drag's drop or cancel. From a point to
     /// itself, it's a long press.
     pub fn drag(&mut self, from: Point, to: Point) -> Result<()> {
         self.glide_from(from, to, DRAG, &mut || Ok(true))?;

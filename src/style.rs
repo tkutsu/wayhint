@@ -341,7 +341,7 @@ impl Style {
 }
 
 /// The input box, resolved from `[input]`: what's typed. An armed verb's
-/// name, or `Release` while a hold is down, as a token, the tag letters typed so far, and
+/// name, or `Drop` while a drag is down, as a token, the tag letters typed so far, and
 /// text mode's query with its decorations, and its match count on the
 /// right. Messages get a box of their own beside it.
 #[derive(Debug, Clone, PartialEq)]

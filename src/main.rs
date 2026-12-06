@@ -106,7 +106,7 @@ fn dispatch(cli: &Cli) -> Result<()> {
             let mut start = pick::Start {
                 verb: cli.verb,
                 text: !cli.hints,
-                holding: false,
+                anchor: None,
             };
             // A run reopens when the settings change, reading them again,
             // its input box already up. Skipped keys are said again only
@@ -128,7 +128,7 @@ fn dispatch(cli: &Cli) -> Result<()> {
                         start = pick::Start {
                             verb: None,
                             text,
-                            holding: false,
+                            anchor: None,
                         };
                     }
                 }
@@ -266,7 +266,7 @@ fn overlay_from(config: &Config, path: &Path) -> Result<()> {
             eprintln!("wayhint: {} where the pointer is", act.action.name());
         }
         Pick::Repeat => eprintln!("wayhint: repeat (nothing to repeat here)"),
-        Pick::Release => eprintln!("wayhint: release (nothing is held here)"),
+        Pick::Cancel => eprintln!("wayhint: cancel (nothing is dragged here)"),
         Pick::Text(chosen) => {
             eprintln!("wayhint: {} on a text match", chosen.act.action.name());
             println!("{}", serde_json::to_string_pretty(&chosen.target)?);

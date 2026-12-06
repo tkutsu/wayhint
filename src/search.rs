@@ -15,7 +15,7 @@
 //!                   again every [scan] refresh_ms
 //!                 Backspace: takes back the last character, or a verb
 //!                   typed after it
-//!                 close key: leave wayhint, or let go of a hold
+//!                 close key: leave wayhint, or cancel a drag
 //!                 a capital or named verb key any time, or a symbol one
 //!                   before any text: armed; a leading symbol also
 //!                   matches literally, with the default action
@@ -100,8 +100,9 @@ struct Typing {
     stale: bool,
     /// The help key has every key listed under the input box.
     help: bool,
-    /// A hold keeps a button down: the input box says `drop`.
-    holding: bool,
+    /// Where a drag's button went down, while it's held: the input box
+    /// says `Drop`, and the match picked is where it drops.
+    anchor: Option<Point>,
     /// The last followed match (its text and where it starts) and its
     /// action point, and whether the arrows moved the pointer since.
     jumped: Option<((usize, u32), Point)>,
@@ -207,7 +208,9 @@ impl Typing {
         let Some(found) = self.search.current() else {
             return Ok(());
         };
-        let Some((_, at)) = spot(&self.search, shown, config.text_cursor) else {
+        let action = self.selected_command().act(Mods::NONE).action;
+        let cursor = edge(&self.search, config.text_cursor, action, self.anchor);
+        let Some((_, at)) = spot(&self.search, shown, cursor) else {
             return Ok(());
         };
         let id = (found.span.text, found.span.start);
@@ -227,7 +230,9 @@ impl Typing {
     /// What find mode shows: [`frame`], with the help or a query that
     /// found nothing under the box.
     fn draw(&self, config: &Config) -> Frame {
-        let info = if self.help {
+        let info = if self.help && self.anchor.is_some() {
+            Some(config.verbs.drag_legend(true, config.hint_auto_accept))
+        } else if self.help {
             Some(config.verbs.text_legend())
         } else if config.info.no_match
             && !self.stale
@@ -243,7 +248,7 @@ impl Typing {
             Some(&self.search),
             self.stale,
             verb,
-            self.holding,
+            self.anchor.is_some(),
             config.verbs.help_label(),
             info,
         )
@@ -325,8 +330,8 @@ impl Typing {
 /// comes first, before the text: a capital or a symbol, or a named key at
 /// any point. Lower-case letters and digits always go into the query.
 /// A leading symbol also stays in the query: literal matches ignore its verb.
-/// While a hold keeps a button down (`holding`), the close key lets go
-/// where it is. A refresh may change `shown`, which ends as the snapshot
+/// While a drag keeps a button down (`anchor`), the match picked is where
+/// it drops, a verb shakes the box, and the close key cancels. A refresh may change `shown`, which ends as the snapshot
 /// the pick was made in.
 ///
 /// The pointer goes to the current match each time another one becomes
@@ -336,7 +341,7 @@ pub fn search(
     overlay: &mut Overlay,
     shown: &mut Snapshot,
     selector: &Selector,
-    holding: bool,
+    anchor: Option<Point>,
     mouse: &mut dyn Mouse,
     source: &mut dyn Source,
     config: &Config,
@@ -345,7 +350,7 @@ pub fn search(
         desktop::warn(&format!("wayhint: no find mode: {e:#}"));
         return Ok(Pick::Leave);
     }
-    let result = keys(overlay, shown, selector, holding, mouse, source, config);
+    let result = keys(overlay, shown, selector, anchor, mouse, source, config);
     overlay.stop_typing();
     result
 }
@@ -356,7 +361,7 @@ fn keys(
     overlay: &mut Overlay,
     shown: &mut Snapshot,
     selector: &Selector,
-    holding: bool,
+    anchor: Option<Point>,
     mouse: &mut dyn Mouse,
     source: &mut dyn Source,
     config: &Config,
@@ -370,7 +375,7 @@ fn keys(
         None,
         false,
         verb,
-        holding,
+        anchor.is_some(),
         config.verbs.help_label(),
         None,
     ))?;
@@ -382,7 +387,7 @@ fn keys(
         unarm: None,
         stale: false,
         help: false,
-        holding,
+        anchor,
         jumped: None,
         aimed: false,
         scrolled: false,
@@ -457,7 +462,11 @@ fn keys(
             Event::Settings => return Ok(Pick::Reopen),
         };
         if config.verbs.is_close(key) {
-            return Ok(if holding { Pick::Release } else { Pick::Leave });
+            return Ok(if anchor.is_some() {
+                Pick::Cancel
+            } else {
+                Pick::Leave
+            });
         }
         if let Some(by) = pick::arrow(key.code, config) {
             let stale = now.stale;
@@ -533,10 +542,17 @@ fn keys(
                 }
                 continue;
             }
-            now.arm(action, mods, prefix);
-            symbol = prefix.is_some();
-            if !symbol {
-                overlay.update(&now.draw(config))?;
+            // A drag's next pick is its drop: no verb to arm, so a
+            // verb's key shakes the box, and a symbol is only text.
+            if anchor.is_none() {
+                now.arm(action, mods, prefix);
+                symbol = prefix.is_some();
+                if !symbol {
+                    overlay.update(&now.draw(config))?;
+                    continue;
+                }
+            } else if prefix.is_none() {
+                overlay.shake()?;
                 continue;
             }
         }
@@ -589,6 +605,7 @@ fn keys(
                     shown,
                     now.selected_command().act(Mods::NONE),
                     cursor,
+                    now.anchor,
                     false,
                 )
             {
@@ -603,7 +620,7 @@ fn keys(
                     return Ok(Pick::Here { act });
                 }
                 let act = now.selected_command().act(mods);
-                if let Some(chosen) = choose(&now.search, shown, act, cursor, now.aimed) {
+                if let Some(chosen) = choose(&now.search, shown, act, cursor, anchor, now.aimed) {
                     return Ok(Pick::Text(Box::new(chosen)));
                 }
             }
@@ -661,6 +678,29 @@ fn find(search: &mut Search, shown: &Snapshot, source: &mut dyn Source) {
     search.update(&|window, at| source.shows(shown, window, at));
 }
 
+/// Where on the current match the pointer goes: `[words] cursor`, but a
+/// drag starts at the match's start, so a selection takes the whole word,
+/// and drops at its end, or at its start for a match before the `anchor`,
+/// where the drag went down.
+fn edge(search: &Search, cursor: TextCursor, action: Action, anchor: Option<Point>) -> TextCursor {
+    match (anchor, search.current()) {
+        (Some(anchor), Some(found)) if before(found.parts[0], anchor) => TextCursor::Start,
+        (Some(_), _) => TextCursor::End,
+        (None, _) if action == Action::Drag => TextCursor::Start,
+        (None, _) => cursor,
+    }
+}
+
+/// Whether `part`, a match's first line, starts before `at` in reading
+/// order: on an earlier line, or left of it on the same one.
+fn before(part: Rect, at: Point) -> bool {
+    if part.y <= at.y && at.y < part.bottom() {
+        part.x < at.x
+    } else {
+        part.bottom() <= at.y
+    }
+}
+
 /// The current match's box and click point: a named button's center, or
 /// `cursor` on a text's first line (its last for `End`).
 fn spot(search: &Search, shown: &Snapshot, cursor: TextCursor) -> Option<(Rect, Point)> {
@@ -683,16 +723,19 @@ fn spot(search: &Search, shown: &Snapshot, cursor: TextCursor) -> Option<(Rect, 
 }
 
 /// The current match as a command: the text's object as the target, and
-/// the text to read again. `aimed` when the arrows moved the pointer off it.
+/// the text to read again, its point at the [`edge`] `cursor` and
+/// `anchor` give. `aimed` when the arrows moved the pointer off it.
 fn choose(
     search: &Search,
     shown: &Snapshot,
     act: Act,
     cursor: TextCursor,
+    anchor: Option<Point>,
     aimed: bool,
 ) -> Option<Chosen> {
     let found = search.current()?;
     let text = &search.texts()[found.span.text];
+    let cursor = edge(search, cursor, act.action, anchor);
     let (part, hit) = spot(search, shown, cursor)?;
     // The character before the match too, where it was read: one typed
     // there since would leave the match inside a word.
@@ -744,7 +787,7 @@ fn choose(
 /// `[words.first_character]` says. `search` is `None` while the text is being read, and
 /// `stale` while the query's matches are being found: the info line says so,
 /// and nothing is marked. The box names the armed
-/// `verb`, or `drop` while `holding`, dimmed, before the query; with no
+/// `verb`, or `Drop` while `holding`, dimmed, before the query; with no
 /// query or verb yet, it names find mode and the `help` key, dimmed too.
 /// `info` reports no match, marked in the box in place of the match
 /// count, or lists the keys.
@@ -834,6 +877,52 @@ mod tests {
 
     fn frame(search: Option<&Search>, stale: bool, verb: Option<&'static str>) -> Frame {
         super::frame(search, stale, verb, false, None, None)
+    }
+
+    #[test]
+    fn a_drag_starts_at_a_matchs_start_and_drops_at_its_end() {
+        let lines = ["the quick fox", "lazy dog"];
+        let found = |query| {
+            let mut found = search(&lines);
+            typed(&mut found, query);
+            found
+        };
+        let (center, left, drag) = (TextCursor::Center, Action::Left, Action::Drag);
+        let quick = found("quick");
+        assert_eq!(
+            edge(&quick, center, left, None),
+            center,
+            "no drag: [words] cursor"
+        );
+        assert_eq!(
+            edge(&quick, center, drag, None),
+            TextCursor::Start,
+            "a drag takes the whole first word"
+        );
+        // Down on the start of "quick", at 40 px on the first line.
+        let anchor = Some(Point::new(40, 10));
+        assert_eq!(
+            edge(&quick, center, left, anchor),
+            TextCursor::End,
+            "its own match: the word alone"
+        );
+        assert_eq!(edge(&found("fox"), center, left, anchor), TextCursor::End);
+        assert_eq!(
+            edge(&found("dog"), center, left, anchor),
+            TextCursor::End,
+            "a later line"
+        );
+        assert_eq!(
+            edge(&found("the"), center, left, anchor),
+            TextCursor::Start,
+            "earlier on the same line: backwards"
+        );
+        let below = Some(Point::new(0, 30));
+        assert_eq!(
+            edge(&quick, center, left, below),
+            TextCursor::Start,
+            "an earlier line"
+        );
     }
 
     #[test]
@@ -962,7 +1051,7 @@ mod tests {
             (TextCursor::Center, 160),
             (TextCursor::End, 169),
         ] {
-            let chosen = choose(&found, &shown, act, cursor, false).expect("a match");
+            let chosen = choose(&found, &shown, act, cursor, None, false).expect("a match");
             assert_eq!(chosen.target.object, None, "nothing to ask: a pixel target");
             assert_eq!(chosen.target.role, "terminal");
             assert_eq!(chosen.target.hit, Point::new(x, 10));
@@ -1017,7 +1106,8 @@ mod tests {
             mods: Mods::NONE,
         };
         for cursor in [TextCursor::Start, TextCursor::Center, TextCursor::End] {
-            let chosen = choose(&found, &shown, act, cursor, false).expect("an icon name match");
+            let chosen =
+                choose(&found, &shown, act, cursor, None, false).expect("an icon name match");
             assert_eq!(chosen.target.object, Some(object.clone()));
             assert_eq!(chosen.target.visible, rect, "highlight the icon's box");
             assert_eq!(chosen.target.hit, rect.center(), "act on the icon's center");
@@ -1095,7 +1185,7 @@ mod tests {
                 Rect::new(-90, 20, 60, 20),
             ),
         ] {
-            let chosen = choose(&found, &shown, act, cursor, true).expect("a wrapped match");
+            let chosen = choose(&found, &shown, act, cursor, None, true).expect("a wrapped match");
             assert_eq!(chosen.target.hit, hit);
             assert_eq!(chosen.target.visible, visible);
             assert!(visible.contains(hit));
@@ -1182,7 +1272,7 @@ mod tests {
             unarm: None,
             stale: false,
             help: false,
-            holding: false,
+            anchor: None,
             jumped: None,
             aimed: false,
             scrolled: false,
@@ -1318,6 +1408,7 @@ mod tests {
                 &shown,
                 now.selected_command().act(Mods::NONE),
                 TextCursor::End,
+                None,
                 now.aimed,
             )
             .unwrap();
@@ -1373,7 +1464,7 @@ mod tests {
     fn a_symbol_selects_literal_text_or_a_verb_target() {
         for default in [Action::Left, Action::Right] {
             let (shown, mut now) = typing("_hello.md hellooooo", default);
-            now.arm(Action::Hold, Mods::NONE, Some('_'));
+            now.arm(Action::Drag, Mods::NONE, Some('_'));
             typed(&mut now.search, "hello");
             now.stale = false;
             assert_eq!(now.search.matches().len(), 2);
@@ -1387,6 +1478,7 @@ mod tests {
                         alt: false,
                     }),
                     TextCursor::Center,
+                    None,
                     true,
                 )
                 .unwrap()
@@ -1405,14 +1497,14 @@ mod tests {
             );
             now.search.next();
             assert_eq!(now.search.current().unwrap().span.start, 10);
-            assert_eq!(choose_current(&now).act.action, Action::Hold);
+            assert_eq!(choose_current(&now).act.action, Action::Drag);
             assert!(
                 now.draw(&config(""))
                     .status
                     .line()
                     .unwrap()
                     .0
-                    .starts_with("Hold _hello")
+                    .starts_with("Drag _hello")
             );
             now.search.previous();
             assert_eq!(choose_current(&now).act.action, default);
@@ -1426,11 +1518,11 @@ mod tests {
     #[test]
     fn backspace_removes_the_query_then_its_symbol_and_tentative_verb() {
         let (_, mut now) = typing("_hello.md hellooooo", Action::Left);
-        now.arm(Action::Hold, Mods::NONE, Some('_'));
+        now.arm(Action::Drag, Mods::NONE, Some('_'));
         typed(&mut now.search, "h");
         assert!(now.backspace());
         assert_eq!(now.search.query(), "_");
-        assert_eq!(now.command.armed(), Some(Action::Hold));
+        assert_eq!(now.command.armed(), Some(Action::Drag));
         assert!(now.backspace());
         assert!(now.idle());
         assert_eq!(now.search.verb_query(), "");
@@ -1463,7 +1555,7 @@ mod tests {
     #[test]
     fn a_named_verb_overrides_both_readings_of_a_symbol() {
         let (_, mut now) = typing("_hello.md hellooooo", Action::Left);
-        now.arm(Action::Hold, Mods::NONE, Some('_'));
+        now.arm(Action::Drag, Mods::NONE, Some('_'));
         typed(&mut now.search, "hello");
         now.stale = false;
         now.arm(Action::Double, Mods::NONE, None);

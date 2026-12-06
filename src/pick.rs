@@ -46,8 +46,8 @@ pub enum Pick {
     Here { act: Act },
     /// Do the last command again, on its target.
     Repeat,
-    /// `Esc` while a hold keeps a button down: let go where it is.
-    Release,
+    /// `Esc` while a drag keeps a button down: let go where it went down.
+    Cancel,
     /// A match chosen in text mode (boxed: it carries its target).
     Text(Box<Chosen>),
     /// `Esc`, Ctrl+C, or the overlay went away: nothing chosen.
@@ -88,13 +88,13 @@ enum Refresh {
 }
 
 /// How a pick starts: with a verb armed (`--verb`), in text mode (unless
-/// `--hints`), and whether a hold keeps a button down, so the next
-/// command lets go of it.
+/// `--hints`), and where a drag's button went down while it's held, so
+/// the pick is its drop.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Start {
     pub verb: Option<Action>,
     pub text: bool,
-    pub holding: bool,
+    pub anchor: Option<Point>,
 }
 
 /// What the screen holds while a pick runs: the targets, and whether a
@@ -165,7 +165,7 @@ pub trait Source {
 }
 
 /// The pointer, as the arrows move it and text mode's matches take it. A
-/// button a hold keeps down stays down through both: a drag.
+/// button a drag keeps down stays down through both.
 pub trait Mouse {
     /// Moves it `by` px, stopping inside its monitor's edge (see `moved`).
     fn move_by(&mut self, by: Point, keep_going: &mut dyn FnMut() -> Result<bool>) -> Result<()>;
@@ -236,8 +236,8 @@ pub fn after_scroll(config: &Config) -> Instant {
 /// has no blocks to open. `shown` ends as the snapshot the pick was made
 /// in.
 ///
-/// While a hold keeps a button down (`start.holding`), whatever is picked
-/// is where it's let go, and the close key lets go where it is.
+/// While a drag keeps a button down (`start.anchor`), whatever is picked
+/// is where it drops, a verb shakes the box, and the close key cancels.
 ///
 /// The input box says [`NO_HINTS`](crate::status::NO_HINTS) while nothing
 /// has a hint, marks a letter no tag goes on with until the next meaningful
@@ -273,7 +273,7 @@ pub fn pick(
     let tags = |selector: &Selector, shown: &Snapshot, said: &Said| {
         let scene = Scene {
             targets: &shown.targets,
-            holding: start.holding,
+            holding: start.anchor.is_some(),
         };
         frame(selector, config, &scene, said)
     };
@@ -282,7 +282,7 @@ pub fn pick(
             overlay,
             shown,
             &selector,
-            start.holding,
+            start.anchor,
             mouse,
             source,
             config,
@@ -426,12 +426,19 @@ pub fn pick(
             }
             continue;
         }
+        // A drag's next pick is its drop: there's no verb to arm.
+        if let Input::Verb(..) = input
+            && start.anchor.is_some()
+        {
+            overlay.shake()?;
+            continue;
+        }
         said = Said::Nothing;
         // The command as it stood before this key: what a block opens with.
         let before = selector.clone();
         let step = selector.press(input);
         let step = if let Step::Picked { index, .. } = step
-            && !available(&shown.targets[index], &before, start.holding)
+            && !available(&shown.targets[index], &before, start.anchor.is_some())
         {
             selector = before.clone();
             Step::Ignored
@@ -467,7 +474,7 @@ pub fn pick(
                 }
                 overlay.update(&tags(&selector, shown, &said))?;
             }
-            Step::Exit if start.holding => return Ok(Pick::Release),
+            Step::Exit if start.anchor.is_some() => return Ok(Pick::Cancel),
             Step::Exit => return Ok(Pick::Leave),
         }
     }
@@ -557,7 +564,7 @@ fn input_of(key: Key, mods: Mods, config: &Config) -> Option<Input> {
 /// The tags still possible after what's been typed, in upper case,
 /// and the input box.
 ///
-/// The input box names the armed verb, dimmed, or `drop` while a hold
+/// The input box names the armed verb, dimmed, or `Drop` while a drag
 /// keeps a button down: a verb with no key (`--verb`) and bare Enter, which
 /// uses no tag, show nowhere else. The letters typed follow it there, and
 /// the tags keep only the letters still to type.
@@ -595,6 +602,9 @@ fn frame(selector: &Selector, config: &Config, scene: &Scene, said: &Said) -> Fr
         })
         .collect();
     let info = match said {
+        Said::Help if scene.holding => {
+            Some(config.verbs.drag_legend(false, config.hint_auto_accept))
+        }
         Said::Help => Some(config.verbs.legend(config.hint_auto_accept)),
         Said::Missed(message) => Some(Message::new(Notice::NoMatch, message.clone())),
         Said::Nothing => None,
@@ -667,7 +677,7 @@ pub fn available(target: &Target, command: &Selector, holding: bool) -> bool {
 }
 
 /// The input box with the tags up: the armed verb's name, dimmed, or
-/// `drop` while a hold keeps a button down (whatever comes next lets go),
+/// `Drop` while a drag keeps a button down (whatever comes next drops),
 /// then the letters typed so far.
 fn status(selector: &Selector, config: &Config, holding: bool) -> Status {
     let letters = config.alphabet.letters();
@@ -1246,8 +1256,8 @@ mod tests {
         let (_, input) = shown("", true);
         assert_eq!(
             input,
-            Some(owned("Release A", 8)),
-            "a hold's release beats a verb"
+            Some(owned("Drop A", 5)),
+            "a drag's drop beats a verb"
         );
     }
 
