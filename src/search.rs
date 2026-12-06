@@ -48,7 +48,7 @@ use crate::{
     desktop,
     geometry::{Point, Rect},
     keys::KeyCode,
-    overlay::{Event, Frame, Highlight, Overlay},
+    overlay::{DragStart, Event, Frame, Highlight, Overlay},
     pick::{self, Mouse, Pick, Source},
     selection::{self, Selector},
     snapshot::{Snapshot, Target},
@@ -102,7 +102,7 @@ struct Typing {
     help: bool,
     /// Where a drag's button went down, while it's held: the input box
     /// says `Drop`, and the match picked is where it drops.
-    anchor: Option<Point>,
+    anchor: Option<DragStart>,
     /// The last followed match (its text and where it starts) and its
     /// action point, and whether the arrows moved the pointer since.
     jumped: Option<((usize, u32), Point)>,
@@ -113,7 +113,12 @@ struct Typing {
 }
 
 impl Typing {
-    /// Arms a verb, retaining both readings of a leading symbol.
+    /// Where a held drag's button went down.
+    fn at(&self) -> Option<Point> {
+        self.anchor.map(|anchor| anchor.at)
+    }
+
+    /// What find mode shows, retaining both readings of a leading symbol.
     fn arm(&mut self, action: Action, mods: Mods, symbol: Option<char>) {
         self.unarm = None;
         if let Some(symbol) = symbol {
@@ -209,7 +214,7 @@ impl Typing {
             return Ok(());
         };
         let action = self.selected_command().act(Mods::NONE).action;
-        let cursor = edge(&self.search, config.text_cursor, action, self.anchor);
+        let cursor = edge(&self.search, config.text_cursor, action, self.at());
         let Some((_, at)) = spot(&self.search, shown, cursor) else {
             return Ok(());
         };
@@ -344,7 +349,7 @@ pub fn search(
     overlay: &mut Overlay,
     shown: &mut Snapshot,
     selector: &Selector,
-    anchor: Option<Point>,
+    anchor: Option<DragStart>,
     mouse: &mut dyn Mouse,
     source: &mut dyn Source,
     config: &Config,
@@ -364,7 +369,7 @@ fn keys(
     overlay: &mut Overlay,
     shown: &mut Snapshot,
     selector: &Selector,
-    anchor: Option<Point>,
+    anchor: Option<DragStart>,
     mouse: &mut dyn Mouse,
     source: &mut dyn Source,
     config: &Config,
@@ -610,7 +615,7 @@ fn keys(
                     shown,
                     now.selected_command().act(Mods::NONE),
                     cursor,
-                    now.anchor,
+                    now.at(),
                     false,
                 )
             {
@@ -625,7 +630,7 @@ fn keys(
                     return Ok(Pick::Here { act });
                 }
                 let act = now.selected_command().act(mods);
-                if let Some(chosen) = choose(&now.search, shown, act, cursor, anchor, now.aimed) {
+                if let Some(chosen) = choose(&now.search, shown, act, cursor, now.at(), now.aimed) {
                     return Ok(Pick::Text(Box::new(chosen)));
                 }
             }
@@ -1291,7 +1296,10 @@ mod tests {
         let (_, mut now) = typing("save", Action::Left);
         now.aimed = true;
         assert_eq!(now.draw(&config).start, None, "no drag held");
-        let from = Point::new(10, 10);
+        let from = DragStart {
+            at: Point::new(10, 10),
+            text: None,
+        };
         now.anchor = Some(from);
         now.aimed = false;
         assert_eq!(now.draw(&config).start, None, "Enter drops on the match");

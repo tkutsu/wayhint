@@ -70,7 +70,7 @@ use tiny_skia::Pixmap;
 
 pub use self::{
     buttons::open as open_mice,
-    draw::{ArrowTarget, Frame, Highlight, Kind, Tag},
+    draw::{ArrowTarget, DragStart, Frame, Highlight, Kind, Tag},
     font::load as load_font,
 };
 use self::{
@@ -692,7 +692,10 @@ impl Overlay {
             starts: frame.starts.iter().map(|r| r.offset(shift)).collect(),
             status: frame.status.visible(self.visible),
             refresh: frame.refresh,
-            start: frame.start.map(to_local),
+            start: frame.start.map(|start| DragStart {
+                at: to_local(start.at),
+                text: start.text.map(|rect| rect.offset(shift)),
+            }),
         };
         let current = local.highlights.iter().find(|h| h.current);
         self.pop.watch(

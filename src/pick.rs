@@ -11,7 +11,7 @@ use crate::{
     config::Config,
     geometry::{Point, Rect},
     keys::{Key, KeyCode},
-    overlay::{Event, Frame, Kind, Overlay, Tag},
+    overlay::{DragStart, Event, Frame, Kind, Overlay, Tag},
     search::{self, Chosen},
     selection::{Input, Selector, Step},
     snapshot::{Snapshot, Target},
@@ -94,7 +94,7 @@ enum Refresh {
 pub struct Start {
     pub verb: Option<Action>,
     pub text: bool,
-    pub anchor: Option<Point>,
+    pub anchor: Option<DragStart>,
 }
 
 /// What the screen holds while a pick runs: the targets, and whether a

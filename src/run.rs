@@ -72,7 +72,7 @@ use crate::{
     desktop::{self, Desktop, Monitor, Stack, Unread, Verdict, tree::ObjectId},
     geometry::{Point, Rect},
     keyboard::Keyboard,
-    overlay::{Frame, Overlay},
+    overlay::{DragStart, Frame, Overlay},
     pick::{self, Busy, Pick, Start, Waiting, moved},
     pointer::Pointer,
     search::Chosen,
@@ -130,6 +130,8 @@ struct Command {
 struct Held {
     at: Point,
     back: Option<Point>,
+    /// The match's first line, for a drag started on a find match.
+    text: Option<Rect>,
 }
 
 /// How a run ended.
@@ -314,7 +316,10 @@ impl Session {
                 let first = Start {
                     verb: start.verb.take(),
                     text: start.text,
-                    anchor: self.held.map(|held| held.at),
+                    anchor: self.held.map(|held| DragStart {
+                        at: held.at,
+                        text: held.text,
+                    }),
                 };
                 match pick::pick(
                     &mut self.overlay,
@@ -446,8 +451,14 @@ impl Session {
             return Ok(Done::Refused);
         }
         let at = aimed.then(desktop::cursor).transpose()?;
+        // A drag that goes down on the match holds its text: once the
+        // arrows aim, the hand caps it there.
+        let starts = act.action == Action::Drag && self.held.is_none() && !aimed;
         let command = Command { object: None, act };
         let done = self.command(config, snapshot, &target, command, at);
+        if starts && let Some(held) = &mut self.held {
+            held.text = Some(target.visible);
+        }
         self.last = None;
         done
     }
@@ -576,7 +587,11 @@ impl Session {
         }
         clicked?;
         if action == Action::Drag {
-            self.held = Some(Held { at, back });
+            self.held = Some(Held {
+                at,
+                back,
+                text: None,
+            });
             return Ok(());
         }
         match back {

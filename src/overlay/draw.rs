@@ -73,7 +73,8 @@ const CHIP_GAP: f32 = 3.0;
 /// cap: its hand this share of the mark's height, so it follows the
 /// text's size, with this share of the hand's size on each side.
 const CAP_HAND: f32 = 0.8;
-const CAP_SIDE: f32 = 0.2;
+const CAP_SIDE: f32 = 0.12;
+const CAP_LIFT: f32 = 0.06; // hand raised, share of hand
 /// The placeholder's keycaps: side and top padding, corner radius and the
 /// gap between two, in px.
 const CAP_PAD: [f32; 2] = [1.0, 5.0];
@@ -105,7 +106,15 @@ pub struct Frame {
     /// Where a held drag started, once the arrows took the pointer off
     /// the matches: Enter drops at the pointer, so the hand goes back to
     /// what's held.
-    pub start: Option<Point>,
+    pub start: Option<DragStart>,
+}
+
+/// Where a drag's button went down, and the line of text it went down on,
+/// for one started on a find match: the hand caps that text, at its size.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct DragStart {
+    pub at: Point,
+    pub text: Option<BoxRect>,
 }
 
 impl Frame {
@@ -967,35 +976,47 @@ impl Painter {
         if let Some(path) = cap.and_then(|cap| left_rounded(cap, mark.radius)) {
             pixmap.fill_path(&path, &paint(mark.border), FillRule::Winding, scaled, None);
         }
+        // A hair above centre: the mark's box takes the descenders, so
+        // the letters' middle sits above the box's.
         let at = (
             rect.left() + side,
-            rect.top() + (rect.height() - hand) / 2.0,
+            rect.top() + (rect.height() - hand) / 2.0 - hand * CAP_LIFT,
         );
         self.tags
             .icon_sized(pixmap, Icon::Grab, at, hand, mark.border.ink());
     }
 
     /// What goes under the tags: the words' first letters and the matches,
-    /// the current one's first line capped by a held drag's hand, unless
-    /// the arrows took the pointer off the matches.
+    /// the current one's first line capped by a held drag's hand. Once the
+    /// arrows take the pointer off the matches, the hand caps the text the
+    /// drag went down on instead.
     fn paint_marks(&self, pixmap: &mut Pixmap, frame: &Frame, scaled: Transform) {
         for &letter in &frame.starts {
             self.paint_start(pixmap, letter, scaled);
         }
-        let mut cap = self.hand(frame) && frame.start.is_none();
+        let hand = self.hand(frame);
+        let mut cap = hand && frame.start.is_none();
         for highlight in &frame.highlights {
             let capped = cap && highlight.current;
             cap &= !capped;
             self.paint_highlight(pixmap, *highlight, capped, scaled);
         }
+        if hand && let Some(rect) = frame.start.and_then(|start| start.text) {
+            let held = Highlight {
+                rect,
+                current: true,
+            };
+            self.paint_highlight(pixmap, held, true, scaled);
+        }
     }
 
-    /// While a drag is held and the arrows took the pointer off the
-    /// matches, a chip with its hand just before the drag's start, what's
-    /// held: Enter drops at the pointer. In the mode's colour, as tall as
-    /// a tag.
+    /// While a drag held on no text is held and the arrows took the
+    /// pointer off the matches, a chip with its hand just before the
+    /// drag's start, what's held: Enter drops at the pointer. In the
+    /// mode's colour, as tall as a tag.
     fn paint_start_chip(&self, pixmap: &mut Pixmap, frame: &Frame) {
-        let Some((x, y)) = frame.start.map(centre) else {
+        let start = frame.start.filter(|start| start.text.is_none());
+        let Some((x, y)) = start.map(|start| centre(start.at)) else {
             return;
         };
         let style = &self.tags.style;
@@ -2136,7 +2157,7 @@ mod tests {
         );
         let (small, big) = (BoxRect::new(300, 30, 40, 14), BoxRect::new(300, 50, 40, 28));
         let from = Point::new(60, 240);
-        let draw_at = |painter: &mut Painter, current, status: Status, start: Option<Point>| {
+        let draw_at = |painter: &mut Painter, current, status: Status, start: Option<DragStart>| {
             let frame = Frame {
                 tags: vec![plain_tag(100, 100, "f")],
                 highlights: vec![Highlight {
@@ -2214,12 +2235,33 @@ mod tests {
             "{grown} {tall:?}"
         );
 
-        let pixmap = draw(&mut painter, held.clone(), Some(from));
+        let on_nothing = Some(DragStart {
+            at: from,
+            text: None,
+        });
+        let pixmap = draw(&mut painter, held.clone(), on_nothing);
         assert_eq!(edge(&pixmap, small), Some(unheld), "the arrows aimed");
         assert!(
             chip(&pixmap, before_start, find) > enough,
             "back at the start"
         );
+
+        // Started on a find match: the hand caps that text, at its size,
+        // in place of the chip.
+        let word = BoxRect::new(200, 200, 40, 20);
+        let on_text = Some(DragStart {
+            at: from,
+            text: Some(word),
+        });
+        let pixmap = draw(&mut painter, held.clone(), on_text);
+        let line = padded(word, painter.marks.current.padding).unwrap();
+        let grown = line.left() - edge(&pixmap, word).unwrap();
+        assert!(
+            (grown - cap(line.height())).abs() <= 1.5,
+            "{grown} {line:?}"
+        );
+        assert_eq!(edge(&pixmap, small), Some(unheld), "the match uncapped");
+        assert_eq!(chip(&pixmap, before_start, find), 0, "no chip");
 
         painter.drag_hand = false;
         assert_eq!(edge(&draw(&mut painter, held, None), small), Some(unheld));
