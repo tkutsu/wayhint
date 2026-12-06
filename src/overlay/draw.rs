@@ -66,11 +66,15 @@ const TOKEN_PAD: f32 = 6.0;
 const TOKEN_RADIUS: f32 = 6.0;
 const TOKEN_GAP: f32 = 6.0;
 const TOKEN_TINT: u8 = 0x47;
-/// While a drag is held, what it went down on is left as a ghost, at
-/// this opacity: a hint's as a chip with the hand, this many times a
-/// tag's height, a find match's as its mark, capped.
-const GHOST: f32 = 0.4;
-const HELD_CHIP: f32 = 1.75;
+/// While a drag is held, what it went down on is left as a ghost, its
+/// colours dulled this far toward their ink (darker, or whiter for a dark
+/// colour) and still opaque, so busy text behind can't show through: a
+/// hint's as a chip with the hand, this many times a tag's height, the
+/// hand's outline inset by this share of it on each side; a find
+/// match's as its mark, capped.
+const DULL: f32 = 0.45;
+const HELD_CHIP: f32 = 1.6;
+const HELD_INSET: f32 = 0.16;
 /// While a drag is held, the current match's mark leads with a solid
 /// cap: its hand this share of the mark's height, so it follows the
 /// text's size, with this share of the hand's size on each side.
@@ -391,12 +395,10 @@ impl Painter {
         self.drag_hand && frame.status.holding
     }
 
-    /// The ghost of what a held drag went down on, at its opacity as it
-    /// lifts and fades: `[pointer] drag_hand`.
-    fn ghost(&self) -> Option<(DragStart, f32, Lifted)> {
-        let (start, lifted) = self.start.filter(|_| self.drag_hand)?;
-        let opacity = (1.0 - (1.0 - GHOST) * lifted.faded) * lifted.shown;
-        Some((start, opacity, lifted))
+    /// The ghost of what a held drag went down on, as it lifts and
+    /// dulls: `[pointer] drag_hand`.
+    fn ghost(&self) -> Option<(DragStart, Lifted)> {
+        self.start.filter(|_| self.drag_hand)
     }
 
     /// Clears `pixmap` and draws `frame` on it, in overlay coordinates.
@@ -974,19 +976,21 @@ impl Painter {
     }
 
     /// One line of a match's mark at `rect`, its text's box grown by the
-    /// mark's padding, at `opacity`. While a drag is held it leads with a
-    /// solid cap in the ring's colour with the hand, `cap` of the way
-    /// open: it slides out of the mark's left edge, the hand growing in.
+    /// mark's padding, dulled and faded as a `ghost` if it is one. While a
+    /// drag is held it leads with a solid cap in the ring's colour with the
+    /// hand, `cap` of the way open: it slides out of the mark's left edge,
+    /// the hand growing in.
     fn paint_line(
         &self,
         pixmap: &mut Pixmap,
         rect: Rect,
         mark: &Mark,
         cap: f32,
-        opacity: f32,
+        ghost: Option<Lifted>,
         scaled: Transform,
     ) {
-        let look = mark.faded(opacity);
+        let (dull, opacity) = ghost.map_or((0.0, 1.0), |l| (DULL * l.faded, l.shown));
+        let look = mark.dulled(dull).faded(opacity);
         if cap <= 0.0 {
             paint_box(pixmap, rect, &look, scaled);
             return;
@@ -1032,40 +1036,33 @@ impl Painter {
             };
             let [pad_y, pad_x] = mark.padding;
             if let Some(rect) = padded(highlight.rect, [pad_y + grow, pad_x + grow]) {
-                self.paint_line(pixmap, rect, &mark, capped, 1.0, scaled);
+                self.paint_line(pixmap, rect, &mark, capped, None, scaled);
             }
         }
-        let Some((start, opacity, lifted)) = ghost else {
+        let Some((start, lifted)) = ghost else {
             return;
         };
         match start.text {
             Some(text) => {
                 let mark = self.marks.current;
                 if let Some(rect) = padded(text, mark.padding) {
-                    self.paint_line(pixmap, rect, &mark, 1.0, opacity, scaled);
+                    self.paint_line(pixmap, rect, &mark, 1.0, Some(lifted), scaled);
                 }
             }
-            None => self.paint_held_chip(pixmap, frame, start.at, opacity, lifted.grown),
+            None => self.paint_held_chip(pixmap, frame, start.at, lifted),
         }
     }
 
     /// The ghost of a hint a drag went down on: a chip in the mode's colour
-    /// with the hand, centred where it went down, `grown` from a tag's
-    /// height to [`HELD_CHIP`] times that, at `opacity`.
-    fn paint_held_chip(
-        &self,
-        pixmap: &mut Pixmap,
-        frame: &Frame,
-        at: Point,
-        opacity: f32,
-        grown: f32,
-    ) {
+    /// with the hand, centred where it went down, as it has `lifted`: grown
+    /// from a tag's height to [`HELD_CHIP`] times that, and dulled.
+    fn paint_held_chip(&self, pixmap: &mut Pixmap, frame: &Frame, at: Point, lifted: Lifted) {
         let (x, y) = centre(at);
         let style = &self.tags.style;
         let line = self.tags.line_height;
         let tag = (line + 2.0 * style.padding[0]).ceil();
         let full = (tag * HELD_CHIP).round();
-        let side = tag + (full - tag) * grown;
+        let side = tag + (full - tag) * lifted.grown;
         let ratio = side / tag;
         let Some(rect) = Rect::from_xywh(
             (x - side / 2.0).round(),
@@ -1076,18 +1073,25 @@ impl Painter {
             return;
         };
         let look = Mark {
-            background: self.accent(frame.status.mode),
+            background: self.accent(frame.status.mode).dulled(DULL * lifted.faded),
             border: style.border,
             border_width: style.border_width,
             radius: style.radius * ratio,
             padding: style.padding,
         };
         let scaled = Transform::from_scale(self.scale, self.scale);
-        paint_box(pixmap, rect, &look.faded(opacity), scaled);
-        let hand = line * ratio;
-        let at = (x - hand / 2.0, y - hand / 2.0);
-        self.tags
-            .icon_sized(pixmap, Icon::Grab, at, hand, style.text.faded(opacity));
+        paint_box(pixmap, rect, &look.faded(lifted.shown), scaled);
+        let inset = side * HELD_INSET;
+        let hand = Rect::from_xywh(
+            rect.left() + inset,
+            rect.top() + inset,
+            side - 2.0 * inset,
+            side - 2.0 * inset,
+        );
+        if let Some(hand) = hand {
+            let ink = style.text.faded(lifted.shown);
+            self.tags.icon_in(pixmap, Icon::Grab, hand, ink);
+        }
     }
 
     /// A word's first letter, at `letter`, as `[words.first_character]` marks it: a
@@ -1266,6 +1270,21 @@ impl TextPainter {
     /// px.
     fn icon(&self, pixmap: &mut Pixmap, icon: Icon, at: (f32, f32), color: Color) {
         self.icon_sized(pixmap, icon, at, self.line_height, color);
+    }
+
+    /// `icon` as big as fits in `rect` by its outline, not its grid square,
+    /// and centred in it, in logical px.
+    fn icon_in(&self, pixmap: &mut Pixmap, icon: Icon, rect: Rect, color: Color) {
+        let Some(path) = icon::path(icon) else {
+            return;
+        };
+        let drawn = path.bounds();
+        let unit = (rect.width() / drawn.width()).min(rect.height() / drawn.height());
+        let x = rect.left() + (rect.width() - drawn.width() * unit) / 2.0 - drawn.left() * unit;
+        let y = rect.top() + (rect.height() - drawn.height() * unit) / 2.0 - drawn.top() * unit;
+        let s = self.scale;
+        let place = Transform::from_row(unit * s, 0.0, 0.0, unit * s, x * s, y * s);
+        pixmap.fill_path(&path, &paint(color), FillRule::Winding, place, None);
     }
 
     /// `icon` on a `size` px square whose top-left is at `(x, top)`.
@@ -2316,8 +2335,13 @@ mod tests {
                 }
                 bounds(&only, keep)
             };
-        // A ghost's alpha: about 0.4 of opaque.
-        let ghostly = |p: PremultipliedColorU8| (0x50..=0x80).contains(&p.alpha());
+        // A ghost's colours: the mode's, dulled, still opaque.
+        let dulled = |c: Color| opaque(c.dulled(DULL));
+        let (dull_hint, dull_find) = (
+            dulled(painter.tags.style.background),
+            dulled(painter.marks.current.border),
+        );
+        let ghostly = move |p: PremultipliedColorU8| p == dull_hint || p == dull_find;
         let mark = padded(small, painter.marks.current.padding).unwrap();
         let held = Status::text(None, true, Some("x"), Some((1, 1)));
 
@@ -2386,13 +2410,23 @@ mod tests {
         let pixmap = draw(&mut painter, hinted.clone());
         let [left, top, right, bottom] = within(&pixmap, near, &ghostly);
         let full = (tag * HELD_CHIP).round() as i32;
-        assert!((right - left - full).abs() <= 1, "{left} {right} {full}");
-        assert!((bottom - top - full).abs() <= 1, "{top} {bottom} {full}");
+        // Its fill, inside the ring.
+        let inner = full - (2.0 * painter.tags.style.border_width).round() as i32;
+        assert!((right - left - inner).abs() <= 1, "{left} {right} {inner}");
+        assert!((bottom - top - inner).abs() <= 1, "{top} {bottom} {inner}");
         assert!(
             (i32::midpoint(left, right) - from.x).abs() <= 1,
             "centred: {left} {right}"
         );
-        assert_eq!(within(&pixmap, near, &|p| p == hint)[0], i32::MAX, "faded");
+        assert_eq!(within(&pixmap, near, &|p| p == hint)[0], i32::MAX, "dulled");
+        // The hand fills it but for a thin inset.
+        let ink = opaque(painter.tags.style.text);
+        let [_, top, _, bottom] = within(&pixmap, near, &|p| p == ink);
+        let hand = full as f32 * (1.0 - 2.0 * HELD_INSET);
+        assert!(
+            ((bottom - top) as f32 - hand).abs() <= 2.0,
+            "{top} {bottom} {hand}"
+        );
 
         // Started on a find match: its ghost is the match's capped mark,
         // standing in for it, while the current match elsewhere is capped.

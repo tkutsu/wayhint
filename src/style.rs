@@ -56,6 +56,24 @@ impl Color {
     pub fn ink(self) -> Self {
         if self.light() { INK } else { PAPER }
     }
+
+    /// This colour `by` of the way, from 0 to 1, toward its ink: a light
+    /// colour darkened, a dark one whitened. Unlike fading, it stays opaque,
+    /// so busy text behind it doesn't show through.
+    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // within 0-255
+    pub fn dulled(self, by: f32) -> Self {
+        let to = self.ink();
+        let by = by.clamp(0.0, 1.0);
+        let mix = |from: u8, to: u8| {
+            (f32::from(from) + (f32::from(to) - f32::from(from)) * by).round() as u8
+        };
+        Self {
+            r: mix(self.r, to.r),
+            g: mix(self.g, to.g),
+            b: mix(self.b, to.b),
+            a: self.a,
+        }
+    }
 }
 
 /// Find mode's colour, `[words] color`: the matches, the words' first
@@ -476,6 +494,16 @@ impl Mark {
         Self {
             background: self.background.faded(by),
             border: self.border.faded(by),
+            ..self
+        }
+    }
+
+    /// This mark `by` of the way toward its colours' inks, fill and border
+    /// alike: see [`Color::dulled`].
+    pub fn dulled(self, by: f32) -> Self {
+        Self {
+            background: self.background.dulled(by),
+            border: self.border.dulled(by),
             ..self
         }
     }

@@ -255,11 +255,8 @@ pub fn pick(
     if config.hint_skip_findable && !start.text {
         shown.drop_findable();
     }
-    // What a held drag went down on keeps its ghost, not a hint: a drop
-    // back on it is Enter, where the pointer already is.
-    if let Some(anchor) = start.anchor {
-        shown.targets.retain(|t| t.hit != anchor.at);
-    }
+    let held = start.anchor.map(|anchor| anchor.at);
+    drop_held(shown, held);
     shown.merge_nearby(config.merge_distance);
     overlay.set_layout(shown);
     overlay.set_scroll_keys(config.verbs.scroll_keys());
@@ -329,6 +326,7 @@ pub fn pick(
             let refresh = rescan(
                 config,
                 shown,
+                held,
                 &mut selector,
                 source,
                 &mut keep_drawn(overlay, slow),
@@ -519,13 +517,23 @@ pub fn slower(every: Duration) -> Duration {
     (every * 2).min(IDLE_REFRESH).max(every)
 }
 
+/// Takes the hint off what a held drag went down `at`: it keeps its ghost
+/// instead, and a drop back on it is Enter, where the pointer already is.
+fn drop_held(shown: &mut Snapshot, at: Option<Point>) {
+    if let Some(at) = at {
+        shown.targets.retain(|t| t.hit != at);
+    }
+}
+
 /// Brings `shown` up to date with a fresh scan from `source`: a target
 /// found again keeps its tag, and what was typed for it stays typed (see
-/// `selection::relabel`). Says whether tags need drawing or new input;
-/// `None` if targets never change (a saved snapshot).
+/// `selection::relabel`), but what a held drag went down on stays without
+/// one. Says whether tags need drawing or new input; `None` if targets
+/// never change (a saved snapshot).
 fn rescan(
     config: &Config,
     shown: &mut Snapshot,
+    held: Option<Point>,
     selector: &mut Selector,
     source: &mut dyn Source,
     busy: &mut Waiting<'_>,
@@ -536,6 +544,7 @@ fn rescan(
     if config.hint_skip_findable {
         fresh.drop_findable();
     }
+    drop_held(&mut fresh, held);
     fresh.merge_nearby(config.merge_distance);
     let changed = fresh.obstacles != shown.obstacles || fresh.targets != shown.targets;
     let survivors = fresh.survivors(shown);
@@ -820,6 +829,16 @@ mod tests {
         (config, snapshot, selector)
     }
 
+    /// `shown` rescanned as `fresh`, with no drag held.
+    fn refreshed(
+        config: &Config,
+        shown: &mut Snapshot,
+        selector: &mut Selector,
+        fresh: &mut Snapshot,
+    ) -> Option<Refresh> {
+        rescan(config, shown, None, selector, fresh, &mut waiting).unwrap()
+    }
+
     #[test]
     fn an_unchanged_screen_is_refreshed_less_often_up_to_two_seconds() {
         let ms = Duration::from_millis;
@@ -840,12 +859,30 @@ mod tests {
         fresh.targets[1].visible.x += 1;
         fresh.targets[1].hit.x += 1;
         assert_eq!(
-            rescan(&config, &mut shown, &mut selector, &mut fresh, &mut waiting).unwrap(),
+            refreshed(&config, &mut shown, &mut selector, &mut fresh),
             Some(Refresh::Redraw),
             "a redraw must keep queued keys and presses awaiting release"
         );
         assert_eq!(selector.press(Input::Letter(0, Mods::NONE)), Step::Typing);
         assert_eq!(selector.typed(), [0]);
+    }
+
+    #[test]
+    fn a_refresh_during_a_drag_keeps_the_grabbed_hint_off() {
+        let (config, mut shown, mut selector) = refresh_scene();
+        let held = shown.targets[1].hit;
+        let mut fresh = shown.clone();
+        let refresh = rescan(
+            &config,
+            &mut shown,
+            Some(held),
+            &mut selector,
+            &mut fresh,
+            &mut waiting,
+        );
+        assert!(refresh.unwrap().is_some());
+        assert_eq!(shown.targets.len(), 2);
+        assert!(shown.targets.iter().all(|t| t.hit != held));
     }
 
     #[test]
@@ -855,12 +892,12 @@ mod tests {
         let mut fresh = shown.clone();
         fresh.obstacles.push(Rect::new(200, 200, 20, 20));
         assert_eq!(
-            rescan(&config, &mut shown, &mut selector, &mut fresh, &mut waiting).unwrap(),
+            refreshed(&config, &mut shown, &mut selector, &mut fresh),
             Some(Refresh::Redraw)
         );
         fresh.targets.reverse();
         assert_eq!(
-            rescan(&config, &mut shown, &mut selector, &mut fresh, &mut waiting).unwrap(),
+            refreshed(&config, &mut shown, &mut selector, &mut fresh),
             Some(Refresh::Redraw)
         );
         assert_eq!(selector.typed(), [0]);
@@ -869,7 +906,7 @@ mod tests {
             Step::Picked { index: 1, .. }
         ));
         assert_eq!(
-            rescan(&config, &mut shown, &mut selector, &mut fresh, &mut waiting).unwrap(),
+            refreshed(&config, &mut shown, &mut selector, &mut fresh),
             Some(Refresh::Unchanged)
         );
     }
@@ -893,7 +930,7 @@ mod tests {
         late.object.as_mut().unwrap().path = "/late".into();
         fresh.targets.push(late);
         assert_eq!(
-            rescan(&config, &mut shown, &mut selector, &mut fresh, &mut waiting).unwrap(),
+            refreshed(&config, &mut shown, &mut selector, &mut fresh),
             Some(Refresh::Redraw),
             "a gate reset here drops every key pressed during the scan"
         );
@@ -906,7 +943,7 @@ mod tests {
             let mut fresh = shown.clone();
             change(&mut fresh);
             assert_eq!(
-                rescan(&config, &mut shown, &mut selector, &mut fresh, &mut waiting).unwrap(),
+                refreshed(&config, &mut shown, &mut selector, &mut fresh),
                 Some(Refresh::Retag)
             );
         };
@@ -934,12 +971,12 @@ mod tests {
             target.hit = target.hit.offset(by);
         }
         assert_eq!(
-            rescan(&config, &mut shown, &mut selector, &mut fresh, &mut waiting).unwrap(),
+            refreshed(&config, &mut shown, &mut selector, &mut fresh),
             Some(Refresh::Redraw)
         );
         fresh.windows[0].window.address = "0x2".into();
         assert_eq!(
-            rescan(&config, &mut shown, &mut selector, &mut fresh, &mut waiting).unwrap(),
+            refreshed(&config, &mut shown, &mut selector, &mut fresh),
             Some(Refresh::Retag)
         );
     }
