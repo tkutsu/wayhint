@@ -66,13 +66,13 @@ const TOKEN_PAD: f32 = 6.0;
 const TOKEN_RADIUS: f32 = 6.0;
 const TOKEN_GAP: f32 = 6.0;
 const TOKEN_TINT: u8 = 0x47;
-/// While a drag is held, what it went down on is left as a ghost, its
-/// colours dulled this far toward their ink (darker, or whiter for a dark
-/// colour) and still opaque, so busy text behind can't show through: a
-/// hint's as a chip with the hand, this many times a tag's height, the
-/// hand's outline inset by this share of it on each side; a find
-/// match's as its mark, capped.
-const DULL: f32 = 0.45;
+/// While a drag is held, what it went down on is left as a ghost at this
+/// opacity: over a compositor's blur floor (Hyprland's `ignore_alpha`, as
+/// the input box's glass), so what's behind it is blurred, not legible
+/// through it. A hint's ghost is a chip with the hand, this many times a
+/// tag's height, the hand's outline inset by this share of it on each
+/// side; a find match's is its mark, capped.
+const GHOST: f32 = 0.65;
 const HELD_CHIP: f32 = 1.6;
 const HELD_INSET: f32 = 0.16;
 /// While a drag is held, the current match's mark leads with a solid
@@ -976,7 +976,7 @@ impl Painter {
     }
 
     /// One line of a match's mark at `rect`, its text's box grown by the
-    /// mark's padding, dulled and faded as a `ghost` if it is one. While a
+    /// mark's padding, faded as a `ghost` if it is one. While a
     /// drag is held it leads with a solid cap in the ring's colour with the
     /// hand, `cap` of the way open: it slides out of the mark's left edge,
     /// the hand growing in.
@@ -989,8 +989,8 @@ impl Painter {
         ghost: Option<Lifted>,
         scaled: Transform,
     ) {
-        let (dull, opacity) = ghost.map_or((0.0, 1.0), |l| (DULL * l.faded, l.shown));
-        let look = mark.dulled(dull).faded(opacity);
+        let opacity = ghost.map_or(1.0, ghostly);
+        let look = mark.faded(opacity);
         if cap <= 0.0 {
             paint_box(pixmap, rect, &look, scaled);
             return;
@@ -1055,7 +1055,7 @@ impl Painter {
 
     /// The ghost of a hint a drag went down on: a chip in the mode's colour
     /// with the hand, centred where it went down, as it has `lifted`: grown
-    /// from a tag's height to [`HELD_CHIP`] times that, and dulled.
+    /// from a tag's height to [`HELD_CHIP`] times that, and faded.
     fn paint_held_chip(&self, pixmap: &mut Pixmap, frame: &Frame, at: Point, lifted: Lifted) {
         let (x, y) = centre(at);
         let style = &self.tags.style;
@@ -1073,14 +1073,15 @@ impl Painter {
             return;
         };
         let look = Mark {
-            background: self.accent(frame.status.mode).dulled(DULL * lifted.faded),
+            background: self.accent(frame.status.mode),
             border: style.border,
             border_width: style.border_width,
             radius: style.radius * ratio,
             padding: style.padding,
         };
+        let opacity = ghostly(lifted);
         let scaled = Transform::from_scale(self.scale, self.scale);
-        paint_box(pixmap, rect, &look.faded(lifted.shown), scaled);
+        paint_box(pixmap, rect, &look.faded(opacity), scaled);
         let inset = side * HELD_INSET;
         let hand = Rect::from_xywh(
             rect.left() + inset,
@@ -1089,7 +1090,7 @@ impl Painter {
             side - 2.0 * inset,
         );
         if let Some(hand) = hand {
-            let ink = style.text.faded(lifted.shown);
+            let ink = style.text.faded(opacity);
             self.tags.icon_in(pixmap, Icon::Grab, hand, ink);
         }
     }
@@ -1135,6 +1136,12 @@ impl Painter {
             paint_box(pixmap, rect, &mark, scaled);
         }
     }
+}
+
+/// A ghost's opacity as it has `lifted`: from solid, as it was picked, to
+/// [`GHOST`], and gone once it has faded out after the drop.
+fn ghostly(lifted: Lifted) -> f32 {
+    (1.0 - (1.0 - GHOST) * lifted.faded) * lifted.shown
 }
 
 /// `r` grown by `[vertical, horizontal]` px each side, as a mark pads its
@@ -2335,13 +2342,9 @@ mod tests {
                 }
                 bounds(&only, keep)
             };
-        // A ghost's colours: the mode's, dulled, still opaque.
-        let dulled = |c: Color| opaque(c.dulled(DULL));
-        let (dull_hint, dull_find) = (
-            dulled(painter.tags.style.background),
-            dulled(painter.marks.current.border),
-        );
-        let ghostly = move |p: PremultipliedColorU8| p == dull_hint || p == dull_find;
+        // A ghost's alpha: over the compositor's blur floor (0.55 of
+        // opaque), so it's blurred behind, yet short of solid.
+        let ghostly = |p: PremultipliedColorU8| (0x8d..=0xc0).contains(&p.alpha());
         let mark = padded(small, painter.marks.current.padding).unwrap();
         let held = Status::text(None, true, Some("x"), Some((1, 1)));
 
@@ -2410,18 +2413,16 @@ mod tests {
         let pixmap = draw(&mut painter, hinted.clone());
         let [left, top, right, bottom] = within(&pixmap, near, &ghostly);
         let full = (tag * HELD_CHIP).round() as i32;
-        // Its fill, inside the ring.
-        let inner = full - (2.0 * painter.tags.style.border_width).round() as i32;
-        assert!((right - left - inner).abs() <= 1, "{left} {right} {inner}");
-        assert!((bottom - top - inner).abs() <= 1, "{top} {bottom} {inner}");
+        assert!((right - left - full).abs() <= 1, "{left} {right} {full}");
+        assert!((bottom - top - full).abs() <= 1, "{top} {bottom} {full}");
         assert!(
             (i32::midpoint(left, right) - from.x).abs() <= 1,
             "centred: {left} {right}"
         );
-        assert_eq!(within(&pixmap, near, &|p| p == hint)[0], i32::MAX, "dulled");
-        // The hand fills it but for a thin inset.
-        let ink = opaque(painter.tags.style.text);
-        let [_, top, _, bottom] = within(&pixmap, near, &|p| p == ink);
+        assert_eq!(within(&pixmap, near, &|p| p == hint)[0], i32::MAX, "faded");
+        // The hand fills it but for a thin inset: drawn over the chip, it's
+        // the most opaque there.
+        let [_, top, _, bottom] = within(&pixmap, near, &|p| p.alpha() > 0xd0);
         let hand = full as f32 * (1.0 - 2.0 * HELD_INSET);
         assert!(
             ((bottom - top) as f32 - hand).abs() <= 2.0,
