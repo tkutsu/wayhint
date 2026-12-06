@@ -65,6 +65,11 @@ const TOKEN_PAD: f32 = 6.0;
 const TOKEN_RADIUS: f32 = 6.0;
 const TOKEN_GAP: f32 = 6.0;
 const TOKEN_TINT: u8 = 0x47;
+/// The badge a held drag puts on what a pick drops on: its width, its
+/// hand's, and the ring that parts it from the tag under it, in px.
+const BADGE: f32 = 12.0;
+const BADGE_ICON: f32 = 8.0;
+const BADGE_RING: f32 = 1.5;
 /// The placeholder's keycaps: side and top padding, corner radius and the
 /// gap between two, in px.
 const CAP_PAD: [f32; 2] = [1.0, 5.0];
@@ -387,8 +392,12 @@ impl Painter {
             ));
         }
         paint_layer(pixmap, &arrows, self.scale);
+        let mut drawn = Vec::new();
         for (tag, to) in tags.tags.iter().zip(toward) {
-            self.tags.paint_tag(pixmap, tag, area, to);
+            drawn.extend(self.tags.paint_tag(pixmap, tag, area, to));
+        }
+        if frame.status.holding {
+            self.paint_drop_badges(pixmap, frame, &drawn);
         }
         let Opacity { tags, input } = self.opacity;
         if tags < u8::MAX {
@@ -920,6 +929,36 @@ impl Painter {
         }
     }
 
+    /// While a drag is held, the drag's hand on each of `tags` and on the
+    /// current match: what the next pick drops on. In the mode's colour,
+    /// ringed in the tags' ink to part it from a tag of the same colour.
+    fn paint_drop_badges(&self, pixmap: &mut Pixmap, frame: &Frame, tags: &[Rect]) {
+        let current = frame.highlights.iter().find(|h| h.current).and_then(|h| {
+            let [pad_y, pad_x] = self.marks.current.padding;
+            padded(h.rect, [pad_y + self.pop, pad_x + self.pop])
+        });
+        let fill = self.accent(frame.status.mode);
+        let ink = self.tags.style.text;
+        let hand = icon::path(Icon::Action(Action::Drag));
+        let s = self.scale;
+        for rect in tags.iter().chain(&current) {
+            // Centred just past the top-right corner, mostly on the box.
+            let (x, y) = (rect.right() + 1.0, rect.top() - 1.0);
+            let scaled = Transform::from_scale(s, s);
+            for (radius, color) in [(BADGE / 2.0 + BADGE_RING, ink), (BADGE / 2.0, fill)] {
+                if let Some(disc) = PathBuilder::from_circle(x, y, radius) {
+                    pixmap.fill_path(&disc, &paint(color), FillRule::Winding, scaled, None);
+                }
+            }
+            if let Some(hand) = &hand {
+                let unit = BADGE_ICON / icon::GRID * s;
+                let corner = ((x - BADGE_ICON / 2.0) * s, (y - BADGE_ICON / 2.0) * s);
+                let place = Transform::from_row(unit, 0.0, 0.0, unit, corner.0, corner.1);
+                pixmap.fill_path(hand, &paint(ink), FillRule::Winding, place, None);
+            }
+        }
+    }
+
     /// A word's first letter, at `letter`, as `[words.first_character]` marks it: a
     /// line along the bottom of its box, a translucent box over it, or a dot
     /// centred on its box's bottom edge.
@@ -1127,19 +1166,20 @@ impl TextPainter {
         row.skip(gone)
     }
 
+    /// Draws `tag` and says where its box went.
     fn paint_tag(
         &mut self,
         pixmap: &mut Pixmap,
         tag: &Tag,
         area: (f32, f32),
         toward: Option<(f32, f32)>,
-    ) {
+    ) -> Option<Rect> {
         let row = self.row(&tag.text, 0, tag.typed);
         let size = self.size_of(std::slice::from_ref(&row));
-        if let Some(rect) = place(tag.at, tag.position, size, area) {
-            let (rect, toward) = shift_tag(rect, self.style.radius, toward);
-            self.draw(pixmap, rect, &[row], toward);
-        }
+        let rect = place(tag.at, tag.position, size, area)?;
+        let (rect, toward) = shift_tag(rect, self.style.radius, toward);
+        self.draw(pixmap, rect, &[row], toward);
+        Some(rect)
     }
 
     /// The box at `rect` (logical px) and its rows, each on a baseline
@@ -1963,6 +2003,47 @@ mod tests {
             object: None,
             kind: Kind::Plain,
         }
+    }
+
+    #[test]
+    fn a_held_drag_badges_the_tags_and_the_current_match_in_the_modes_colour() {
+        let mut painter = among(&[]);
+        let tag = plain_tag(100, 100, "f");
+        let (w, _) = painter.tag_size("f");
+        let current = BoxRect::new(200, 150, 40, 14);
+        let [pad_y, pad_x] = painter.marks.current.padding;
+        let (hint, find) = (painter.tags.style.background, painter.marks.current.border);
+        let mut badge = |status: Status| {
+            let frame = Frame {
+                tags: vec![tag.clone()],
+                highlights: vec![Highlight {
+                    rect: current,
+                    current: true,
+                }],
+                status,
+                ..Frame::default()
+            };
+            let mut pixmap = Pixmap::new(400, 300).unwrap();
+            painter.paint(&mut pixmap, &frame);
+            // Inside each badge's disc, above its hand.
+            #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)]
+            let at = |x: f32, y: f32| pixmap.pixel(x as u32, (y - 1.0 - 5.0) as u32).unwrap();
+            let on_match = (240.0 + pad_x + 1.0, 150.0 - pad_y);
+            (at(100.0 + w + 1.0, 100.0), at(on_match.0, on_match.1))
+        };
+        let opaque = |c: Color| tiny_skia::ColorU8::from_rgba(c.r, c.g, c.b, c.a).premultiply();
+
+        let (tag_badge, match_badge) = badge(Status::tags(String::new(), None, true));
+        assert_eq!(tag_badge, opaque(hint));
+        assert_eq!(match_badge, opaque(hint));
+
+        let (tag_badge, match_badge) = badge(Status::text(None, true, Some("x"), Some((1, 1))));
+        assert_eq!(tag_badge, opaque(find));
+        assert_eq!(match_badge, opaque(find));
+
+        let (tag_badge, match_badge) = badge(Status::tags(String::new(), None, false));
+        assert_eq!(tag_badge.alpha(), 0);
+        assert_eq!(match_badge.alpha(), 0);
     }
 
     #[test]
