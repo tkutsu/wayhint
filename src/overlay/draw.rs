@@ -72,7 +72,7 @@ const TOKEN_TINT: u8 = 0x47;
 /// through it. A hint's ghost is a chip with the hand, this many times a
 /// tag's height, the hand's outline inset by this share of it on each
 /// side; a find match's is its mark, capped.
-const GHOST: f32 = 0.65;
+const GHOST: f32 = 0.56;
 const HELD_CHIP: f32 = 1.6;
 const HELD_INSET: f32 = 0.16;
 /// While a drag is held, the current match's mark leads with a solid
@@ -2422,7 +2422,7 @@ mod tests {
         assert_eq!(within(&pixmap, near, &|p| p == hint)[0], i32::MAX, "faded");
         // The hand fills it but for a thin inset: drawn over the chip, it's
         // the most opaque there.
-        let [_, top, _, bottom] = within(&pixmap, near, &|p| p.alpha() > 0xd0);
+        let [_, top, _, bottom] = within(&pixmap, near, &|p| p.alpha() > 0xc0);
         let hand = full as f32 * (1.0 - 2.0 * HELD_INSET);
         assert!(
             ((bottom - top) as f32 - hand).abs() <= 2.0,
