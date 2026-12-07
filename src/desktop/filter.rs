@@ -123,6 +123,10 @@ pub enum Reason {
     /// A scroll area above it didn't give its box, so what's in view is
     /// unknown.
     ScrollAreaUnread,
+    /// Something the app draws on top covers it, as its hit test says: a
+    /// pinned header or tab bar that a list scrolls under still leaves the
+    /// rows "showing" (web views, Qt Quick).
+    Covered,
 }
 
 /// A node that gets a tag, with the part of its box that's visible
@@ -532,7 +536,8 @@ fn has_showing_child(tree: &Tree, index: usize) -> bool {
 /// Dropped when too little is left, or when a scroll area above it has no
 /// box: that read failed, so which part is visible is unknown, and a click
 /// could land on whatever covers the hidden part. An empty box (0x0) says
-/// nothing, as in the walk rule, and is skipped.
+/// nothing, as in the walk rule, and is skipped. Last, the boxes drawn
+/// over it (`Node::covers`) are cut away, and the largest part left stays.
 fn clip(tree: &Tree, c: &Candidate, scrollers: &BTreeSet<usize>) -> Result<Rect, Reason> {
     let big_enough = |r: &Rect| r.w >= MIN_SIZE && r.h >= MIN_SIZE;
     let window = Rect::new(0, 0, tree.window.rect.w, tree.window.rect.h);
@@ -543,7 +548,8 @@ fn clip(tree: &Tree, c: &Candidate, scrollers: &BTreeSet<usize>) -> Result<Rect,
         .ok_or(Reason::OutsideWindow)?;
     // `try_fold` threads the visible part through every scroll area and
     // stops at the first `Err`.
-    tree.ancestors(c.index)
+    let in_view = tree
+        .ancestors(c.index)
         .filter(|a| scrollers.contains(a))
         .try_fold(in_window, |visible, area| match tree.nodes[area].bounds {
             None => Err(Reason::ScrollAreaUnread),
@@ -552,7 +558,50 @@ fn clip(tree: &Tree, c: &Candidate, scrollers: &BTreeSet<usize>) -> Result<Rect,
                 .intersect(b)
                 .filter(big_enough)
                 .ok_or(Reason::ClippedByScrollArea),
+        })?;
+    uncovered(in_view, &c.node.covers).ok_or(Reason::Covered)
+}
+
+/// The largest part of `visible` outside every one of `covers`, if one is
+/// big enough for a tag.
+pub fn uncovered(visible: Rect, covers: &[Rect]) -> Option<Rect> {
+    covers
+        .iter()
+        .fold(vec![visible], |parts, &cover| {
+            parts.into_iter().flat_map(|p| p.minus(cover)).collect()
         })
+        .into_iter()
+        .filter(|r| r.w >= MIN_SIZE && r.h >= MIN_SIZE)
+        .max_by_key(|r| r.area())
+}
+
+/// Kept targets whose visible part overlaps another's, neither inside the
+/// other: one of each pair may be drawn over the other, which AT-SPI's
+/// states never say. Each comes with the nearest node above it and all it
+/// overlaps, where asking what's on top starts. Usually there are none.
+pub fn overlapping(tree: &Tree, kept: &[Kept]) -> Vec<(Kept, usize)> {
+    let common = |a: usize, b: usize| {
+        std::iter::once(a)
+            .chain(tree.ancestors(a))
+            .find(|&n| n == b || tree.is_inside(b, n))
+    };
+    kept.iter()
+        .filter_map(|t| {
+            let start = kept
+                .iter()
+                .filter(|o| {
+                    o.node != t.node
+                        && t.visible
+                            .intersect(o.visible)
+                            .is_some_and(|r| r.w >= MIN_SIZE && r.h >= MIN_SIZE)
+                        && !tree.is_inside(o.node, t.node)
+                        && !tree.is_inside(t.node, o.node)
+                })
+                .filter_map(|o| common(t.node, o.node))
+                .reduce(|a, b| common(a, b).unwrap_or(0))?;
+            Some((*t, start))
+        })
+        .collect()
 }
 
 #[cfg(test)]
@@ -612,6 +661,7 @@ mod tests {
                     actions: actions.iter().map(|&a| a.into()).collect(),
                     hidden: false,
                 }),
+                covers: Vec::new(),
             });
             self.nodes.len() - 1
         }
@@ -1076,6 +1126,97 @@ mod tests {
             }]
         );
         assert_eq!(reason(&tree, gone), Some(Reason::ClippedByScrollArea));
+    }
+
+    /// A list whose rows scroll under a pinned tab bar, as regimen's did:
+    /// the row and the tab overlap, neither inside the other.
+    fn row_under_tabs() -> (Tree, usize, usize) {
+        let mut b = Builder::new();
+        let list = b.add(Some(0), "list", "", &[], Rect::new(0, 0, 400, 600));
+        let row = b.add(
+            Some(list),
+            "button",
+            "Row",
+            &["press"],
+            Rect::new(0, 520, 400, 60),
+        );
+        let bar = b.add(Some(0), "panel", "", &[], Rect::new(0, 550, 400, 50));
+        let tab = b.add(
+            Some(bar),
+            "button",
+            "Tab",
+            &["press"],
+            Rect::new(0, 550, 200, 50),
+        );
+        (b.tree(), row, tab)
+    }
+
+    #[test]
+    fn overlapping_targets_are_asked_from_their_common_node() {
+        let (tree, row, tab) = row_under_tabs();
+        let suspects: Vec<(usize, usize)> = overlapping(&tree, &filter(&tree, true).kept)
+            .iter()
+            .map(|(k, start)| (k.node, *start))
+            .collect();
+        assert_eq!(suspects, vec![(row, 0), (tab, 0)]);
+    }
+
+    #[test]
+    fn nested_and_apart_targets_are_not_overlapping() {
+        let mut b = Builder::new();
+        let row = b.add(
+            Some(0),
+            "list item",
+            "Row",
+            &["click"],
+            Rect::new(0, 0, 400, 40),
+        );
+        b.add(
+            Some(row),
+            "button",
+            "Inside",
+            &["press"],
+            Rect::new(10, 5, 30, 30),
+        );
+        b.add(
+            Some(0),
+            "button",
+            "Apart",
+            &["press"],
+            Rect::new(0, 100, 80, 30),
+        );
+        let tree = b.tree();
+        assert_eq!(overlapping(&tree, &filter(&tree, true).kept), Vec::new());
+    }
+
+    #[test]
+    fn a_covered_part_is_cut_and_a_wholly_covered_target_dropped() {
+        let (mut tree, row, tab) = row_under_tabs();
+        tree.nodes[row].covers = vec![Rect::new(0, 550, 200, 50)];
+        let visible = |tree: &Tree| {
+            filter(tree, true)
+                .kept
+                .into_iter()
+                .find(|k| k.node == row)
+                .map(|k| k.visible)
+        };
+        // Above the bar, 400x30 beats the 200x30 beside the tab.
+        assert_eq!(visible(&tree), Some(Rect::new(0, 520, 400, 30)));
+        tree.nodes[row].covers = vec![Rect::new(0, 500, 400, 100)];
+        assert_eq!(visible(&tree), None);
+        assert_eq!(reason(&tree, row), Some(Reason::Covered));
+        assert!(kept(&tree).contains(&tab));
+    }
+
+    #[test]
+    fn uncovered_keeps_the_largest_part_big_enough() {
+        let r = Rect::new(0, 0, 100, 20);
+        assert_eq!(uncovered(r, &[]), Some(r));
+        assert_eq!(
+            uncovered(r, &[Rect::new(0, 0, 70, 20)]),
+            Some(Rect::new(70, 0, 30, 20))
+        );
+        assert_eq!(uncovered(r, &[Rect::new(0, 0, 98, 20)]), None);
     }
 
     #[test]

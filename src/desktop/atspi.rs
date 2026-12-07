@@ -13,6 +13,8 @@
 //!    [`IN_FLIGHT`] requests at once, reading role, states and interfaces.
 //! 4. For candidates only (see `filter::is_candidate`), read name, box and
 //!    action names. For scroll areas above them, read their box.
+//! 5. Where kept targets overlap, ask the app what it draws on top
+//!    (`Walk::read_covers`).
 //!
 //! Every request races one deadline and the walk has a node budget. Hitting
 //! either marks the scan incomplete, with the reason, instead of returning a
@@ -47,7 +49,7 @@ use zbus::proxy::CacheProperties;
 use crate::{
     desktop::{
         Kind, Window,
-        filter::{self, DOCUMENT_ROLES},
+        filter::{self, DOCUMENT_ROLES, Kept},
         recheck::Fresh,
         surfaces::{Frame, Menu},
         tree::{Details, Node, ObjectId, States, Tree},
@@ -57,6 +59,19 @@ use crate::{
 
 /// Requests in flight at once. More doesn't help: apps answer one at a time.
 const IN_FLIGHT: usize = 8;
+
+/// Hit tests per overlapping target. Each finds one box over it: a row
+/// under a tab bar meets one tab at a time. One still covered after these
+/// is dropped.
+const PROBES: usize = 6;
+
+/// Levels a hit test descends at most: toolkits answer with a direct child
+/// (GTK, Qt) or the deepest object (Chromium), so it's asked again until
+/// the answer stops changing.
+const HIT_DEPTH: usize = 32;
+
+/// AT-SPI's "no object" reference.
+const NULL_PATH: &str = "/org/a11y/atspi/null";
 
 /// The scan's bounds. `Esc` can't interrupt a scan, so these are the longest
 /// you ever wait.
@@ -657,6 +672,7 @@ impl<'c> Walk<'c> {
         };
         self.read_candidates(&mut tree, bounds.alpha).await;
         self.read_scroll_areas(&mut tree).await;
+        self.read_covers(&mut tree, bounds.alpha).await;
         let stats = self.stats(tree.nodes.len(), started);
         (tree, stats)
     }
@@ -757,6 +773,7 @@ impl<'c> Walk<'c> {
             text: interfaces.contains(Interface::Text),
             bounds,
             details: None,
+            covers: Vec::new(),
         };
         Ok((node, children, pending.in_document || document, stateless))
     }
@@ -828,8 +845,8 @@ impl<'c> Walk<'c> {
         })
     }
 
-    /// The coordinates to ask an object's text in, and how far to move
-    /// what comes back to make it window-relative.
+    /// The coordinates to ask an object's text or a point in, and how far
+    /// to move what comes back to make it window-relative.
     ///
     /// Window coordinates, except in Chromium (Electron too): its text in
     /// window coordinates is measured from the page's corner, not the
@@ -960,6 +977,126 @@ impl<'c> Walk<'c> {
         for (i, result) in wanted.into_iter().zip(results) {
             tree.nodes[i].bounds = result.ok();
         }
+    }
+
+    /// Step 5: the boxes drawn over each kept target that overlaps another
+    /// (`filter::overlapping`), from the app's own hit test. AT-SPI's
+    /// states and boxes ignore stacking and clipping: rows scrolled under a
+    /// pinned header or tab bar still say "showing" (web views, Qt Quick), and
+    /// only the app knows which of two overlapping things is on top.
+    async fn read_covers(&self, tree: &mut Tree, alpha: bool) {
+        let filtered = filter::filter(tree, alpha);
+        let suspects = filter::overlapping(tree, &filtered.kept);
+        if suspects.is_empty() {
+            return;
+        }
+        let kept: BTreeSet<usize> = filtered.kept.iter().map(|k| k.node).collect();
+        let at: HashMap<&ObjectId, usize> = tree
+            .nodes
+            .iter()
+            .enumerate()
+            .map(|(i, n)| (&n.object, i))
+            .collect();
+        let read = &*tree;
+        let found: Vec<Vec<Rect>> = stream::iter(&suspects)
+            .map(|&(target, start)| self.covers(read, &at, &kept, target, start))
+            .buffered(IN_FLIGHT)
+            .collect()
+            .await;
+        for ((target, _), covers) in suspects.iter().zip(found) {
+            tree.nodes[target.node].covers = covers;
+        }
+    }
+
+    /// The boxes over `target`, hit testing the middle of what's left of
+    /// it until the target answers there. Asked from `start`, the nearest
+    /// node above it and what it overlaps.
+    async fn covers(
+        &self,
+        tree: &Tree,
+        at: &HashMap<&ObjectId, usize>,
+        kept: &BTreeSet<usize>,
+        target: Kept,
+        start: usize,
+    ) -> Vec<Rect> {
+        let Some(start) = std::iter::once(start)
+            .chain(tree.ancestors(start))
+            .find(|&n| tree.nodes[n].component)
+        else {
+            return Vec::new();
+        };
+        let (coords, shift) = self.text_frame(&tree.nodes[start].object).await;
+        let mut covers = Vec::new();
+        for probe in 0..=PROBES {
+            let Some(left) = filter::uncovered(target.visible, &covers) else {
+                break;
+            };
+            if probe == PROBES {
+                covers.push(left);
+                break;
+            }
+            let point = match coords {
+                CoordType::Screen => left.center().offset(Point::new(-shift.x, -shift.y)),
+                _ => self.menu.map_or(left.center(), |c| left.center().offset(c)),
+            };
+            match self
+                .on_top(tree, at, kept, target.node, start, point, coords)
+                .await
+            {
+                Some(cover) => covers.push(cover),
+                None => break,
+            }
+        }
+        covers
+    }
+
+    /// The box of what the app draws at `point` over `target`, asking from
+    /// `start` down: the first kept target on the way, else the deepest
+    /// object the scan knows. `None` when the target or something inside it
+    /// answers, or when the app can't say: a target is kept unless the app
+    /// says something else is on top.
+    #[allow(clippy::too_many_arguments)]
+    async fn on_top(
+        &self,
+        tree: &Tree,
+        at: &HashMap<&ObjectId, usize>,
+        kept: &BTreeSet<usize>,
+        target: usize,
+        start: usize,
+        point: Point,
+        coords: CoordType,
+    ) -> Option<Rect> {
+        let mut asking = tree.nodes[start].object.clone();
+        let mut over = None;
+        for _ in 0..HIT_DEPTH {
+            let component: ComponentProxy = self.proxy(&asking).await.ok()?;
+            let hit = self
+                .call(component.get_accessible_at_point(point.x, point.y, coords))
+                .await
+                .ok()?;
+            let hit = object_id(&hit);
+            if hit.bus.is_empty() || hit.path == NULL_PATH || hit == asking {
+                break;
+            }
+            if let Some(&n) = at.get(&hit) {
+                if n == target || tree.is_inside(n, target) {
+                    return None;
+                }
+                if !tree.is_inside(target, n) {
+                    if kept.contains(&n) {
+                        return tree.nodes[n].bounds;
+                    }
+                    over = Some(n);
+                }
+            }
+            asking = hit;
+        }
+        let n = over?;
+        match tree.nodes[n].bounds {
+            Some(b) => Some(b),
+            None => self.extents(&tree.nodes[n].object).await.ok(),
+        }
+        .filter(|b| !b.is_empty())
     }
 
     /// One object's text, if any of it shows in `area`: its name when

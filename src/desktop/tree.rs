@@ -61,6 +61,11 @@ pub struct Node {
     pub bounds: Option<Rect>,
     /// Name and action names: read for candidates only.
     pub details: Option<Details>,
+    /// Boxes the app says are drawn over this one (window-relative): asked
+    /// only where kept targets overlap (`atspi::Walk::read_covers`), since
+    /// AT-SPI's states and boxes ignore stacking and clipping alike.
+    #[serde(default, skip_serializing_if = "Vec::is_empty")]
+    pub covers: Vec<Rect>,
 }
 
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]

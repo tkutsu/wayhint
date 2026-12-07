@@ -882,6 +882,7 @@ mod tests {
                 actions: vec!["click".into()],
                 hidden: false,
             }),
+            covers: Vec::new(),
         };
         let nodes = vec![
             node(None, "menu", "menu", Rect::new(0, 0, 200, 100)),
@@ -938,6 +939,7 @@ mod tests {
                 actions: vec!["click".into()],
                 hidden: true,
             }),
+            covers: Vec::new(),
         };
         let tree = Tree {
             window: window(),
