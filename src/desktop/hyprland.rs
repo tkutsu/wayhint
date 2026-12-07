@@ -79,10 +79,10 @@ struct WireWindow {
 
 #[derive(Deserialize)]
 struct WireWorkspace {
-    /// 0 for none: a monitor that shows no special workspace. Hyprland 0.57
-    /// leaves the field out then.
+    /// Empty for none: a monitor that shows no special workspace. Named,
+    /// not numbered: Hyprland 0.57 gives a special workspace no id at all.
     #[serde(default)]
-    id: i64,
+    name: String,
 }
 
 impl From<WireWindow> for Window {
@@ -424,11 +424,11 @@ fn shown_of(
         .map(|c| c.address.clone())
         .collect();
     let fullscreen = clients.iter().any(|c| {
-        let ws = c.workspace.id;
+        let ws = &c.workspace.name;
         c.monitor == monitor
             && !c.hidden
             && c.fullscreen & 2 != 0
-            && (ws == shown.active_workspace.id || ws == shown.special_workspace.id)
+            && (*ws == shown.active_workspace.name || *ws == shown.special_workspace.name)
     });
     let at = |level: u8| {
         layers
@@ -476,11 +476,14 @@ fn shown_of(
 /// everywhere: it takes no click, so it neither gets tags nor covers any.
 /// Both rules are the ones `ViewHitTester::windowAt` reads.
 fn stack_of(monitor: &WireMonitor, clients: Vec<WireWindow>) -> Vec<Window> {
-    let (active, special) = (monitor.active_workspace.id, monitor.special_workspace.id);
-    let fullscreen: Vec<i64> = clients
+    let (active, special) = (
+        &monitor.active_workspace.name,
+        &monitor.special_workspace.name,
+    );
+    let fullscreen: Vec<String> = clients
         .iter()
         .filter(|c| c.fullscreen != 0 && !c.hidden)
-        .map(|c| c.workspace.id)
+        .map(|c| c.workspace.name.clone())
         .collect();
     let layer = |c: &WireWindow| -> Option<u8> {
         if c.hidden || !c.accepts_input {
@@ -489,12 +492,12 @@ fn stack_of(monitor: &WireMonitor, clients: Vec<WireWindow>) -> Vec<Window> {
         if c.pinned {
             return (c.monitor == monitor.id).then_some(4);
         }
-        let on_special = special != 0 && c.workspace.id == special;
-        if !on_special && c.workspace.id != active {
+        let on_special = !special.is_empty() && c.workspace.name == *special;
+        if !on_special && c.workspace.name != *active {
             return None;
         }
         let floats = c.floating && c.fullscreen == 0;
-        if fullscreen.contains(&c.workspace.id)
+        if fullscreen.contains(&c.workspace.name)
             && c.fullscreen == 0
             && !(floats && c.allowed_over_fullscreen)
         {
@@ -635,14 +638,27 @@ mod tests {
     }
 
     #[test]
-    fn hyprland_0_57_leaves_out_an_empty_special_workspace_id() {
+    fn hyprland_0_57_numbers_no_special_workspace() {
         let json = r#"{"id":0,"name":"WAYLAND-1","x":0,"y":0,"width":2560,"height":1402,
                 "scale":2,"transform":0,"focused":true,
                 "activeWorkspace":{"address":"1","id":1,"type":"normal","name":"1"},
-                "specialWorkspace":{"address":"","type":"","name":""}}"#;
+                "specialWorkspace":{"address":"special:files","type":"special","name":"special:files"}}"#;
         let monitor = serde_json::from_str::<WireMonitor>(json).unwrap();
-        assert_eq!(monitor.active_workspace.id, 1);
-        assert_eq!(monitor.special_workspace.id, 0, "none open");
+        let clients = vec![
+            client("tiled"),
+            WireWindow {
+                workspace: serde_json::from_str(
+                    r#"{"address":"special:files","type":"special","name":"special:files"}"#,
+                )
+                .unwrap(),
+                ..client("files")
+            },
+        ];
+        assert_eq!(addresses(&stack_of(&monitor, clients)), ["tiled", "files"]);
+
+        let none = r#"{"address":"","type":"","name":""}"#;
+        let none: WireWorkspace = serde_json::from_str(none).unwrap();
+        assert!(none.name.is_empty(), "none open");
     }
 
     #[test]
@@ -650,7 +666,7 @@ mod tests {
         for (transform, size) in [(1, (1080, 1920)), (2, (1920, 1080)), (7, (1080, 1920))] {
             let turned: Monitor = WireMonitor {
                 transform,
-                ..monitor(0)
+                ..monitor("")
             }
             .into();
             assert_eq!(
@@ -661,8 +677,12 @@ mod tests {
         }
     }
 
-    /// Monitor 0, showing workspace 1 and, if `special` isn't 0, that one.
-    fn monitor(special: i64) -> WireMonitor {
+    fn ws(name: &str) -> WireWorkspace {
+        WireWorkspace { name: name.into() }
+    }
+
+    /// Monitor 0, showing workspace 1 and, if `special` isn't empty, that one.
+    fn monitor(special: &str) -> WireMonitor {
         WireMonitor {
             id: 0,
             name: "DP-1".into(),
@@ -673,8 +693,8 @@ mod tests {
             scale: 1.0,
             transform: 0,
             focused: true,
-            active_workspace: WireWorkspace { id: 1 },
-            special_workspace: WireWorkspace { id: special },
+            active_workspace: ws("1"),
+            special_workspace: ws(special),
         }
     }
 
@@ -688,7 +708,7 @@ mod tests {
             at: [0, 0],
             size: [100, 100],
             monitor: 0,
-            workspace: WireWorkspace { id: 1 },
+            workspace: ws("1"),
             floating: false,
             pinned: false,
             fullscreen: 0,
@@ -710,7 +730,7 @@ mod tests {
             WireWindow {
                 pinned: true,
                 floating: true,
-                workspace: WireWorkspace { id: 4 },
+                workspace: ws("4"),
                 ..client("pinned")
             },
             WireWindow {
@@ -718,12 +738,12 @@ mod tests {
                 ..client("float-low")
             },
             WireWindow {
-                workspace: WireWorkspace { id: -98 },
+                workspace: ws("special:scratch"),
                 ..client("scratch")
             },
             client("tiled"),
             WireWindow {
-                workspace: WireWorkspace { id: 2 },
+                workspace: ws("2"),
                 ..client("elsewhere")
             },
             WireWindow {
@@ -736,7 +756,7 @@ mod tests {
             },
         ];
         assert_eq!(
-            addresses(&stack_of(&monitor(-98), clients)),
+            addresses(&stack_of(&monitor("special:scratch"), clients)),
             ["tiled", "float-low", "float-high", "scratch", "pinned"]
         );
     }
@@ -746,11 +766,11 @@ mod tests {
         let clients = vec![
             client("tiled"),
             WireWindow {
-                workspace: WireWorkspace { id: -98 },
+                workspace: ws("special:scratch"),
                 ..client("scratch")
             },
         ];
-        assert_eq!(addresses(&stack_of(&monitor(0), clients)), ["tiled"]);
+        assert_eq!(addresses(&stack_of(&monitor(""), clients)), ["tiled"]);
     }
 
     #[test]
@@ -782,7 +802,7 @@ mod tests {
             focused,
         ];
         assert_eq!(
-            addresses(&stack_of(&monitor(0), clients)),
+            addresses(&stack_of(&monitor(""), clients)),
             ["full", "dialog", "focused"],
             "an unfocused dialog over it still covers it"
         );
@@ -798,7 +818,7 @@ mod tests {
                 ..client("blocked")
             },
         ];
-        assert_eq!(addresses(&stack_of(&monitor(0), clients)), ["tiled"]);
+        assert_eq!(addresses(&stack_of(&monitor(""), clients)), ["tiled"]);
     }
 
     #[test]
@@ -836,7 +856,7 @@ mod tests {
             .into_iter()
             .map(String::from)
             .collect();
-        shown_of(vec![monitor(0)], 0, clients, outputs, Some(&mapped), 99).unwrap()
+        shown_of(vec![monitor("")], 0, clients, outputs, Some(&mapped), 99).unwrap()
     }
 
     #[test]
