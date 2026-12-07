@@ -1729,14 +1729,24 @@ fn paint_box(pixmap: &mut Pixmap, rect: Rect, look: &Mark, transform: Transform)
 }
 
 /// Draw the configured shadow outside the box, keeping translucent fills uniform.
-#[allow(clippy::cast_precision_loss)] // logical offsets and physical screen coordinates fit an f32
+///
+/// The shadow is the box moved by `shadow_offset` and blurred by
+/// `shadow_size`: each pixel's darkness follows a smooth S-curve of its
+/// distance to that moved box's edge, from full inside `size` to nothing
+/// `size` outside, the way a Gaussian blur fades. It's computed per
+/// physical pixel, so it has no steps at any scale.
+#[allow(
+    clippy::cast_precision_loss, // logical offsets and physical screen coordinates fit an f32
+    clippy::cast_possible_truncation, // alpha and premultiplied channels are 0-255
+    clippy::cast_sign_loss,
+)]
 fn paint_shadow(pixmap: &mut Pixmap, rect: Rect, style: &Style, transform: Transform) {
     let color = style.shadow;
     if color.a == 0 {
         return;
     }
     let [dx, dy] = style.shadow_offset.map(|value| value as f32);
-    let size = style.shadow_size;
+    let size = style.shadow_size.max(0.0);
     let Some(area) = Rect::from_ltrb(
         rect.left() + dx - size,
         rect.top() + dy - size,
@@ -1749,37 +1759,53 @@ fn paint_shadow(pixmap: &mut Pixmap, rect: Rect, style: &Style, transform: Trans
     .and_then(|(r, screen)| r.intersect(&screen)) else {
         return;
     };
+    let Some(caster) = Rect::from_xywh(
+        rect.left() + dx,
+        rect.top() + dy,
+        rect.width(),
+        rect.height(),
+    )
+    .and_then(|r| r.transform(transform)) else {
+        return;
+    };
     let Some(mut layer) = Pixmap::new(area.width(), area.height()) else {
         return;
     };
     let Some(mut outside) = Mask::new(area.width(), area.height()) else {
         return;
     };
-    let transform = transform.post_translate(-area.left() as f32, -area.top() as f32);
+    let local = transform.post_translate(-area.left() as f32, -area.top() as f32);
     if let Some(shape) = rounded_rect(rect, style.radius) {
-        outside.fill_path(&shape, FillRule::Winding, true, transform);
+        outside.fill_path(&shape, FillRule::Winding, true, local);
     }
     outside.invert();
-    // A ring for every px of its size, at least three, stacked: each pixel
-    // darkens by one faint layer for every ring that reaches it, so the
-    // shadow fades evenly, with no steps, toward its outer edge.
-    #[allow(clippy::cast_possible_truncation, clippy::cast_sign_loss)] // a size of 0-100 px
-    let rings = size.ceil().max(3.0) as u8;
-    let layer_alpha = (u16::from(color.a) * 9 / 10 / (u16::from(rings) + 1)).max(1);
-    let fill = paint(Color {
-        a: u8::try_from(layer_alpha).unwrap_or(u8::MAX),
-        ..color
-    });
-    for ring in (0..=rings).rev() {
-        let spread = size * f32::from(ring) / f32::from(rings);
-        let shadow = Rect::from_ltrb(
-            rect.left() + dx - spread,
-            rect.top() + dy - spread,
-            rect.right() + dx + spread,
-            rect.bottom() + dy + spread,
-        );
-        if let Some(path) = shadow.and_then(|r| rounded_rect(r, style.radius + spread)) {
-            layer.fill_path(&path, &fill, FillRule::Winding, transform, None);
+    // In physical px; a hard shadow still gets a one-pixel antialiased edge.
+    let scale = transform.sx;
+    let blur = (size * scale).max(0.5);
+    let half = [caster.width() / 2.0, caster.height() / 2.0];
+    let radius = (style.radius * scale).clamp(0.0, half[0].min(half[1]));
+    let centre = [
+        caster.left() + half[0] - area.left() as f32,
+        caster.top() + half[1] - area.top() as f32,
+    ];
+    let width = area.width() as usize;
+    for (i, pixel) in layer.pixels_mut().iter_mut().enumerate() {
+        let x = (i % width) as f32 + 0.5 - centre[0];
+        let y = (i / width) as f32 + 0.5 - centre[1];
+        let distance = rounded_distance([x, y], half, radius);
+        let t = ((distance + blur) / (2.0 * blur)).clamp(0.0, 1.0);
+        let strength = 1.0 - t * t * (3.0 - 2.0 * t);
+        let alpha = (f32::from(color.a) * strength).round() as u8;
+        if alpha > 0 {
+            let premultiply = |channel: u8| (u16::from(channel) * u16::from(alpha) / 255) as u8;
+            if let Some(shade) = PremultipliedColorU8::from_rgba(
+                premultiply(color.r),
+                premultiply(color.g),
+                premultiply(color.b),
+                alpha,
+            ) {
+                *pixel = shade;
+            }
         }
     }
     layer.apply_mask(&outside);
@@ -1791,6 +1817,13 @@ fn paint_shadow(pixmap: &mut Pixmap, rect: Rect, style: &Style, transform: Trans
         Transform::identity(),
         None,
     );
+}
+
+/// Signed distance from `p` to a rounded rectangle centred on the origin
+/// with half extents `half` and corner `radius`: negative inside.
+fn rounded_distance(p: [f32; 2], half: [f32; 2], radius: f32) -> f32 {
+    let q = [p[0].abs() - half[0] + radius, p[1].abs() - half[1] + radius];
+    q[0].max(0.0).hypot(q[1].max(0.0)) + q[0].max(q[1]).min(0.0) - radius
 }
 
 /// A point as tiny-skia coordinates: the centre of its pixel, not the

@@ -205,7 +205,8 @@ pub struct Style {
     pub shadow: Color,
     /// Shadow displacement, right then down, in logical pixels.
     pub shadow_offset: [i32; 2],
-    /// Outward fade distance in logical pixels; zero gives a hard edge.
+    /// Blur in logical pixels: the shadow fades over this distance either
+    /// side of its edge, like a CSS blur radius; zero gives a hard edge.
     pub shadow_size: f32,
     pub border_width: f32,
     pub radius: f32,
@@ -389,9 +390,11 @@ impl Input {
                 background: Color::rgba(0x1c, 0x1c, 0x1e, 0xff),
                 border: Color::rgba(0xff, 0xff, 0xff, 0x1a),
                 border_width: 1.0,
-                shadow: Color::rgba(0, 0, 0, 0x59),
-                shadow_offset: [0, 4],
-                shadow_size: 9.0,
+                // Wide and faint, so the box floats rather than sits on a
+                // dark rim: about 14% at its sides, 20% under it.
+                shadow: Color::rgba(0, 0, 0, 0x48),
+                shadow_offset: [0, 6],
+                shadow_size: 20.0,
                 radius: 12.0,
                 padding: [6.0, 9.0],
                 position: Position::Bottom,
