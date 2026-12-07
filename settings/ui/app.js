@@ -112,7 +112,7 @@ const SECTIONS = [
     {k: 'input.count', label: 'Show match count', t: 'sw', d: true,
      sub: 'Shows which match is selected and how many there are, as in 2 of 5.'},
     {k: 'input.translucent', label: 'Translucent', t: 'sw', d: false,
-     sub: 'Lets the desktop show through the box and a drag’s starting point. Turn it on if your compositor blurs behind Wayhint.'},
+     sub: 'Lets the desktop show through the box. Turn it on if your compositor blurs behind Wayhint.'},
     {k: 'input.position', label: 'Position', t: 'anchor', d: 'bottom',
      sub: 'Where on the screen the box sits. It moves aside while it covers a match.'},
     {k: 'input.offset', label: 'Offset', t: 'offset', d: [0, 0],

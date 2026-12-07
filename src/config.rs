@@ -1357,7 +1357,7 @@ impl Config {
              start = \"{}\"   # the mode wayhint opens in: find or hints; Tab switches\n\
              visible = {}   # false: not drawn, still sent to a listener such as a bar\n\
              count = {}   # find mode's match count, right-aligned in the box\n\
-             translucent = {}   # see-through box and drag ghost, for a compositor that blurs behind them\n\
+             translucent = {}   # see-through box, for a compositor that blurs behind it\n\
              position = \"{}\"   # on the screen: center, top, bottom, left, right, or a corner as top-left\n\
              offset = [{}, {}]   # px from there, right and down\n",
             self.start.name(),

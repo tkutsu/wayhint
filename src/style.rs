@@ -363,16 +363,16 @@ pub struct Input {
     pub visible: bool,
     /// Whether find mode's match count shows, right-aligned in the box.
     pub count: bool,
-    /// Whether the box, and a held drag's ghost, let the desktop show
-    /// through for a compositor to blur: `[input] translucent`.
+    /// Whether the box lets the desktop show through for a compositor to
+    /// blur: `[input] translucent`.
     pub translucent: bool,
     pub style: Style,
 }
 
-/// A translucent box's fill alpha, 64%: thin enough for a compositor's
-/// blur behind it to show, and over Hyprland's `ignore_alpha` 0.55, which
-/// blurs only what's more opaque than that.
-const GLASS: u8 = 0xa3;
+/// A translucent box's fill alpha, 56%: thin enough for a compositor's
+/// blur behind it to show, and just over Hyprland's `ignore_alpha` 0.55,
+/// which blurs only what's more opaque than that.
+const GLASS: u8 = 0x8f;
 
 impl Input {
     /// A neutral dark box at the bottom of the screen, in the hints' font:
