@@ -363,15 +363,15 @@ pub struct Input {
     pub visible: bool,
     /// Whether find mode's match count shows, right-aligned in the box.
     pub count: bool,
-    /// Whether the box lets the desktop show through for a compositor to
-    /// blur: `[input] translucent`.
+    /// Whether the box, and a held drag's ghost, let the desktop show
+    /// through for a compositor to blur: `[input] translucent`.
     pub translucent: bool,
     pub style: Style,
 }
 
 /// A translucent box's fill alpha, 56%: thin enough for a compositor's
-/// blur behind it to show, and just over Hyprland's `ignore_alpha` 0.55,
-/// which blurs only what's more opaque than that.
+/// blur behind it to show, and over Hyprland's `ignore_alpha` 0.55, which
+/// blurs only what's more opaque than that.
 const GLASS: u8 = 0x8f;
 
 impl Input {
@@ -438,12 +438,9 @@ pub enum Icon {
     Peek,
     Settings,
     Close,
-    /// A held drag's hand on the current match: lighter than the
-    /// legend's, as it sits among text.
+    /// A held drag's hand on the hints and the current match: lighter
+    /// than the legend's, as it sits among text.
     Grab,
-    /// The hand on a held drag's hollow ghost: filled, as nothing behind
-    /// it but the desktop would show through an outline.
-    Held,
 }
 
 /// The messages in a box beside the input box: which are said, and how large.

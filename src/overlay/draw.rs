@@ -66,15 +66,14 @@ const TOKEN_PAD: f32 = 6.0;
 const TOKEN_RADIUS: f32 = 6.0;
 const TOKEN_GAP: f32 = 6.0;
 const TOKEN_TINT: u8 = 0x47;
-/// While a drag is held, what it went down on is left hollow, as the slot
-/// a lifted item leaves: its fill fades away as it lifts, leaving its
-/// outline and the hand in the mode's colour, opaque, apart from the
-/// filled tags and marks still there to pick. A hint's ghost is a chip
-/// this many times a tag's height, outlined this many px thick, the
-/// hand's outline inset by this share of it on each side; a find match's
-/// is its mark, capped.
+/// While a drag is held, what it went down on is left as a ghost, at this
+/// opacity when `[input] translucent`: over a compositor's blur floor
+/// (Hyprland's `ignore_alpha`, as the input box's glass), so what's behind
+/// it is blurred, not legible through it; else solid. A hint's ghost is a chip with the hand, this many times a
+/// tag's height, the hand's outline inset by this share of it on each
+/// side; a find match's is its mark, capped.
+const GHOST: f32 = 0.56;
 const HELD_CHIP: f32 = 1.6;
-const HELD_STROKE: f32 = 1.5;
 const HELD_INSET: f32 = 0.16;
 /// While a drag is held, the current match's mark leads with a solid
 /// cap: its hand this share of the mark's height, so it follows the
@@ -257,6 +256,9 @@ pub struct Painter {
     /// Whether a held drag shows its hand: on the current match, and on
     /// the ghost of what it went down on. `[pointer] drag_hand`.
     pub drag_hand: bool,
+    /// How opaque a held drag's ghost settles: [`GHOST`] when
+    /// `[input] translucent`, else solid.
+    ghost_rest: f32,
     /// Where a drag went down, while it's held or its ghost fades once
     /// dropped, and how far it has lifted.
     pub start: Option<(DragStart, Lifted)>,
@@ -358,6 +360,7 @@ impl Painter {
             resting: Vec::new(),
             count: true,
             drag_hand: true,
+            ghost_rest: 1.0,
             start: None,
             cap: 1.0,
         })
@@ -384,6 +387,12 @@ impl Painter {
         self.placer.arrange(frame, &sizes, area)
     }
 
+    /// Whether a held drag's ghost lets the desktop show through, as the
+    /// input box does: `[input] translucent`.
+    pub fn set_translucent(&mut self, on: bool) {
+        self.ghost_rest = if on { GHOST } else { 1.0 };
+    }
+
     /// The size of a tag reading `text`, in logical px.
     #[cfg(test)]
     pub(super) fn tag_size(&self, text: &str) -> (f32, f32) {
@@ -397,7 +406,7 @@ impl Painter {
     }
 
     /// The ghost of what a held drag went down on, as it lifts and
-    /// hollows: `[pointer] drag_hand`.
+    /// dulls: `[pointer] drag_hand`.
     fn ghost(&self) -> Option<(DragStart, Lifted)> {
         self.start.filter(|_| self.drag_hand)
     }
@@ -977,7 +986,7 @@ impl Painter {
     }
 
     /// One line of a match's mark at `rect`, its text's box grown by the
-    /// mark's padding, hollowed as a `ghost` if it is one. While a
+    /// mark's padding, faded as a `ghost` if it is one. While a
     /// drag is held it leads with a solid cap in the ring's colour with the
     /// hand, `cap` of the way open: it slides out of the mark's left edge,
     /// the hand growing in.
@@ -990,12 +999,8 @@ impl Painter {
         ghost: Option<Lifted>,
         scaled: Transform,
     ) {
-        let (fill, shown) = ghost.map_or((1.0, 1.0), hollow);
-        let look = Mark {
-            background: mark.background.faded(fill),
-            ..*mark
-        }
-        .faded(shown);
+        let opacity = ghost.map_or(1.0, |lifted| ghostly(lifted, self.ghost_rest));
+        let look = mark.faded(opacity);
         if cap <= 0.0 {
             paint_box(pixmap, rect, &look, scaled);
             return;
@@ -1011,8 +1016,7 @@ impl Painter {
         paint_box(pixmap, rect, &look, scaled);
         let lead = Rect::from_xywh(rect.left(), rect.top(), width, rect.height());
         if let Some(path) = lead.and_then(|lead| left_rounded(lead, mark.radius)) {
-            let lead = paint(look.border.faded(fill));
-            pixmap.fill_path(&path, &lead, FillRule::Winding, scaled, None);
+            pixmap.fill_path(&path, &paint(look.border), FillRule::Winding, scaled, None);
         }
         // A hair above centre: the mark's box takes the descenders, so
         // the letters' middle sits above the box's.
@@ -1020,21 +1024,8 @@ impl Painter {
             rect.left() + side,
             rect.top() + (rect.height() - hand) / 2.0 - hand * CAP_LIFT,
         );
-        // On the solid cap the hand is in its ink; hollowed, in the ring's
-        // colour, as the outline is, and filled, so what's behind doesn't
-        // break it up.
-        let icon = if ghost.is_some() {
-            Icon::Held
-        } else {
-            Icon::Grab
-        };
-        let ink = mark.border.ink();
-        for (ink, by) in [(ink, fill), (mark.border, 1.0 - fill)] {
-            if by > 0.0 {
-                let ink = ink.faded(by * shown);
-                self.tags.icon_sized(pixmap, icon, at, hand, ink);
-            }
-        }
+        let ink = mark.border.ink().faded(opacity);
+        self.tags.icon_sized(pixmap, Icon::Grab, at, hand, ink);
     }
 
     /// What goes under the tags: the words' first letters, the matches,
@@ -1074,8 +1065,7 @@ impl Painter {
 
     /// The ghost of a hint a drag went down on: a chip in the mode's colour
     /// with the hand, centred where it went down, as it has `lifted`: grown
-    /// from a tag's height to [`HELD_CHIP`] times that, and hollowed to its
-    /// outline.
+    /// from a tag's height to [`HELD_CHIP`] times that, and faded.
     fn paint_held_chip(&self, pixmap: &mut Pixmap, frame: &Frame, at: Point, lifted: Lifted) {
         let (x, y) = centre(at);
         let style = &self.tags.style;
@@ -1092,17 +1082,16 @@ impl Painter {
         ) else {
             return;
         };
-        let accent = self.accent(frame.status.mode);
-        let (solid, shown) = hollow(lifted);
         let look = Mark {
-            background: accent.faded(solid),
-            border: accent,
-            border_width: HELD_STROKE,
+            background: self.accent(frame.status.mode),
+            border: style.border,
+            border_width: style.border_width,
             radius: style.radius * ratio,
             padding: style.padding,
         };
+        let opacity = ghostly(lifted, self.ghost_rest);
         let scaled = Transform::from_scale(self.scale, self.scale);
-        paint_box(pixmap, rect, &look.faded(shown), scaled);
+        paint_box(pixmap, rect, &look.faded(opacity), scaled);
         let inset = side * HELD_INSET;
         let hand = Rect::from_xywh(
             rect.left() + inset,
@@ -1111,13 +1100,8 @@ impl Painter {
             side - 2.0 * inset,
         );
         if let Some(hand) = hand {
-            // In the tag's text colour on its fill, then in the mode's own.
-            for (ink, by) in [(style.text, solid), (accent, 1.0 - solid)] {
-                if by > 0.0 {
-                    self.tags
-                        .icon_in(pixmap, Icon::Held, hand, ink.faded(by * shown));
-                }
-            }
+            let ink = style.text.faded(opacity);
+            self.tags.icon_in(pixmap, Icon::Grab, hand, ink);
         }
     }
 
@@ -1164,11 +1148,10 @@ impl Painter {
     }
 }
 
-/// How much of a ghost's fill is left as it has `lifted`, from all of it
-/// as it was picked to none, hollow; and how much of the whole still
-/// shows, gone once it has faded out after the drop.
-fn hollow(lifted: Lifted) -> (f32, f32) {
-    (1.0 - lifted.faded, lifted.shown)
+/// A ghost's opacity as it has `lifted`: from solid, as it was picked, to
+/// `rest`, and gone once it has faded out after the drop.
+fn ghostly(lifted: Lifted, rest: f32) -> f32 {
+    (1.0 - (1.0 - rest) * lifted.faded) * lifted.shown
 }
 
 /// `r` grown by `[vertical, horizontal]` px each side, as a mark pads its
@@ -2357,6 +2340,7 @@ mod tests {
     )] // a few hundred px, all inside the screen
     fn a_held_drag_caps_the_current_match_and_leaves_a_ghost_where_it_went_down() {
         let mut painter = among(&[]);
+        painter.set_translucent(true);
         let opaque = |c: Color| tiny_skia::ColorU8::from_rgba(c.r, c.g, c.b, c.a).premultiply();
         let (hint, find) = (
             opaque(painter.tags.style.background),
@@ -2402,7 +2386,9 @@ mod tests {
                 }
                 bounds(&only, keep)
             };
-        let drawn = |p: PremultipliedColorU8| p.alpha() > 0;
+        // A ghost's alpha: over the compositor's blur floor (0.55 of
+        // opaque), so it's blurred behind, yet short of solid.
+        let ghostly = |p: PremultipliedColorU8| (0x8d..=0xc0).contains(&p.alpha());
         let mark = padded(small, painter.marks.current.padding).unwrap();
         let held = Status::text(None, true, Some("x"), Some((1, 1)));
 
@@ -2467,11 +2453,9 @@ mod tests {
             (solid[2] - solid[0] - tag as i32).abs() <= 2,
             "picked: a tag's size, {solid:?}"
         );
-        // Settled, it's hollow: an opaque outline in the hint's colour,
-        // nothing between it and the hand.
         painter.start = Some((on_hint, Lifted::REST));
         let pixmap = draw(&mut painter, hinted.clone());
-        let [left, top, right, bottom] = within(&pixmap, near, &|p| p == hint);
+        let [left, top, right, bottom] = within(&pixmap, near, &ghostly);
         let full = (tag * HELD_CHIP).round() as i32;
         assert!((right - left - full).abs() <= 1, "{left} {right} {full}");
         assert!((bottom - top - full).abs() <= 1, "{top} {bottom} {full}");
@@ -2479,32 +2463,37 @@ mod tests {
             (i32::midpoint(left, right) - from.x).abs() <= 1,
             "centred: {left} {right}"
         );
-        let inside = |x, y| pixmap.pixel(x as u32, y as u32).unwrap().alpha();
-        let middle = i32::midpoint(top, bottom);
-        assert_eq!(inside(left + 3, middle), 0, "no fill inside the outline");
-        // The hand fills it but for a thin inset.
-        let core = BoxRect::new(left + 3, top + 3, full - 6, full - 6);
-        let [_, top, _, bottom] = within(&pixmap, core, &|p| p.alpha() > 0x80);
+        assert_eq!(within(&pixmap, near, &|p| p == hint)[0], i32::MAX, "faded");
+        // The hand fills it but for a thin inset: drawn over the chip, it's
+        // the most opaque there.
+        let [_, top, _, bottom] = within(&pixmap, near, &|p| p.alpha() > 0xc0);
         let hand = full as f32 * (1.0 - 2.0 * HELD_INSET);
         assert!(
             ((bottom - top) as f32 - hand).abs() <= 2.0,
             "{top} {bottom} {hand}"
         );
+        // Without `[input] translucent` the chip stays in the hint's solid
+        // fill.
+        painter.set_translucent(false);
+        let pixmap = draw(&mut painter, hinted.clone());
+        let [left, _, right, _] = within(&pixmap, near, &|p| p == hint);
+        assert!(
+            (right - left - full).abs() <= 2,
+            "solid: {left} {right} {full}"
+        );
+        painter.set_translucent(true);
 
         // Started on a find match: its ghost is the match's capped mark,
-        // hollow, standing in for it, while the current match elsewhere is
-        // capped.
+        // standing in for it, while the current match elsewhere is capped.
         let on_text = DragStart {
             at: from,
             text: Some(small),
         };
         painter.start = Some((on_text, Lifted::REST));
         let pixmap = draw(&mut painter, held.clone());
-        let (x, y) = (small.x + small.w / 2, small.y + small.h / 2);
-        let middle = pixmap.pixel(x as u32, y as u32).unwrap();
-        assert_eq!(middle.alpha(), 0, "no fill on the held text");
+        assert_eq!(edge(&pixmap, small), None, "no solid mark on it");
         let around = BoxRect::new(small.x - 40, small.y - 10, 100, 34);
-        let ghost = within(&pixmap, around, &drawn);
+        let ghost = within(&pixmap, around, &ghostly);
         assert!(
             (ghost[0] as f32 - (unheld - reach)).abs() <= 1.5,
             "{ghost:?} {unheld}"
@@ -2520,6 +2509,7 @@ mod tests {
             Some(unheld),
             "[pointer] drag_hand off"
         );
+        assert_eq!(within(&pixmap, near, &ghostly)[0], i32::MAX, "no ghost");
     }
 
     #[test]
