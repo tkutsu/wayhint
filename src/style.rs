@@ -438,9 +438,12 @@ pub enum Icon {
     Peek,
     Settings,
     Close,
-    /// A held drag's hand on the hints and the current match: lighter
-    /// than the legend's, as it sits among text.
+    /// A held drag's hand on the current match: lighter than the
+    /// legend's, as it sits among text.
     Grab,
+    /// The hand on a held drag's hollow ghost: filled, as nothing behind
+    /// it but the desktop would show through an outline.
+    Held,
 }
 
 /// The messages in a box beside the input box: which are said, and how large.

@@ -1021,12 +1021,18 @@ impl Painter {
             rect.top() + (rect.height() - hand) / 2.0 - hand * CAP_LIFT,
         );
         // On the solid cap the hand is in its ink; hollowed, in the ring's
-        // colour, as the outline is.
+        // colour, as the outline is, and filled, so what's behind doesn't
+        // break it up.
+        let icon = if ghost.is_some() {
+            Icon::Held
+        } else {
+            Icon::Grab
+        };
         let ink = mark.border.ink();
         for (ink, by) in [(ink, fill), (mark.border, 1.0 - fill)] {
             if by > 0.0 {
                 let ink = ink.faded(by * shown);
-                self.tags.icon_sized(pixmap, Icon::Grab, at, hand, ink);
+                self.tags.icon_sized(pixmap, icon, at, hand, ink);
             }
         }
     }
@@ -1109,7 +1115,7 @@ impl Painter {
             for (ink, by) in [(style.text, solid), (accent, 1.0 - solid)] {
                 if by > 0.0 {
                     self.tags
-                        .icon_in(pixmap, Icon::Grab, hand, ink.faded(by * shown));
+                        .icon_in(pixmap, Icon::Held, hand, ink.faded(by * shown));
                 }
             }
         }
