@@ -1145,8 +1145,20 @@ mod tests {
             &["Scroll Up", "Scroll Down"],
             Rect::new(0, 60, 400, 400),
         );
-        let under = b.add(Some(list), "button", "Under", &["press"], Rect::new(0, 0, 400, 50));
-        let half = b.add(Some(list), "button", "Half", &["press"], Rect::new(0, 40, 400, 50));
+        let under = b.add(
+            Some(list),
+            "button",
+            "Under",
+            &["press"],
+            Rect::new(0, 0, 400, 50),
+        );
+        let half = b.add(
+            Some(list),
+            "button",
+            "Half",
+            &["press"],
+            Rect::new(0, 40, 400, 50),
+        );
         let tree = b.tree();
         let out = filter(&tree, true);
         assert_eq!(
