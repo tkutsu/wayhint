@@ -161,15 +161,20 @@ pub fn is_candidate(node: &Node) -> bool {
     s.showing && s.visible && node.component && actionable
 }
 
-/// Nodes whose box clips what's inside: scroll panes, viewports, and
-/// anything with a scroll bar child (Qt's ScrollView). Only these clip; a
-/// web page's pinned header sits outside its container's box (YouTube).
+/// Nodes whose box clips what's inside: scroll panes, viewports, anything
+/// with a scroll bar child (Qt's ScrollView), and anything offering to
+/// scroll (a Qt Quick list with scroll actions, whose rows run on under a
+/// header above it). Only these clip; a web page's pinned header sits
+/// outside its container's box (YouTube).
 pub fn scroll_areas(tree: &Tree) -> BTreeSet<usize> {
-    let by_role = tree
-        .nodes
-        .iter()
-        .enumerate()
-        .filter(|(_, n)| matches!(n.role.as_str(), "scroll pane" | "viewport"));
+    let by_role = tree.nodes.iter().enumerate().filter(|(_, n)| {
+        matches!(n.role.as_str(), "scroll pane" | "viewport")
+            || n.details.as_ref().is_some_and(|d| {
+                d.actions
+                    .iter()
+                    .any(|a| a == "Scroll Up" || a == "Scroll Down")
+            })
+    });
     let scrollbar_parents = tree
         .nodes
         .iter()
@@ -1126,6 +1131,32 @@ mod tests {
             }]
         );
         assert_eq!(reason(&tree, gone), Some(Reason::ClippedByScrollArea));
+    }
+
+    #[test]
+    fn a_list_offering_to_scroll_clips_its_rows() {
+        // Quickshell's mail list: rows scrolled up run on under the header
+        // above it, and Qt reports them whole.
+        let mut b = Builder::new();
+        let list = b.add(
+            Some(0),
+            "list",
+            "Mail",
+            &["Scroll Up", "Scroll Down"],
+            Rect::new(0, 60, 400, 400),
+        );
+        let under = b.add(Some(list), "button", "Under", &["press"], Rect::new(0, 0, 400, 50));
+        let half = b.add(Some(list), "button", "Half", &["press"], Rect::new(0, 40, 400, 50));
+        let tree = b.tree();
+        let out = filter(&tree, true);
+        assert_eq!(
+            out.kept,
+            vec![Kept {
+                node: half,
+                visible: Rect::new(0, 60, 400, 30)
+            }]
+        );
+        assert_eq!(reason(&tree, under), Some(Reason::ClippedByScrollArea));
     }
 
     /// A list whose rows scroll under a pinned tab bar, as regimen's did:
