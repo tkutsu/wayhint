@@ -79,7 +79,7 @@ struct FileHints {
     window_hint: Option<bool>,
     hide_hidden: Option<bool>,
     /// No tags on targets find mode reaches by their text.
-    skip_findable: bool,
+    skip_findable: Option<bool>,
     font: Option<String>,
     size: Option<f32>,
     position: Option<Position>,
@@ -115,7 +115,7 @@ struct FileWords {
     /// Act on the only match left, without Enter.
     auto_accept: bool,
     /// Take back a typed character that leaves no match.
-    drop_no_match: bool,
+    drop_no_match: Option<bool>,
     /// Search buttons by name even when they show only an icon.
     icon_names: Option<bool>,
     first_character: StartMark,
@@ -423,7 +423,7 @@ struct FilePointer {
 }
 
 /// How far one arrow press moves the pointer, in px, unless the file says.
-const NUDGE: u16 = 10;
+const NUDGE: u16 = 12;
 /// How many wheel notches a scroll turns, unless the file says.
 pub const SCROLL: u16 = 2;
 /// How long the app gets to react to a click before the rescan, in ms,
@@ -1254,7 +1254,7 @@ impl Config {
             alphabet,
             verbs,
             hint_auto_accept,
-            hint_skip_findable: file.hints.skip_findable,
+            hint_skip_findable: file.hints.skip_findable.unwrap_or(true),
             layout: layout.name().to_string(),
             style,
             hint_color: file.hints.color.unwrap_or(style::HINT),
@@ -1265,7 +1265,7 @@ impl Config {
             info: Info::default(),
             text_cursor: file.words.cursor,
             text_auto_accept: file.words.auto_accept,
-            text_drop_no_match: file.words.drop_no_match,
+            text_drop_no_match: file.words.drop_no_match.unwrap_or(true),
             text_match_start: file.words.match_start,
             restore_on_action: file.pointer.restore_on_action.unwrap_or(false),
             restore_on_exit: file.pointer.restore_on_exit.unwrap_or(false),
@@ -1862,8 +1862,8 @@ mod tests {
     }
 
     #[test]
-    fn nudge_is_10_px_unless_set() {
-        assert_eq!(Config::parse("", &us()).unwrap().nudge, 10);
+    fn nudge_is_12_px_unless_set() {
+        assert_eq!(Config::parse("", &us()).unwrap().nudge, 12);
         let five = Config::parse("[pointer]\nnudge_px = 5", &us()).unwrap();
         assert_eq!(five.nudge, 5);
         let err = |text: &str| format!("{:#}", Config::parse(text, &us()).unwrap_err());
@@ -2168,12 +2168,12 @@ mod tests {
     }
 
     #[test]
-    fn skipping_findable_targets_defaults_off_and_round_trips() {
-        assert!(!Config::parse("", &us()).unwrap().hint_skip_findable);
-        let config = Config::parse("[hints]\nskip_findable = true", &us()).unwrap();
-        assert!(config.hint_skip_findable);
+    fn skipping_findable_targets_defaults_on_and_round_trips() {
+        assert!(Config::parse("", &us()).unwrap().hint_skip_findable);
+        let config = Config::parse("[hints]\nskip_findable = false", &us()).unwrap();
+        assert!(!config.hint_skip_findable);
         assert!(
-            Config::parse(&config.render(), &us())
+            !Config::parse(&config.render(), &us())
                 .unwrap()
                 .hint_skip_findable
         );

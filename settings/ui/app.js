@@ -72,7 +72,7 @@ const SECTIONS = [
      sub: 'Gives each window a hint too, so you can switch windows the same way.'},
     {k: 'hints.hide_hidden', label: 'Skip invisible controls', t: 'sw', d: true,
      sub: 'Leaves out controls the app reports as hidden, so no hint points at nothing.'},
-    {k: 'hints.skip_findable', label: 'Skip controls with text', t: 'sw', d: false,
+    {k: 'hints.skip_findable', label: 'Skip controls with text', t: 'sw', d: true,
      sub: 'Leaves out controls you can reach in find mode, so the rest get shorter hints. Text fields keep theirs.'}]},
   {title: 'Appearance', rows: [
     {k: 'hints.color', label: 'Colour', t: 'color', d: '#ffd60aff',
@@ -91,12 +91,12 @@ const SECTIONS = [
      sub: 'Where what you type starts matching: at any word, or only where a line or a sentence starts.'},
     {k: 'words.auto_accept', label: 'Act on a unique match', t: 'sw', d: false,
      sub: 'Acts as soon as one match is left, once you’ve typed three characters.'},
-    {k: 'words.drop_no_match', label: 'Ignore keys that match nothing', t: 'sw', d: false,
+    {k: 'words.drop_no_match', label: 'Ignore keys that match nothing', t: 'sw', d: true,
      sub: 'A typo is dropped and the input box shakes, so you keep your matches.'},
     {k: 'words.icon_names', label: 'Match icon buttons by name', t: 'sw', d: false,
      sub: 'Also finds buttons that show only an icon, by the name the app gives them.'}]},
   {title: 'Appearance', rows: [
-    {k: 'words.color', label: 'Colour', t: 'color', d: '#66d4cfff',
+    {k: 'words.color', label: 'Colour', t: 'color', d: '#0a84ffff',
      sub: 'The colour of the matches. The selected one is the strongest.'},
     {k: 'words.first_character', label: 'First-letter marks', t: 'seg', d: 'off', o: [['off', 'Off'], ['underline', 'Line'], ['box', 'Box'], ['dot', 'Dot']],
      sub: 'Marks where each word starts while nothing is typed, so you can see what to type.'},
@@ -129,7 +129,7 @@ const SECTIONS = [
     {k: 'pointer.drag_hand', label: 'Show drag hand', t: 'sw', d: true,
      sub: 'While you drag, a hand stays where the drag started, and a hand caps the selected match.'}]},
   {title: 'Movement', rows: [
-    {k: 'pointer.nudge_px', label: 'Arrow step', t: 'range', d: 10, min: 1, max: 50, unit: 'px',
+    {k: 'pointer.nudge_px', label: 'Arrow step', t: 'range', d: 12, min: 1, max: 50, unit: 'px',
      sub: 'How far one press of an arrow key moves the pointer. Holding an arrow speeds it up.'},
     {k: 'pointer.scroll_steps', label: 'Scroll notches', t: 'step', d: 2, min: 1, max: 12,
      sub: 'How far one PageUp or PageDown scrolls, in mouse-wheel notches.'}]}]},

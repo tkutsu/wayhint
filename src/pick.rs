@@ -1017,12 +1017,12 @@ mod tests {
             "Shift on a is still a, and no Shift-click"
         );
         assert_eq!(input(105, false), None, "an arrow is no input");
-        assert_eq!(arrow(KeyCode::LEFT, &config), Some(Point::new(-10, 0)));
-        assert_eq!(arrow(KeyCode::UP, &config), Some(Point::new(0, -10)));
-        assert_eq!(arrow(KeyCode::RIGHT, &config), Some(Point::new(10, 0)));
+        assert_eq!(arrow(KeyCode::LEFT, &config), Some(Point::new(-12, 0)));
+        assert_eq!(arrow(KeyCode::UP, &config), Some(Point::new(0, -12)));
+        assert_eq!(arrow(KeyCode::RIGHT, &config), Some(Point::new(12, 0)));
         assert_eq!(
             held_arrow(Point::new(1, 0), 8, &config),
-            Point::new(20, 0),
+            Point::new(24, 0),
             "held, faster"
         );
         assert_eq!(arrow(KeyCode::from_evdev(30), &config), None);
@@ -1091,7 +1091,7 @@ mod tests {
             [0, 7, 8, 16, 24, 32, 1000].map(|tick| held_arrow(Point::new(-1, 1), tick, &config));
         assert_eq!(
             steps,
-            [10, 18, 20, 30, 40, 40, 40].map(|step| Point::new(-step, step))
+            [12, 22, 24, 36, 48, 48, 48].map(|step| Point::new(-step, step))
         );
     }
 

@@ -60,9 +60,9 @@ impl Color {
 
 /// Find mode's colour, `[words] color`: the matches, the words' first
 /// letters and the input box's mode dot. The colours come from one
-/// dark-mode palette, so they sit together: mint here, yellow for hints, red
+/// dark-mode palette, so they sit together: blue here, yellow for hints, red
 /// for what went wrong.
-pub const FIND: Color = Color::rgba(0x66, 0xd4, 0xcf, 0xff);
+pub const FIND: Color = Color::rgba(0x0a, 0x84, 0xff, 0xff);
 
 /// Hint mode's colour, `[hints] color`: the tags and the input box's mode dot.
 pub const HINT: Color = Color::rgba(0xff, 0xd6, 0x0a, 0xff);

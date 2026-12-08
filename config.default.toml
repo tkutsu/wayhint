@@ -36,7 +36,7 @@
 # auto_accept = true  # Act as soon as a hint is complete; false waits for Enter. Default: true.
 # window_hint = true  # Add a window-focus hint without an arrow; hide it while an action is armed. Default: true.
 # hide_hidden = true  # Omit fully transparent controls when the app reports opacity; keep unknowns. Default: true.
-# skip_findable = false  # Omit controls find mode reaches by their text; text fields keep their hints. Default: false.
+# skip_findable = true  # Omit controls find mode reaches by their text; text fields keep their hints. Default: true.
 # font = "sans-serif:bold"  # Fontconfig pattern for the hints and the input box. Default: "sans-serif:bold".
 # size = 11  # Hint text size. Default: 11.
 # position = "auto"  # Place hints beside targets with auto, or at center, an edge or a corner. Default: "auto".
@@ -48,10 +48,10 @@
 # match_start = "word"  # Begin matching at word, line or sentence starts. Default: "word".
 # cursor = "center"  # Place the pointer at the start, center or end of the selected text match. Default: "center".
 # auto_accept = false  # Act on a unique text match after at least 3 typed characters. Default: false.
-# drop_no_match = false  # Take back a typed character that leaves no match, and shake the input box. Default: false.
+# drop_no_match = true  # Take back a typed character that leaves no match, and shake the input box. Default: true.
 # icon_names = false  # Search icon buttons by their accessibility names. Default: false.
 # first_character = "off"  # Mark each word's first letter while nothing is typed: off, underline, box or dot. Default: "off".
-# color = "#66d4cfff"  # Find mode's colour: the matches, those marks and the input box's mode dot. Default: "#66d4cfff".
+# color = "#0a84ffff"  # Find mode's colour: the matches, those marks and the input box's mode dot. Default: "#0a84ffff".
 
 [input]
 # start = "find"  # Mode Wayhint opens in: find or hints; Tab switches while open. Default: "find".
@@ -66,7 +66,7 @@
 # restore_on_exit = false  # Return the pointer to its launch position when Wayhint exits. Default: false.
 # move_on_select = false  # Move the cursor when the current text match changes; false moves only when acting. Default: false.
 # drag_hand = true  # While a drag is held, leave a hand where it started and cap the current match with one. Default: true.
-# nudge_px = 10  # Logical pixels moved per arrow press; holding an arrow accelerates. Default: 10.
+# nudge_px = 12  # Logical pixels moved per arrow press; holding an arrow accelerates. Default: 12.
 # scroll_steps = 2  # Wheel notches per scroll_up or scroll_down action. Default: 2.
 # settle_ms = 150  # Wait this many milliseconds after acting before reading windows again. Default: 150.
 

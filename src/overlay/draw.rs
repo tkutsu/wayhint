@@ -3286,7 +3286,7 @@ mod tests {
                 ..Frame::default()
             };
             painter.paint(&mut pixmap, &frame);
-            // The box's own dark fill, not the marks' mint or its letters.
+            // The box's own dark fill, not the marks' blue or its letters.
             bounds(&pixmap, |p| p.alpha() > 0x80 && p.green() < 0x40)
         };
         let free = box_at(&mut painter, Vec::new());
