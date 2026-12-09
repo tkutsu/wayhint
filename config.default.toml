@@ -81,6 +81,6 @@
 # merge_distance_px = 0  # Merge nearby hint centers within this many logical pixels; 0 keeps every hint. Default: 0.
 
 [exclude]
-# While one of these apps is in front, the shortcut does nothing, so the app keeps its keys.
+# These windows get no hints and no find matches; Wayhint still opens over them.
 # apps = []  # Window classes or executable names, such as "blender". Default: [].
-# games = true  # Also leave alone Steam, Proton and Wine games, and emulators. Default: true.
+# games = true  # Also Steam, Proton and Wine games, and the game an emulator shows (its menus keep their hints). Default: true.

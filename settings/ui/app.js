@@ -134,13 +134,13 @@ const SECTIONS = [
      sub: 'How far one press of an arrow key moves the pointer. Holding an arrow speeds it up.'},
     {k: 'pointer.scroll_steps', label: 'Scroll notches', t: 'step', d: 2, min: 1, max: 12,
      sub: 'How far one PageUp or PageDown scrolls, in mouse-wheel notches.'}]}]},
-{id: 'apps', name: 'Excluded Apps', tile: '#ff453a', desc: 'Apps that keep every key. Your Wayhint shortcut does nothing while one is in front.', groups: [
+{id: 'apps', name: 'Excluded Apps', tile: '#ff453a', desc: 'Apps that get no hints and no find matches. Wayhint still opens over them.', groups: [
   {title: 'Games', rows: [
     {k: 'exclude.games', label: 'Games and emulators', t: 'sw', d: true,
-     sub: 'Steam, Proton and Wine games, and emulators such as RetroArch, Dolphin and PCSX2.'}]},
+     sub: 'No hints on Steam, Proton and Wine games. Emulators such as Dolphin and PCSX2 keep hints on their menus, not on the game.'}]},
   {title: 'Apps', note: 'Select an app and press − or Delete to remove it.', rows: [
     {k: 'exclude.apps', label: 'Excluded apps', t: 'apps', wide: 1, d: [],
-     sub: 'Wayhint stays closed while one of these is in front.'}]}]},
+     sub: 'These get no hints or find matches, wherever they are on screen.'}]}]},
 {id: 'advanced', name: 'Advanced', tile: '#8e8e93', gap: 1, desc: 'How Wayhint reads the screen. Most people never need these.', groups: [
   {title: 'Scanning', rows: [
     {k: 'scan.refresh_ms', label: 'Rescan every', t: 'range', d: 500, min: 0, max: 2000, step: 50, unit: 'ms',

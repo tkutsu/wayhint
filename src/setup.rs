@@ -244,8 +244,8 @@ pub struct App {
     pub detail: String,
     /// The setting that would make it readable.
     pub fix: Option<&'static str>,
-    /// It looks like a game or an emulator, which `[exclude] games` leaves
-    /// alone.
+    /// It looks like a game, which `[exclude] games` gives no hints;
+    /// an emulator's menus keep theirs, so it isn't one.
     pub game: bool,
 }
 
@@ -280,7 +280,7 @@ fn judge(window: &Window, bus: Option<&BusApps>, settings: &[Setting], pixels: b
         state,
         detail: detail.to_owned(),
         fix,
-        game: crate::exclude::game(window),
+        game: crate::exclude::game(window) == Some(crate::exclude::Skip::Window),
     };
     let fallback = if pixels {
         "wayhint reads its pixels"

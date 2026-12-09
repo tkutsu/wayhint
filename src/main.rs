@@ -90,22 +90,6 @@ fn main() -> ExitCode {
     }
 }
 
-/// Whether the app in front is one `[exclude]` leaves alone: then a
-/// launch ends before it takes the keyboard. A focus that can't be read
-/// isn't excluded: better a run than none.
-fn excluded(config: &Config) -> bool {
-    match desktop::focused_window() {
-        Ok(Some(window)) if config.exclude.covers(&window) => {
-            desktop::log(&format!(
-                "wayhint: {} is excluded, so the shortcut leaves it alone",
-                window.class
-            ));
-            true
-        }
-        _ => false,
-    }
-}
-
 /// One arm per command. The config is a closure, loaded only by the
 /// commands that need it: `dump` and `click` work even with a broken file.
 /// Its keys are decoded with the keymap your keyboard really has. Keys it
@@ -134,10 +118,6 @@ fn dispatch(cli: &Cli) -> Result<()> {
             let mut reopened = false;
             let mut said = Vec::new();
             while let Some(socket) = toggle::start_or_stop(start.text)? {
-                // After the toggle, so the shortcut still closes a run.
-                if !reopened && excluded(&config) {
-                    break;
-                }
                 // `--hints` is a one-off screen: one scan, one action.
                 let (once, fixed) = (cli.once, cli.hints);
                 let settings = settings.as_deref();

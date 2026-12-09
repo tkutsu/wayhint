@@ -59,6 +59,7 @@ pub use self::{
     surfaces::Stack,
 };
 use crate::{
+    exclude::{Exclude, Skip},
     geometry::{Point, Rect},
     pixels::{self, Detector, Found, Frame},
     snapshot::{Read, Snapshot, Target},
@@ -335,6 +336,7 @@ impl Desktop {
     /// (its windows with no pixels, its dropdown layer) are kept untagged,
     /// for text mode to ask kitty what they show. Why comes back next to
     /// the snapshot, with any frames `stack` couldn't place.
+    #[allow(clippy::too_many_lines)] // one pass over the stack: read every window, then tag
     pub fn scan(
         &mut self,
         stack: &Stack,
@@ -342,14 +344,17 @@ impl Desktop {
         options: &ScanOptions,
     ) -> (Snapshot, Vec<Unread>) {
         let terminals = &options.terminals;
-        // A layer with no frame only covers.
+        let skips = skips(stack, &options.exclude);
+        let skip = |w: &Window| skips.get(&w.address).copied();
+        // A layer with no frame, or a skipped window, only covers.
         let readable: Vec<&Window> = stack
             .windows
             .iter()
             .filter(|w| {
-                w.kind == Kind::Client
-                    || !w.frames.is_empty()
-                    || (is_terminal(w, terminals) && is_kitty(w))
+                skip(w) != Some(Skip::Window)
+                    && (w.kind == Kind::Client
+                        || !w.frames.is_empty()
+                        || (is_terminal(w, terminals) && is_kitty(w)))
             })
             .collect();
         // `join_all` runs the scans side by side on the one thread: each
@@ -381,7 +386,9 @@ impl Desktop {
                 }
                 continue;
             }
-            let detector = options.pixels.filter(|_| window.kind == Kind::Client);
+            let detector = options
+                .pixels
+                .filter(|_| window.kind == Kind::Client && skip(window).is_none());
             match (read, detector) {
                 (Ok(trees), _) => {
                     for (tree, stats) in trees {
@@ -409,6 +416,7 @@ impl Desktop {
             .iter()
             .filter(|w| {
                 w.kind != Kind::Popup
+                    && skip(w) != Some(Skip::Window)
                     && (is_kitty(w) || options.window_hint && w.kind == Kind::Client)
             })
             .filter(|w| !seen.iter().any(|s| s.address() == w.address))
@@ -447,14 +455,32 @@ impl Desktop {
         );
         cover_unscanned(&mut snapshot, stack);
         if options.window_hint {
-            Self::window_hints(&mut snapshot, stack, monitor);
+            Self::window_hints(&mut snapshot, stack, monitor, skip);
         }
         (snapshot, failed)
     }
 
-    /// Add one focus target for each visible client, independent of its contents.
-    fn window_hints(snapshot: &mut Snapshot, stack: &Stack, monitor: &Monitor) {
-        for window in stack.windows.iter().filter(|w| w.kind == Kind::Client) {
+    /// Add one focus target for each visible client, independent of its
+    /// contents, except where `[exclude]` would put it on a game: a
+    /// skipped window, or an emulator's window with nothing else hinted.
+    fn window_hints(
+        snapshot: &mut Snapshot,
+        stack: &Stack,
+        monitor: &Monitor,
+        skip: impl Fn(&Window) -> Option<Skip>,
+    ) {
+        let clients = stack.windows.iter().filter(|w| w.kind == Kind::Client);
+        for window in clients {
+            let index = snapshot
+                .windows
+                .iter()
+                .position(|s| s.window.address == window.address);
+            let empty = || index.is_none_or(|i| !snapshot.targets.iter().any(|t| t.window == i));
+            match skip(window) {
+                Some(Skip::Window) => continue,
+                Some(Skip::Pixels) if empty() => continue,
+                _ => {}
+            }
             let Some(area) = window.rect.intersect(monitor.rect) else {
                 continue;
             };
@@ -473,11 +499,7 @@ impl Desktop {
                 .filter(|r| r.w >= BODY_TAG.0 && r.h >= BODY_TAG.1)
                 .min_by_key(|r| area.right() - r.right() + r.y - area.y)
                 .unwrap_or(visible);
-            let Some(index) = snapshot
-                .windows
-                .iter()
-                .position(|s| s.window.address == window.address)
-            else {
+            let Some(index) = index else {
                 continue;
             };
             let target = Target {
@@ -1139,6 +1161,17 @@ pub fn named(window: &Window, names: &[String]) -> bool {
     })
 }
 
+/// What `[exclude]` leaves out of each client and menu in `stack`, by
+/// address.
+fn skips(stack: &Stack, exclude: &Exclude) -> HashMap<String, Skip> {
+    stack
+        .windows
+        .iter()
+        .filter(|w| matches!(w.kind, Kind::Client | Kind::Menu))
+        .filter_map(|w| Some((w.address.clone(), exclude.skip(w)?)))
+        .collect()
+}
+
 /// Every surface in `stack` the scan didn't read, where it shows: tags
 /// stay off it.
 fn cover_unscanned(snapshot: &mut Snapshot, stack: &Stack) {
@@ -1172,6 +1205,8 @@ pub struct ScanOptions {
     pub icon_names: bool,
     /// Executable basenames or window classes read as terminal input areas.
     pub terminals: Vec<String>,
+    /// Windows that get no hints, or no pixel hints: `[exclude]`.
+    pub exclude: Exclude,
 }
 
 /// One focus target on Kitty's active cursor cell, by `until`, without
@@ -1340,13 +1375,56 @@ mod tests {
             layer,
         ]);
         let mut snapshot = Snapshot::build(1, 0, stack.windows.iter().map(Read::Untagged));
-        Desktop::window_hints(&mut snapshot, &stack, &monitor);
+        Desktop::window_hints(&mut snapshot, &stack, &monitor, |_| None);
         assert_eq!(snapshot.targets.len(), 1);
         let target = &snapshot.targets[0];
         assert_eq!(snapshot.windows[target.window].window.address, "visible");
         assert_eq!(target.shown(), Rect::new(0, 20, 800, 580));
         assert!(shows(&stack, &monitor, "visible", target.hit));
         assert!(target.allows(crate::action::Action::Left) && !target.in_pixels());
+    }
+
+    #[test]
+    fn excluded_windows_and_an_emulators_bare_game_window_get_no_window_hint() {
+        let screen = Rect::new(0, 0, 900, 300);
+        let monitor = Monitor {
+            id: 0,
+            name: "test".into(),
+            rect: screen,
+            scale: 1.0,
+            focused: true,
+        };
+        let stack = stack(vec![
+            window("game", Rect::new(0, 0, 300, 300)),
+            window("emulator-game", Rect::new(300, 0, 300, 300)),
+            window("emulator-menus", Rect::new(600, 0, 300, 300)),
+        ]);
+        let mut snapshot = Snapshot::build(1, 0, stack.windows.iter().map(Read::Untagged));
+        let button = Rect::new(650, 80, 100, 40);
+        snapshot.targets.push(Target {
+            object: None,
+            window: 2,
+            rect: button,
+            visible: button,
+            hit: button.center(),
+            role: "push button".into(),
+            name: "Open".into(),
+            editable: false,
+            clips: Vec::new(),
+            opens: Vec::new(),
+        });
+        let skip = |w: &Window| match w.address.as_str() {
+            "game" => Some(Skip::Window),
+            _ => Some(Skip::Pixels),
+        };
+        Desktop::window_hints(&mut snapshot, &stack, &monitor, skip);
+        let hinted: Vec<_> = snapshot
+            .targets
+            .iter()
+            .filter(|t| t.role == "window")
+            .map(|t| snapshot.windows[t.window].window.address.as_str())
+            .collect();
+        assert_eq!(hinted, ["emulator-menus"]);
     }
 
     #[test]
@@ -1364,7 +1442,7 @@ mod tests {
             window("front", Rect::new(-550, 0, 300, 300)),
         ]);
         let mut snapshot = Snapshot::build(1, 0, stack.windows.iter().map(Read::Untagged));
-        Desktop::window_hints(&mut snapshot, &stack, &monitor);
+        Desktop::window_hints(&mut snapshot, &stack, &monitor, |_| None);
         let target = snapshot
             .targets
             .iter()
@@ -1463,6 +1541,7 @@ mod tests {
                     hide_hidden: true,
                     icon_names: true,
                     terminals: vec!["kitty".into()],
+                    exclude: Exclude::default(),
                 };
                 let (snapshot, unread) = desktop.scan(&stack, &monitor, &options);
                 assert!(

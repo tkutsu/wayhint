@@ -69,6 +69,7 @@ impl File {
             hide_hidden: self.hints.hide_hidden.unwrap_or(true),
             icon_names: self.words.icon_names.unwrap_or(false),
             terminals: self.pixels.terminal_processes.clone(),
+            exclude: self.exclude.resolve()?,
         })
     }
 }
@@ -233,7 +234,7 @@ impl FilePixels {
     }
 }
 
-/// `[exclude]`: apps the shortcut leaves alone.
+/// `[exclude]`: windows that get no hints.
 #[derive(Debug, Default, Deserialize)]
 #[serde(default)]
 struct FileExclude {
@@ -242,7 +243,7 @@ struct FileExclude {
 }
 
 impl FileExclude {
-    fn resolve(self) -> Result<Exclude> {
+    fn resolve(&self) -> Result<Exclude> {
         if self
             .apps
             .iter()
@@ -253,7 +254,7 @@ impl FileExclude {
             );
         }
         Ok(Exclude {
-            apps: self.apps,
+            apps: self.apps.clone(),
             games: self.games.unwrap_or(Exclude::default().games),
         })
     }
@@ -591,8 +592,6 @@ pub struct Config {
     pub refresh: Option<Duration>,
     /// Nearby hint centers share one tag: `[scan] merge_distance_px`.
     pub merge_distance: u16,
-    /// Apps the shortcut leaves alone: `[exclude]`.
-    pub exclude: Exclude,
     /// A sentence for each key in the file this build doesn't know, which
     /// it skipped: "Skipped "settings" in [keys] (line 21): ...".
     pub skipped: Vec<String>,
@@ -1268,7 +1267,6 @@ impl Config {
         let marks = Marks::tinted(find_color, style.radius, file.words.first_character);
         let start = file.input.start;
         let input = file.input.resolve(&style)?;
-        let exclude = file.exclude.resolve()?;
         let nudge = file.pointer.nudge.unwrap_or(NUDGE);
         if nudge == 0 {
             bail!("[pointer] nudge_px = 0: an arrow press must move at least 1 px");
@@ -1314,7 +1312,6 @@ impl Config {
                 ms => Some(Duration::from_millis(ms.into())),
             },
             merge_distance: file.scan.merge_distance.unwrap_or(MERGE_DISTANCE),
-            exclude,
             skipped,
         })
     }
@@ -1476,8 +1473,9 @@ impl Config {
         );
         let _ = write!(
             out,
-            "\n[exclude]\napps = [{}]   # window classes or executables the shortcut leaves alone\n",
-            self.exclude
+            "\n[exclude]\napps = [{}]   # window classes or executables that get no hints or find matches\n",
+            self.scan
+                .exclude
                 .apps
                 .iter()
                 .map(|name| quote(name))
@@ -1486,8 +1484,8 @@ impl Config {
         );
         let _ = writeln!(
             out,
-            "games = {}   # leave Steam, Proton and Wine games and emulators alone too",
-            self.exclude.games
+            "games = {}   # no hints on Steam, Proton and Wine games, or on emulators' games",
+            self.scan.exclude.games
         );
         out
     }
