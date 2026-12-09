@@ -118,6 +118,10 @@ pub struct Scanner {
     /// Each bus name's toolkit, asked once per run: the text reads ask it
     /// for every span, to keep the toolkits' quirks apart.
     toolkits: RefCell<HashMap<String, String>>,
+    /// Objects in a page that measures its boxes in a frame of its own,
+    /// and how that maps onto the window (see [`Walk::page`]). Usually
+    /// empty.
+    pages: RefCell<HashMap<ObjectId, Page>>,
 }
 
 /// What an object is, which apps rarely change while it exists: its role,
@@ -153,6 +157,7 @@ impl Scanner {
             known: RefCell::default(),
             pids: RefCell::default(),
             toolkits: RefCell::default(),
+            pages: RefCell::default(),
         })
     }
 
@@ -187,6 +192,7 @@ impl Scanner {
     /// by the next round.
     pub fn forget(&self) {
         self.known.borrow_mut().clear();
+        self.pages.borrow_mut().clear();
     }
 
     /// A walk that ends at `deadline`.
@@ -196,6 +202,7 @@ impl Scanner {
             &self.known,
             &self.pids,
             &self.toolkits,
+            &self.pages,
             deadline,
         )
     }
@@ -419,6 +426,7 @@ struct Walk<'c> {
     known: &'c RefCell<HashMap<ObjectId, Known>>,
     pids: &'c RefCell<HashMap<String, u32>>,
     toolkits: &'c RefCell<HashMap<String, String>>,
+    pages: &'c RefCell<HashMap<ObjectId, Page>>,
     deadline: Instant,
     requests: Cell<usize>,
     incomplete: RefCell<Option<String>>,
@@ -430,6 +438,85 @@ struct Walk<'c> {
     menu: Option<Point>,
 }
 
+/// The coordinates to ask an object's text or a point in (see
+/// `Walk::text_frame`), and how to turn what comes back into window ones.
+#[derive(Debug, Clone, Copy)]
+struct TextFrame {
+    coords: CoordType,
+    /// Added to the app's box to make it the page's window box.
+    shift: Point,
+    page: Page,
+}
+
+impl TextFrame {
+    /// A box the app reported, in the window's coordinates.
+    fn to_window(self, (x, y, w, h): (i32, i32, i32, i32)) -> Rect {
+        self.page
+            .to_window(Rect::new(x, y, w, h).offset(self.shift))
+    }
+
+    /// A window point, as the app wants it asked.
+    fn to_app(self, point: Point) -> Point {
+        self.page
+            .to_app(point)
+            .offset(Point::new(-self.shift.x, -self.shift.y))
+    }
+}
+
+/// How a page's own window coordinates map onto the real ones (see
+/// `Walk::page`): its reported corner `from` is really at `to`, and it
+/// counts `scale` of its pixels per logical one.
+#[derive(Debug, Clone, Copy, PartialEq)]
+struct Page {
+    from: Point,
+    to: Point,
+    scale: f64,
+}
+
+impl Page {
+    /// A page that reports where it is.
+    const SAME: Self = Self {
+        from: Point::new(0, 0),
+        to: Point::new(0, 0),
+        scale: 1.0,
+    };
+
+    /// A reported box where it really is, keeping every pixel it touches.
+    #[allow(clippy::cast_possible_truncation)] // window pixels, scaled by 1 to 4
+    fn to_window(self, rect: Rect) -> Rect {
+        if self == Self::SAME {
+            return rect;
+        }
+        let map = |v: i32, from: i32, to: i32, round: fn(f64) -> f64| {
+            to + round(f64::from(v - from) / self.scale) as i32
+        };
+        let x = map(rect.x, self.from.x, self.to.x, f64::floor);
+        let y = map(rect.y, self.from.y, self.to.y, f64::floor);
+        let right = map(rect.right(), self.from.x, self.to.x, f64::ceil);
+        let bottom = map(rect.bottom(), self.from.y, self.to.y, f64::ceil);
+        Rect::new(x, y, right - x, bottom - y)
+    }
+
+    /// A real point, as the page would report it.
+    #[allow(clippy::cast_possible_truncation)] // window pixels, scaled by 1 to 4
+    fn to_app(self, point: Point) -> Point {
+        let map =
+            |v: i32, from: i32, to: i32| from + (f64::from(v - to) * self.scale).round() as i32;
+        Point::new(
+            map(point.x, self.from.x, self.to.x),
+            map(point.y, self.from.y, self.to.y),
+        )
+    }
+}
+
+/// Whether `inner` is inside `outer`, give or take a pixel of rounding.
+fn fits(inner: Rect, outer: Rect) -> bool {
+    inner.x >= outer.x - 1
+        && inner.y >= outer.y - 1
+        && inner.right() <= outer.right() + 1
+        && inner.bottom() <= outer.bottom() + 1
+}
+
 /// A node waiting to be read, with what the walk knows from its parent.
 struct Pending {
     object: ObjectId,
@@ -437,6 +524,8 @@ struct Pending {
     in_document: bool,
     /// The parent reported no states at all: a bridge between processes.
     bridged: bool,
+    /// How its page's boxes map onto the window (see `Walk::page`).
+    page: Page,
 }
 
 impl<'c> Walk<'c> {
@@ -445,6 +534,7 @@ impl<'c> Walk<'c> {
         known: &'c RefCell<HashMap<ObjectId, Known>>,
         pids: &'c RefCell<HashMap<String, u32>>,
         toolkits: &'c RefCell<HashMap<String, String>>,
+        pages: &'c RefCell<HashMap<ObjectId, Page>>,
         deadline: Instant,
     ) -> Self {
         Self {
@@ -452,6 +542,7 @@ impl<'c> Walk<'c> {
             known,
             pids,
             toolkits,
+            pages,
             deadline,
             requests: Cell::new(0),
             incomplete: RefCell::new(None),
@@ -685,6 +776,7 @@ impl<'c> Walk<'c> {
             parent: None,
             in_document: false,
             bridged: false,
+            page: Page::SAME,
         }];
         while !level.is_empty() {
             if nodes.len() + level.len() > budget {
@@ -702,7 +794,7 @@ impl<'c> Walk<'c> {
             for result in results {
                 // An object that vanished mid-walk is normal (a tooltip
                 // closing); it's left out, and its children with it.
-                let Ok((node, children, in_document, stateless)) = result else {
+                let Ok((node, children, in_document, stateless, page)) = result else {
                     continue;
                 };
                 let parent = Some(nodes.len());
@@ -711,6 +803,7 @@ impl<'c> Walk<'c> {
                     parent,
                     in_document,
                     bridged: stateless,
+                    page,
                 }));
                 nodes.push(node);
             }
@@ -730,7 +823,7 @@ impl<'c> Walk<'c> {
         &self,
         pending: Pending,
         window: Rect,
-    ) -> Result<(Node, Vec<ObjectId>, bool, bool)> {
+    ) -> Result<(Node, Vec<ObjectId>, bool, bool, Page)> {
         let proxy: AccessibleProxy = self.proxy(&pending.object).await?;
         let (states, known) = tokio::join!(
             self.call(proxy.get_state()),
@@ -744,6 +837,14 @@ impl<'c> Walk<'c> {
         let component = interfaces.contains(Interface::Component);
 
         let document = DOCUMENT_ROLES.contains(&role.as_str());
+        let page = if document && !pending.in_document {
+            self.page(&pending.object).await
+        } else {
+            pending.page
+        };
+        if page != Page::SAME {
+            self.pages.borrow_mut().insert(pending.object.clone(), page);
+        }
         let needs_box = pending.in_document && !states.showing && states.visible && component;
         let bounds = if needs_box {
             Some(self.extents(&pending.object).await?)
@@ -775,7 +876,45 @@ impl<'c> Walk<'c> {
             details: None,
             covers: Vec::new(),
         };
-        Ok((node, children, pending.in_document || document, stateless))
+        Ok((
+            node,
+            children,
+            pending.in_document || document,
+            stateless,
+            page,
+        ))
+    }
+
+    /// How a page's boxes map onto its window. Chromium (158, Wayland) at
+    /// scale 2 can measure a page in a frame of its own: twice its size
+    /// from the window's corner, or its true size but twice as far down.
+    /// Its toolbars and the pane holding the page are right, and a page
+    /// never draws outside that pane, so a page that reports itself
+    /// sticking out is mapped onto it. Every other page, and every other
+    /// app's, is left as it says.
+    async fn page(&self, page: &ObjectId) -> Page {
+        if self.toolkit_name(page).await.as_deref() != Some("Chromium") {
+            return Page::SAME;
+        }
+        let holder = async {
+            let accessible: AccessibleProxy = self.proxy(page).await?;
+            let holder = object_id(&self.call(accessible.parent()).await?);
+            self.raw_extents(&holder, CoordType::Window).await
+        };
+        let (page, holder) = tokio::join!(self.raw_extents(page, CoordType::Window), holder);
+        match (page, holder) {
+            (Ok(page), Ok(holder)) if !holder.is_empty() && !fits(page, holder) => {
+                // A page a few pixels wider than its pane is a stale size,
+                // not a scale: there are none below 1.25.
+                let scale = f64::from(page.w) / f64::from(holder.w);
+                Page {
+                    from: page.origin(),
+                    to: holder.origin(),
+                    scale: if scale >= 1.2 { scale } else { 1.0 },
+                }
+            }
+            _ => Page::SAME,
+        }
     }
 
     /// `object`'s children, asked as plain D-Bus: atspi's proxy wants each
@@ -834,15 +973,30 @@ impl<'c> Walk<'c> {
     }
 
     async fn extents_in(&self, object: &ObjectId, coords: CoordType) -> Result<Rect> {
-        let component: ComponentProxy = self.proxy(object).await?;
-        let (x, y, w, h) = self.call(component.get_extents(coords)).await?;
-        let rect = Rect::new(x, y, w, h);
+        let rect = self.raw_extents(object, coords).await?;
         Ok(match self.menu {
             Some(corner) if coords == CoordType::Window => {
                 rect.offset(Point::new(-corner.x, -corner.y))
             }
+            _ if coords == CoordType::Window => self.page_of(object).to_window(rect),
             _ => rect,
         })
+    }
+
+    /// The box as the app reports it.
+    async fn raw_extents(&self, object: &ObjectId, coords: CoordType) -> Result<Rect> {
+        let component: ComponentProxy = self.proxy(object).await?;
+        let (x, y, w, h) = self.call(component.get_extents(coords)).await?;
+        Ok(Rect::new(x, y, w, h))
+    }
+
+    /// How the object's page maps onto the window (see [`Walk::page`]).
+    fn page_of(&self, object: &ObjectId) -> Page {
+        self.pages
+            .borrow()
+            .get(object)
+            .copied()
+            .unwrap_or(Page::SAME)
     }
 
     /// The coordinates to ask an object's text or a point in, and how far
@@ -854,17 +1008,29 @@ impl<'c> Walk<'c> {
     /// off. Its screen coordinates are one frame for text and boxes alike,
     /// so the object's own box says how far screen is from window. Not for
     /// every app: GTK4 has no screen coordinates for text.
-    async fn text_frame(&self, object: &ObjectId) -> (CoordType, Point) {
-        let window = (CoordType::Window, Point::default());
+    async fn text_frame(&self, object: &ObjectId) -> TextFrame {
+        let page = self.page_of(object);
+        let window = TextFrame {
+            coords: CoordType::Window,
+            shift: Point::default(),
+            page,
+        };
         if self.toolkit_name(object).await.as_deref() != Some("Chromium") {
             return window;
         }
         let (on_window, on_screen) = tokio::join!(
-            self.extents_in(object, CoordType::Window),
-            self.extents_in(object, CoordType::Screen)
+            self.raw_extents(object, CoordType::Window),
+            self.raw_extents(object, CoordType::Screen)
         );
         match (on_window, on_screen) {
-            (Ok(w), Ok(s)) => (CoordType::Screen, Point::new(w.x - s.x, w.y - s.y)),
+            (Ok(w), Ok(s)) => {
+                let corner = self.menu.unwrap_or_default();
+                TextFrame {
+                    coords: CoordType::Screen,
+                    shift: Point::new(w.x - s.x - corner.x, w.y - s.y - corner.y),
+                    page,
+                }
+            }
             _ => window,
         }
     }
@@ -1025,7 +1191,7 @@ impl<'c> Walk<'c> {
         else {
             return Vec::new();
         };
-        let (coords, shift) = self.text_frame(&tree.nodes[start].object).await;
+        let frame = self.text_frame(&tree.nodes[start].object).await;
         let mut covers = Vec::new();
         for probe in 0..=PROBES {
             let Some(left) = filter::uncovered(target.visible, &covers) else {
@@ -1035,12 +1201,13 @@ impl<'c> Walk<'c> {
                 covers.push(left);
                 break;
             }
-            let point = match coords {
-                CoordType::Screen => left.center().offset(Point::new(-shift.x, -shift.y)),
-                _ => self.menu.map_or(left.center(), |c| left.center().offset(c)),
+            let point = frame.to_app(left.center());
+            let point = match frame.coords {
+                CoordType::Screen => point,
+                _ => self.menu.map_or(point, |c| point.offset(c)),
             };
             match self
-                .on_top(tree, at, kept, target.node, start, point, coords)
+                .on_top(tree, at, kept, target.node, start, point, frame.coords)
                 .await
             {
                 Some(cover) => covers.push(cover),
@@ -1140,8 +1307,11 @@ impl<'c> Walk<'c> {
         let (start, end) = if count <= LONG_TEXT {
             (0, count)
         } else {
-            let (coords, shift) = self.text_frame(object).await;
-            let at = |x: i32, y: i32| text.get_offset_at_point(x - shift.x, y - shift.y, coords);
+            let frame = self.text_frame(object).await;
+            let at = |x: i32, y: i32| {
+                let point = frame.to_app(Point::new(x, y));
+                text.get_offset_at_point(point.x, point.y, frame.coords)
+            };
             let (first, last) = tokio::join!(
                 self.call(at(shown.x, shown.y)),
                 self.call(at(shown.right() - 1, shown.bottom() - 1))
@@ -1169,13 +1339,13 @@ impl<'c> Walk<'c> {
             return Vec::new();
         };
         let text = &text;
-        let (coords, shift) = self.text_frame(object).await;
+        let frame = self.text_frame(object).await;
         let (mut from, end) = (offset(start), offset(end));
         // GTK 4.24 subtracts one from an exclusive endpoint and reports an
         // empty character box. Probe the single-character range so corrected
         // GTK versions and other toolkits keep their normal endpoints.
         let single = self
-            .call(text.get_range_extents(from, from.saturating_add(1), coords))
+            .call(text.get_range_extents(from, from.saturating_add(1), frame.coords))
             .await
             .ok();
         let extra = i32::from(
@@ -1183,18 +1353,17 @@ impl<'c> Walk<'c> {
                 && self.toolkit_name(object).await.as_deref() == Some("GTK"),
         );
         let range = move |from: i32, to: i32| async move {
-            let request = text.get_range_extents(from, to.saturating_add(extra), coords);
-            let (x, y, w, h) = self.call(request).await.ok()?;
-            Some(Rect::new(x, y, w, h).offset(shift)).filter(|r| !r.is_empty())
+            let request = text.get_range_extents(from, to.saturating_add(extra), frame.coords);
+            Some(frame.to_window(self.call(request).await.ok()?)).filter(|r| !r.is_empty())
         };
         let mut parts = Vec::new();
         for _ in 0..MAX_LINES {
             let (whole, first) = tokio::join!(
                 range(from, end),
-                self.call(text.get_character_extents(from, coords))
+                self.call(text.get_character_extents(from, frame.coords))
             );
             let Some(whole) = whole else { break };
-            let line = first.map_or(0, |(_, _, _, h)| h);
+            let line = first.map_or(0, |e| frame.to_window(e).h);
             let line = if line <= 0 && extra != 0 {
                 range(from, from.saturating_add(1)).await.map_or(0, |r| r.h)
             } else {
@@ -1500,11 +1669,13 @@ mod tests {
                     let known = RefCell::default();
                     let pids = RefCell::default();
                     let toolkits = RefCell::default();
+                    let pages = RefCell::default();
                     let walk = Walk::new(
                         &client,
                         &known,
                         &pids,
                         &toolkits,
+                        &pages,
                         Instant::now() + Duration::from_secs(5),
                     );
                     let object = ObjectId {
@@ -1534,6 +1705,39 @@ mod tests {
                     }
                 }
             });
+    }
+
+    /// Chromium 158 at scale 2 in a 1238x628 window whose page pane starts
+    /// 87 px down, both ways it misreports (measured 2026-12-09).
+    #[test]
+    fn pages_map_onto_their_pane() {
+        let holder = Rect::new(0, 87, 1238, 541);
+        let doubled = Rect::new(0, 174, 2476, 1082);
+        let shifted = Rect::new(0, 174, 1280, 614);
+        assert!(!fits(doubled, holder) && !fits(shifted, holder));
+        assert!(fits(holder, holder) && fits(Rect::new(300, 87, 938, 541), holder));
+
+        let page = Page {
+            from: doubled.origin(),
+            to: holder.origin(),
+            scale: 2.0,
+        };
+        // A 200x40 button at (200, 100) in the page.
+        assert_eq!(
+            page.to_window(Rect::new(400, 374, 400, 80)),
+            Rect::new(200, 187, 200, 40)
+        );
+        assert_eq!(page.to_app(Point::new(300, 207)), Point::new(600, 414));
+        let page = Page {
+            from: shifted.origin(),
+            to: holder.origin(),
+            scale: 1.0,
+        };
+        assert_eq!(
+            page.to_window(Rect::new(200, 274, 200, 40)),
+            Rect::new(200, 187, 200, 40)
+        );
+        assert_eq!(Page::SAME.to_window(doubled), doubled);
     }
 
     #[test]
