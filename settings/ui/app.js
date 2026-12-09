@@ -50,6 +50,7 @@ const ICONS = {
   input: '<rect x="1.5" y="4.5" width="13" height="7" rx="3.5"/><path d="M6 6.4v3.2"/><circle cx="4" cy="8" r=".4"/>',
   pointer: '<path d="M4.5 2.5v10l2.7-2.5 1.8 3.9 1.5-.7-1.8-3.9H12z"/>',
   advanced: '<path d="M2.5 4.5h11M2.5 8h11M2.5 11.5h11"/><circle cx="5.5" cy="4.5" r="1.5" style="fill:var(--t)"/><circle cx="10.5" cy="8" r="1.5" style="fill:var(--t)"/><circle cx="6.5" cy="11.5" r="1.5" style="fill:var(--t)"/>',
+  apps: '<circle cx="8" cy="8" r="5.8"/><path d="M3.9 3.9l8.2 8.2"/>',
   a11y: '<circle cx="8" cy="3.3" r="1.3"/><path d="M3 6.2h10M8 6.2v3.6M8 9.8l-2.4 4.2M8 9.8l2.4 4.2"/>',
 };
 
@@ -133,6 +134,13 @@ const SECTIONS = [
      sub: 'How far one press of an arrow key moves the pointer. Holding an arrow speeds it up.'},
     {k: 'pointer.scroll_steps', label: 'Scroll notches', t: 'step', d: 2, min: 1, max: 12,
      sub: 'How far one PageUp or PageDown scrolls, in mouse-wheel notches.'}]}]},
+{id: 'apps', name: 'Excluded Apps', tile: '#ff453a', desc: 'Apps that keep every key. Your Wayhint shortcut does nothing while one is in front.', groups: [
+  {title: 'Games', rows: [
+    {k: 'exclude.games', label: 'Games and emulators', t: 'sw', d: true,
+     sub: 'Steam, Proton and Wine games, and emulators such as RetroArch, Dolphin and PCSX2.'}]},
+  {title: 'Apps', note: 'Select an app and press − or Delete to remove it.', rows: [
+    {k: 'exclude.apps', label: 'Excluded apps', t: 'apps', wide: 1, d: [],
+     sub: 'Wayhint stays closed while one of these is in front.'}]}]},
 {id: 'advanced', name: 'Advanced', tile: '#8e8e93', gap: 1, desc: 'How Wayhint reads the screen. Most people never need these.', groups: [
   {title: 'Scanning', rows: [
     {k: 'scan.refresh_ms', label: 'Rescan every', t: 'range', d: 500, min: 0, max: 2000, step: 50, unit: 'ms',
@@ -232,9 +240,10 @@ function warning(r) {
   return other ? 'Also used by ' + other[1] : null;
 }
 function sub(r) {
-  const w = warning(r);
+  const w = warning(r), v = st[r.k];
   if (w) return `<small class="bad">${esc(w)}</small>`;
   if (r.k === 'keys.alphabet') { const n = st[r.k].length; return `<small>Hints use the letters on the left the most, so put your easiest keys first. ${n} letters make ${n * n} two-letter hints.</small>`; }
+  if (r.k === 'exclude.games' && v && openGames().length) return `<small>${r.sub} Open now: ${esc(names(openGames()))}.</small>`;
   return r.sub ? `<small>${r.sub}</small>` : '';
 }
 function control(r) {
@@ -251,6 +260,7 @@ function control(r) {
   case 'anchor': return `<div class="anc">${r.auto ? pick('auto', 'Auto', `class="pill" aria-pressed="${v === 'auto'}"`) : ''}<div class="g9${v === 'auto' ? ' dim' : ''}">${P9.map((p, i) => pick(p, '', `aria-pressed="${v === p}" aria-label="${P9_NAMES[i]}" data-tip="${P9_NAMES[i]}"`)).join('')}</div></div>`;
   case 'offset': return `<div class="off">${['→', '↓'].map((a, i) => `<label>${a}<input type="number" id="${id}-${i}" data-in="${k}" data-i="${i}" value="${v[i]}" min="-500" max="500" aria-label="${i ? 'Down' : 'Right'}"></label>`).join('')}</div>`;
   case 'cap': return `<button class="cap${recording === k ? ' rec' : v === false ? ' off' : ''}" id="${id}" data-rec="${k}">${recording === k ? 'Press a key' : v === false ? 'Off' : esc(v)}</button>`;
+  case 'apps': return appList(v);
   case 'tokens': return `<div class="toks">${v.map((t, i) => `<span class="tok">${esc(t)}<button data-untoken="${i}" aria-label="Remove ${esc(t)}">×</button></span>`).join('')}<input id="${id}" data-token placeholder="Add…" aria-label="Add a terminal"></div>`;
   }
 }
@@ -265,12 +275,62 @@ function said(r, v) {
   case 'cap': return v === false ? 'Off' : v;
   case 'range': return v + ' ' + r.unit;
   case 'tokens': return plural(v.length, 'name');
+  case 'apps': return v.length ? plural(v.length, 'app') : 'no apps';
   default: return String(v);
   }
 }
 const row = r => `<div class="row${r.wide ? ' col' : ''}"><div class="lab"><label for="${domId(r.k)}">${r.label}</label>${changed(r.k) ? `<button class="rst" data-reset="${r.k}" data-tip="Back to ${esc(said(r, r.d))}">Reset</button>` : ''}${sub(r)}</div><div class="ctl">${control(r)}</div></div>`;
 const group = (title, rows, note) => `<h3>${title}</h3><div class="grp">${rows.join('')}</div>${note ? `<p class="note">${note}</p>` : ''}`;
 const head = s => `<div class="head"><span class="tile" style="--t:${s.tile}"><svg viewBox="0 0 16 16">${s.icon}</svg></span><div><h1>${s.name}</h1><p>${s.desc}</p></div></div>`;
+
+/* ---------- excluded apps ---------- */
+// A list with + and − under it: select a row, then − (or Delete) removes it.
+let picked = -1;
+const monogram = cls => {
+  let h = 0;
+  for (const c of cls) h = h * 31 + c.charCodeAt(0) >>> 0;
+  return `<span class="mg" style="--c:${SWATCHES[h % SWATCHES.length]}" aria-hidden="true">${esc(appName(cls)[0])}</span>`;
+};
+const appItem = (cls, attrs, trail = '') => `<button class="it" ${attrs}>${monogram(cls)}<span>${esc(appName(cls))}<small>${esc(cls)}</small></span>${trail}</button>`;
+function appList(v) {
+  if (picked >= v.length) picked = v.length - 1;
+  const items = v.length
+    ? v.map((cls, i) => appItem(cls, `role="option" aria-selected="${i === picked}" data-pick="${i}"`)).join('')
+    : '<div class="none">No apps excluded</div>';
+  return `<div class="lst"><div class="items" role="listbox" aria-label="Excluded apps">${items}</div><div class="bar"><button data-add aria-label="Add an app" data-tip="Add an app">+</button><button data-unpick ${picked < 0 ? 'disabled' : ''} aria-label="Remove the selected app" data-tip="Remove the selected app">−</button></div></div>`;
+}
+const openGames = () => ok() ? doctor.apps.filter(a => a.game) : [];
+function exclude(cls) {
+  cls = cls.trim();
+  const list = st['exclude.apps'];
+  if (!cls || cls.includes('/')) return;
+  const at = list.findIndex(c => c.toLowerCase() === cls.toLowerCase());
+  picked = at >= 0 ? at : list.length;
+  if (at < 0) set('exclude.apps', [...list, cls]); else render();
+  $(`[data-pick="${picked}"]`)?.focus();
+}
+function unexclude(i) {
+  const list = [...st['exclude.apps']];
+  if (i < 0 || i >= list.length) return;
+  list.splice(i, 1);
+  picked = Math.min(i, list.length - 1);
+  set('exclude.apps', list);
+  ($(`[data-pick="${picked}"]`) || $('[data-add]'))?.focus();
+}
+// The sheet + opens: the open apps, one click each, and a field for one
+// that isn't open. A game is already left alone while games are.
+function addApp() {
+  const list = st['exclude.apps'].map(c => c.toLowerCase()), seen = new Set();
+  const open = (ok() ? doctor.apps : []).filter(a => !list.includes(a.class.toLowerCase()) && !seen.has(a.class) && seen.add(a.class));
+  const games = st['exclude.games'];
+  const rows = open.map(a => appItem(a.class, `data-take="${esc(a.class)}"${a.game && games ? ' disabled' : ''}`, a.game && games ? '<em>Excluded as a game</em>' : '')).join('');
+  const body = `${doctor ? '' : '<p class="cap2"><span class="busy"></span> Checking your open apps…</p>'}${rows ? `<div class="pick">${rows}</div>` : doctor ? '<p class="cap2">Every open app is excluded already.</p>' : ''}<label class="addf"><input class="fld mono" id="addName" placeholder="Window class or program name" spellcheck="false" autocomplete="off" aria-label="Window class or program name"></label>`;
+  sheet('Add an App', 'Choose an open app, or type the window class or program name of another.', {
+    label: 'Add', pri: true, body, focus: open.some(a => !(a.game && games)) ? '.pick .it:not(:disabled)' : '#addName',
+    run() { exclude($('#addName').value); },
+  });
+  $('#sheetDone').disabled = true;
+}
 
 /* ---------- previews ---------- */
 const PREVIEW = {
@@ -380,6 +440,8 @@ const STATES = {reads: ['Readable', '#34c759'], reopen: ['Reopen', '#ff9f0a'], f
 // "org.telegram.desktop" reads as Telegram: the generic parts go.
 const GENERIC = new Set(['org', 'com', 'io', 'net', 'dev', 'app', 'desktop', 'gtk', 'qt']);
 const appName = cls => {
+  if (/^steam_app_\d+$/i.test(cls)) return 'Steam game';
+  cls = cls.replace(/\.exe$/i, '');
   const parts = cls.split('.').filter(p => p && !GENERIC.has(p.toLowerCase()));
   const n = parts.pop() || cls;
   return n[0].toUpperCase() + n.slice(1);
@@ -418,7 +480,7 @@ async function check() {
   if (cur === 'a11y') render();
   try { doctor = await api('doctor'); } catch (e) { doctor = {error: String(e)}; }
   checking = false;
-  if (['a11y', 'words', 'advanced'].includes(cur)) render(); else nav();
+  if (['a11y', 'words', 'advanced', 'apps'].includes(cur)) render(); else nav();
 }
 function a11yPane(s) {
   const again = `<div class="foot"><button class="btn" data-check ${checking ? 'disabled' : ''}>${checking ? '<span class="busy"></span> Checking' : 'Check Again'}</button></div>`;
@@ -480,11 +542,14 @@ function sheet(title, text, act) {
   $('#sheetText').hidden = !!act;
   $('#sheetMsg').textContent = act ? text : '';
   $('#sheetMsg').hidden = !act;
+  $('#sheetBody').innerHTML = act?.body || '';
+  $('#sheetBody').hidden = !act?.body;
   $('#sheetCancel').hidden = !act;
   $('#sheetDone').textContent = act ? act.label : 'Done';
-  $('#sheetDone').className = act ? 'btn danger' : 'btn pri';
+  $('#sheetDone').className = act && !act.pri ? 'btn danger' : 'btn pri';
+  $('#sheetDone').disabled = false;
   $('#sheet').classList.add('open');
-  (act ? $('#sheetCancel') : $('#sheetDone')).focus();
+  ((act?.focus && $('#sheet ' + act.focus)) || (act ? $('#sheetCancel') : $('#sheetDone'))).focus();
 }
 function restore(id) {
   const s = SECTIONS.find(x => x.id === id), rows = ROWS.filter(r => r.sec === s && changed(r.k));
@@ -626,6 +691,9 @@ pane.addEventListener('click', e => {
   else if (d.step) { const r = ROW[d.step]; set(d.step, Math.min(r.max, Math.max(r.min, st[d.step] + Number(d.d)))); }
   else if (d.rec) { recording = recording === d.rec ? null : d.rec; render(); }
   else if (d.untoken) { st['pixels.terminal_processes'].splice(Number(d.untoken), 1); set('pixels.terminal_processes', st['pixels.terminal_processes']); }
+  else if (d.pick) { picked = Number(d.pick); render(); $(`[data-pick="${picked}"]`).focus(); }
+  else if ('add' in d) addApp();
+  else if ('unpick' in d) unexclude(picked);
   else if (d.restore) restore(d.restore);
   else if (d.fix) runFix(d.fix, b);
   else if ('fixall' in d) fixAll(b);
@@ -670,6 +738,19 @@ pane.addEventListener('input', e => {
 pane.addEventListener('change', e => { if (e.target.dataset.in) render(); });
 pane.addEventListener('keydown', e => {
   const el = e.target;
+  if ('pick' in el.dataset) {
+    const i = Number(el.dataset.pick), n = st['exclude.apps'].length;
+    if (e.key === 'Delete' || e.key === 'Backspace') { e.preventDefault(); e.stopPropagation(); unexclude(i); return; }
+    const to = {ArrowUp: i - 1, ArrowDown: i + 1, Home: 0, End: n - 1}[e.key];
+    if (to !== undefined && to >= 0 && to < n) {
+      e.preventDefault();
+      e.stopPropagation();
+      picked = to;
+      render();
+      $(`[data-pick="${to}"]`).focus();
+    }
+    return;
+  }
   if (!('token' in el.dataset) || e.key !== 'Enter') return;
   const v = el.value.trim(), list = st['pixels.terminal_processes'];
   if (v && !list.includes(v)) set('pixels.terminal_processes', [...list, v]);
@@ -776,7 +857,20 @@ function closeSheet(confirmed) {
 }
 $('#sheetDone').onclick = () => closeSheet(true);
 $('#sheetCancel').onclick = () => closeSheet(false);
-$('#sheet').addEventListener('click', e => { if (e.target.id === 'sheet') closeSheet(false); });
+$('#sheet').addEventListener('click', e => {
+  if (e.target.id === 'sheet') closeSheet(false);
+  const take = e.target.closest('[data-take]');
+  if (take) { closeSheet(false); exclude(take.dataset.take); }
+});
+$('#sheetBody').addEventListener('input', e => { if (e.target.id === 'addName') $('#sheetDone').disabled = !e.target.value.trim() || e.target.value.includes('/'); });
+$('#sheetBody').addEventListener('keydown', e => {
+  if (e.target.id === 'addName' && e.key === 'Enter' && !$('#sheetDone').disabled) { e.preventDefault(); closeSheet(true); }
+  // Up and down move through the open apps, and into the field after them.
+  if (!/^Arrow(Up|Down)$/.test(e.key)) return;
+  const all = [...$('#sheetBody').querySelectorAll('.it:not(:disabled), #addName')], i = all.indexOf(e.target);
+  const next = all[i + (e.key === 'ArrowDown' ? 1 : -1)];
+  if (i >= 0 && next) { e.preventDefault(); next.focus(); }
+});
 
 // Tooltips: hover rests on a control for a moment, and a small label says
 // what it does, under it or over it where there's no room.
@@ -837,7 +931,7 @@ async function start() {
 
 // Sample data for a plain browser, where the window's commands don't exist.
 const DEMO = {
-  load: () => ({path: '/home/you/.config/wayhint/config.toml', values: {'keys.peek': 'W'}, defaults: {}, error: null}),
+  load: () => ({path: '/home/you/.config/wayhint/config.toml', values: {'keys.peek': 'W', 'exclude.apps': ['gimp', 'org.inkscape.Inkscape']}, defaults: {}, error: null}),
   save: () => null,
   edit_file: () => null,
   fix: ({id}) => `Added to ~/.config/electron-flags.conf:\n--force-renderer-accessibility\nRestart the app to apply it. (${id}, sample)`,
@@ -859,6 +953,8 @@ const DEMO = {
       {pid: 5, class: 'code', toolkit: 'Electron', state: 'fix', detail: 'needs --force-renderer-accessibility', fix: 'electron-flag'},
       {pid: 6, class: 'org.telegram.desktop', toolkit: 'Qt', state: 'reopen', detail: 'opened before the accessibility bus restarted: reopen it', fix: null},
       {pid: 7, class: 'steam', toolkit: 'Other', state: 'pixels', detail: "doesn't share its controls: wayhint reads its pixels", fix: null},
+      {pid: 8, class: 'steam_app_1245620', toolkit: 'Other', state: 'pixels', detail: "doesn't share its controls: wayhint reads its pixels", fix: null, game: true},
+      {pid: 9, class: 'blender', toolkit: 'Other', state: 'pixels', detail: "doesn't share its controls: wayhint reads its pixels", fix: null},
     ],
   }),
 };

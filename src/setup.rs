@@ -244,6 +244,9 @@ pub struct App {
     pub detail: String,
     /// The setting that would make it readable.
     pub fix: Option<&'static str>,
+    /// It looks like a game or an emulator, which `[exclude] games` leaves
+    /// alone.
+    pub game: bool,
 }
 
 /// The verdict on each process with a window. The process that asked
@@ -277,6 +280,7 @@ fn judge(window: &Window, bus: Option<&BusApps>, settings: &[Setting], pixels: b
         state,
         detail: detail.to_owned(),
         fix,
+        game: crate::exclude::game(window),
     };
     let fallback = if pixels {
         "wayhint reads its pixels"

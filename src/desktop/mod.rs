@@ -1119,8 +1119,17 @@ fn focus_body(
 /// Match executable basenames as well as classes; terminal profiles often
 /// replace the class. No process-tree guessing: a child TUI is not an app ID.
 fn is_terminal(window: &Window, terminals: &[String]) -> bool {
+    named(window, terminals)
+}
+
+/// Whether one of `names` is `window`'s class or its executable's
+/// basename, in any case.
+pub fn named(window: &Window, names: &[String]) -> bool {
+    if names.is_empty() {
+        return false;
+    }
     let executable = std::fs::read_link(format!("/proc/{}/exe", window.pid)).ok();
-    terminals.iter().any(|name| {
+    names.iter().any(|name| {
         name.eq_ignore_ascii_case(&window.class)
             || executable
                 .as_ref()

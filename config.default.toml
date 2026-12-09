@@ -79,3 +79,8 @@
 [scan]
 # refresh_ms = 500  # Rescan interval in milliseconds, at least 100; doubles up to 2 s when idle; 0 scans only after actions. Default: 500.
 # merge_distance_px = 0  # Merge nearby hint centers within this many logical pixels; 0 keeps every hint. Default: 0.
+
+[exclude]
+# While one of these apps is in front, the shortcut does nothing, so the app keeps its keys.
+# apps = []  # Window classes or executable names, such as "blender". Default: [].
+# games = true  # Also leave alone Steam, Proton and Wine games, and emulators. Default: true.
