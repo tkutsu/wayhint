@@ -77,10 +77,13 @@ const HELD_CHIP: f32 = 1.6;
 const HELD_INSET: f32 = 0.16;
 /// While a drag is held, the current match's mark leads with a solid
 /// cap: its hand this share of the mark's height, so it follows the
-/// text's size, with this share of the hand's size on each side.
+/// text's size, with this share of the hand's size on each side. The cap
+/// is at most `CAP_MAX` px square: on taller text it sits in the mark's
+/// bottom-left corner, by the baseline, rather than growing with it.
 const CAP_HAND: f32 = 0.8;
 const CAP_SIDE: f32 = 0.12;
 const CAP_LIFT: f32 = 0.06; // hand raised, share of hand
+const CAP_MAX: f32 = 24.0;
 /// The placeholder's keycaps: side and top padding, corner radius and the
 /// gap between two, in px.
 const CAP_PAD: [f32; 2] = [1.0, 5.0];
@@ -1005,24 +1008,27 @@ impl Painter {
             paint_box(pixmap, rect, &look, scaled);
             return;
         }
-        let hand = rect.height() * CAP_HAND * cap;
-        let side = rect.height() * CAP_HAND * CAP_SIDE * cap;
-        let width = hand + 2.0 * side;
+        let width = (rect.height() * CAP_HAND * (1.0 + 2.0 * CAP_SIDE)).min(CAP_MAX) * cap;
+        let hand = width / (1.0 + 2.0 * CAP_SIDE);
+        let side = hand * CAP_SIDE;
         let Some(rect) =
             Rect::from_ltrb(rect.left() - width, rect.top(), rect.right(), rect.bottom())
         else {
             return;
         };
         paint_box(pixmap, rect, &look, scaled);
-        let lead = Rect::from_xywh(rect.left(), rect.top(), width, rect.height());
-        if let Some(path) = lead.and_then(|lead| left_rounded(lead, mark.radius)) {
+        let height = rect.height().min(CAP_MAX);
+        let top = rect.bottom() - height;
+        let lead = Rect::from_xywh(rect.left(), top, width, height);
+        let pinned = height < rect.height();
+        if let Some(path) = lead.and_then(|lead| left_rounded(lead, mark.radius, pinned)) {
             pixmap.fill_path(&path, &paint(look.border), FillRule::Winding, scaled, None);
         }
         // A hair above centre: the mark's box takes the descenders, so
         // the letters' middle sits above the box's.
         let at = (
             rect.left() + side,
-            rect.top() + (rect.height() - hand) / 2.0 - hand * CAP_LIFT,
+            top + (height - hand) / 2.0 - hand * CAP_LIFT,
         );
         let ink = mark.border.ink().faded(opacity);
         self.tags.icon_sized(pixmap, Icon::Grab, at, hand, ink);
@@ -2086,17 +2092,17 @@ fn rounded_rect(rect: Rect, radius: f32) -> Option<Path> {
     bubble_path(rect, radius, None)
 }
 
-/// `rect` rounded only at its left corners: a cap leading a mark.
-fn left_rounded(rect: Rect, radius: f32) -> Option<Path> {
-    let right = Rect::from_ltrb(
-        rect.left() + rect.width() / 2.0,
-        rect.top(),
-        rect.right(),
-        rect.bottom(),
-    )?;
+/// `rect` rounded only at its left corners: a cap leading a mark. With
+/// `square_top`, only at its bottom-left: a cap in a taller mark's corner.
+fn left_rounded(rect: Rect, radius: f32, square_top: bool) -> Option<Path> {
+    let (left, top, right, bottom) = (rect.left(), rect.top(), rect.right(), rect.bottom());
+    let (mid_x, mid_y) = (left + rect.width() / 2.0, top + rect.height() / 2.0);
     let mut path = PathBuilder::new();
     path.push_path(&rounded_rect(rect, radius)?);
-    path.push_rect(right);
+    path.push_rect(Rect::from_ltrb(mid_x, top, right, bottom)?);
+    if square_top {
+        path.push_rect(Rect::from_ltrb(left, top, right, mid_y)?);
+    }
     path.finish()
 }
 
@@ -2372,7 +2378,7 @@ mod tests {
                 .map(|x| x as f32)
         };
         // How far a cap reaches left of a mark `height` px tall.
-        let cap = |height: f32| height * CAP_HAND * (1.0 + 2.0 * CAP_SIDE);
+        let cap = |height: f32| (height * CAP_HAND * (1.0 + 2.0 * CAP_SIDE)).min(CAP_MAX);
         // The box of what `keep` takes within `area` alone.
         let within =
             |pixmap: &Pixmap, area: BoxRect, keep: &dyn Fn(PremultipliedColorU8) -> bool| {
@@ -2430,6 +2436,30 @@ mod tests {
         assert!(
             (grown - cap(tall.height())).abs() <= 1.5,
             "{grown} {tall:?}"
+        );
+        // A heading: the cap stops at `CAP_MAX`, square, in the mark's
+        // bottom-left corner.
+        let huge = BoxRect::new(300, 150, 60, 64);
+        let pixmap = draw_at(&mut painter, huge, held.clone());
+        let marked = padded(huge, painter.marks.current.padding).unwrap();
+        let grown =
+            marked.left() - edge(&pixmap, BoxRect::new(huge.x, huge.bottom() - 8, 1, 1)).unwrap();
+        assert!((grown - CAP_MAX).abs() <= 1.5, "{grown}");
+        // Its fill, below the ring along the top.
+        let inside = BoxRect::new(
+            (marked.left() - CAP_MAX / 2.0) as i32,
+            marked.top() as i32 + 4,
+            1,
+            huge.h + 10,
+        );
+        let [_, top, _, bottom] = within(&pixmap, inside, &|p| p == find);
+        assert!(
+            ((bottom - top) as f32 - CAP_MAX).abs() <= 2.0,
+            "{top} {bottom}"
+        );
+        assert!(
+            (bottom as f32 - marked.bottom()).abs() <= 1.5,
+            "{bottom} {marked:?}"
         );
 
         // A hint's ghost: a chip in the mode's colour, centred where the
