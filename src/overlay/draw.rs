@@ -78,8 +78,9 @@ const HELD_INSET: f32 = 0.16;
 /// While a drag is held, the current match's mark leads with a solid
 /// cap: its hand this share of the mark's height, so it follows the
 /// text's size, with this share of the hand's size on each side. The cap
-/// is at most `CAP_MAX` px square: on taller text it sits in the mark's
-/// bottom-left corner, by the baseline, rather than growing with it.
+/// is at most `CAP_MAX` px square: on taller text it sits outside the
+/// mark's left edge, level with its bottom (the baseline's side), rather
+/// than growing with the line.
 const CAP_HAND: f32 = 0.8;
 const CAP_SIDE: f32 = 0.12;
 const CAP_LIFT: f32 = 0.06; // hand raised, share of hand
@@ -1011,23 +1012,17 @@ impl Painter {
         let width = (rect.height() * CAP_HAND * (1.0 + 2.0 * CAP_SIDE)).min(CAP_MAX) * cap;
         let hand = width / (1.0 + 2.0 * CAP_SIDE);
         let side = hand * CAP_SIDE;
-        let Some(rect) =
-            Rect::from_ltrb(rect.left() - width, rect.top(), rect.right(), rect.bottom())
-        else {
-            return;
-        };
         paint_box(pixmap, rect, &look, scaled);
         let height = rect.height().min(CAP_MAX);
         let top = rect.bottom() - height;
-        let lead = Rect::from_xywh(rect.left(), top, width, height);
-        let pinned = height < rect.height();
-        if let Some(path) = lead.and_then(|lead| left_rounded(lead, mark.radius, pinned)) {
+        let lead = Rect::from_xywh(rect.left() - width, top, width, height);
+        if let Some(path) = lead.and_then(|lead| lead_path(lead, rect, mark.radius)) {
             pixmap.fill_path(&path, &paint(look.border), FillRule::Winding, scaled, None);
         }
         // A hair above centre: the mark's box takes the descenders, so
         // the letters' middle sits above the box's.
         let at = (
-            rect.left() + side,
+            rect.left() - width + side,
             top + (height - hand) / 2.0 - hand * CAP_LIFT,
         );
         let ink = mark.border.ink().faded(opacity);
@@ -2092,16 +2087,27 @@ fn rounded_rect(rect: Rect, radius: f32) -> Option<Path> {
     bubble_path(rect, radius, None)
 }
 
-/// `rect` rounded only at its left corners: a cap leading a mark. With
-/// `square_top`, only at its bottom-left: a cap in a taller mark's corner.
-fn left_rounded(rect: Rect, radius: f32, square_top: bool) -> Option<Path> {
-    let (left, top, right, bottom) = (rect.left(), rect.top(), rect.right(), rect.bottom());
-    let (mid_x, mid_y) = (left + rect.width() / 2.0, top + rect.height() / 2.0);
+/// A cap `lead` on the outside of `mark`'s left edge, rounded at its own
+/// left corners. It fills the mark's rounded corners it meets, so the
+/// two join square: both on a line as tall as the cap, the bottom one on
+/// a taller line, where the cap sits by the baseline.
+fn lead_path(lead: Rect, mark: Rect, radius: f32) -> Option<Path> {
+    let corner = radius.min(lead.width()).min(lead.height() / 2.0);
     let mut path = PathBuilder::new();
-    path.push_path(&rounded_rect(rect, radius)?);
-    path.push_rect(Rect::from_ltrb(mid_x, top, right, bottom)?);
-    if square_top {
-        path.push_rect(Rect::from_ltrb(left, top, right, mid_y)?);
+    path.push_path(&rounded_rect(lead, radius)?);
+    let mid = lead.left() + lead.width() / 2.0;
+    path.push_rect(Rect::from_ltrb(
+        mid,
+        lead.top(),
+        lead.right(),
+        lead.bottom(),
+    )?);
+    if corner > 0.0 {
+        let filled = |y| Rect::from_xywh(mark.left(), y, corner, corner);
+        path.push_rect(filled(mark.bottom() - corner)?);
+        if lead.top() <= mark.top() {
+            path.push_rect(filled(mark.top())?);
+        }
     }
     path.finish()
 }
@@ -2437,22 +2443,23 @@ mod tests {
             (grown - cap(tall.height())).abs() <= 1.5,
             "{grown} {tall:?}"
         );
-        // A heading: the cap stops at `CAP_MAX`, square, in the mark's
-        // bottom-left corner.
+        // A heading: the cap stops at `CAP_MAX`, square, outside the
+        // mark's left edge and level with its bottom; nothing beside the
+        // mark above it.
         let huge = BoxRect::new(300, 150, 60, 64);
         let pixmap = draw_at(&mut painter, huge, held.clone());
         let marked = padded(huge, painter.marks.current.padding).unwrap();
-        let grown =
-            marked.left() - edge(&pixmap, BoxRect::new(huge.x, huge.bottom() - 8, 1, 1)).unwrap();
-        assert!((grown - CAP_MAX).abs() <= 1.5, "{grown}");
-        // Its fill, below the ring along the top.
-        let inside = BoxRect::new(
-            (marked.left() - CAP_MAX / 2.0) as i32,
-            marked.top() as i32 + 4,
-            1,
-            huge.h + 10,
+        let beside = BoxRect::new(
+            (marked.left() - CAP_MAX) as i32,
+            marked.top() as i32 - 2,
+            CAP_MAX as i32 - 1,
+            marked.height() as i32 + 4,
         );
-        let [_, top, _, bottom] = within(&pixmap, inside, &|p| p == find);
+        let [left, top, right, bottom] = within(&pixmap, beside, &|p| p.alpha() > 0);
+        assert!(
+            ((right - left + 1) as f32 - CAP_MAX).abs() <= 2.0,
+            "{left} {right}"
+        );
         assert!(
             ((bottom - top) as f32 - CAP_MAX).abs() <= 2.0,
             "{top} {bottom}"
