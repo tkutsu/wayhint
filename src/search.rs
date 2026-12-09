@@ -1618,8 +1618,8 @@ mod tests {
     fn the_key_list_says_how_text_mode_works() {
         let legend = config("").verbs.text_legend().text;
         assert!(legend.starts_with("Left click\ttext Enter\n"), "{legend}");
-        assert!(legend.contains("Right click\tR text Enter"), "{legend}");
-        assert!(legend.contains("Back\tB text Enter"), "{legend}");
+        assert!(legend.contains("Right click\t⇧R text Enter"), "{legend}");
+        assert!(legend.contains("Back\t⇧B text Enter"), "{legend}");
         assert!(
             legend.contains("Scroll up\tPageUp\n"),
             "a scroll acts at once"

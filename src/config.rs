@@ -14,6 +14,7 @@
 //! grabbed keyboard and no way to type the tags.
 
 use std::{
+    borrow::Cow,
     collections::BTreeMap,
     fmt::Write as _,
     path::{Path, PathBuf},
@@ -511,6 +512,16 @@ const fn hint_pick(auto_accept: bool) -> &'static str {
     if auto_accept { "hint" } else { "hint Enter" }
 }
 
+/// `label` as the legend shows it: a lone capital gets `⇧`, as a menu
+/// shortcut writes Shift, so `⇧R` can't pass for the hint `R`.
+fn keycap(label: &str) -> Cow<'_, str> {
+    let mut chars = label.chars();
+    match (chars.next(), chars.next()) {
+        (Some(c), None) if c.is_uppercase() => Cow::Owned(format!("⇧{c}")),
+        _ => Cow::Borrowed(label),
+    }
+}
+
 /// The help key is `?` on US: shifted, so the settings key keeps `/`.
 const HELP_KEY: KeyCode = KeyCode::from_evdev(53);
 /// The settings key is unshifted `/` on US.
@@ -874,7 +885,7 @@ impl Verbs {
         .map(|(icon, key, what)| line(icon, what, key));
         let lines = std::iter::once(line(Icon::Action(Action::Drag), "Drop", pick))
             .chain(built_in)
-            .chain([line(Icon::Close, "Cancel", &self.close.1)]);
+            .chain([line(Icon::Close, "Cancel", &keycap(&self.close.1))]);
         Message::legend(lines)
     }
 
@@ -889,15 +900,16 @@ impl Verbs {
         let line = |icon, what: &str, key: &str| (Some(icon), format!("{what}\t{key}"));
         let mut lines = vec![line(Icon::Action(self.default), default, pick)];
         for (action, _, label) in &self.keys {
+            let label = keycap(label);
             let keys = if action.scrolls() {
-                label.clone()
+                label.into_owned()
             } else {
                 format!("{label} {pick}")
             };
             lines.push(line(Icon::Action(*action), action.short(), &keys));
         }
         if let Some((_, label)) = &self.repeat {
-            lines.push(line(Icon::Repeat, "Repeat last command", label));
+            lines.push(line(Icon::Repeat, "Repeat last command", &keycap(label)));
         }
         lines.push((None, String::new()));
         let at_pointer = format!("{default} at pointer");
@@ -909,13 +921,13 @@ impl Verbs {
             lines.push(line(
                 Icon::Peek,
                 "Peek underneath",
-                &format!("hold {label}"),
+                &format!("hold {}", keycap(label)),
             ));
         }
         if let Some((_, label)) = &self.settings {
-            lines.push(line(Icon::Settings, "Settings", label));
+            lines.push(line(Icon::Settings, "Settings", &keycap(label)));
         }
-        lines.push(line(Icon::Close, "Close", &self.close.1));
+        lines.push(line(Icon::Close, "Close", &keycap(&self.close.1)));
         Message::legend(lines)
     }
 
@@ -2511,7 +2523,7 @@ mod tests {
         assert_eq!(Config::parse(&rendered, &us()).unwrap().verbs, taken.verbs);
         let legend = config.verbs.legend(true).text;
         assert!(legend.starts_with("Left click\thint\n"), "{legend}");
-        assert!(legend.contains("Right click\tR hint"), "{legend}");
+        assert!(legend.contains("Right click\t⇧R hint"), "{legend}");
     }
 
     #[test]
@@ -2542,6 +2554,15 @@ mod tests {
     }
 
     #[test]
+    fn the_legend_writes_shift_on_capitals_only() {
+        assert_eq!(keycap("R"), "⇧R");
+        assert_eq!(keycap("Ω"), "⇧Ω");
+        for plain in [",", "?", "Home", "Esc", "PageUp"] {
+            assert_eq!(keycap(plain), plain);
+        }
+    }
+
+    #[test]
     fn a_drag_lists_only_what_ends_it() {
         let verbs = Config::parse("", &us()).unwrap().verbs;
         assert_eq!(
@@ -2560,7 +2581,7 @@ mod tests {
                 .text
                 .starts_with("Drop\ttext Enter\n")
         );
-        assert!(verbs.legend(true).text.contains("Drag\tG hint"));
+        assert!(verbs.legend(true).text.contains("Drag\t⇧G hint"));
     }
 
     #[test]
@@ -2573,9 +2594,9 @@ mod tests {
                 .verbs
                 .legend(true)
                 .text
-                .contains("Peek underneath\thold P")
+                .contains("Peek underneath\thold ⇧P")
         );
-        assert!(defaults.verbs.text_legend().text.contains("\thold P"));
+        assert!(defaults.verbs.text_legend().text.contains("\thold ⇧P"));
 
         let mine = Config::parse("[keys]\npeek = \"W\"", &us()).unwrap();
         assert_eq!(mine.verbs.peek(), Some(key(17, true)));
