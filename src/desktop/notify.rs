@@ -108,6 +108,25 @@ pub fn warn(message: &str) {
     }
 }
 
+/// wayhint's icon with the glyph drawn larger, to read at notification
+/// size. Built in so a notification carries it without an install step.
+const ICON: &[u8] = include_bytes!("../../assets/notification.svg");
+
+/// The icon a notification shows: wayhint's, written to the runtime
+/// directory for the server to load by path, else the theme's warning sign.
+fn icon() -> String {
+    let path = std::env::var_os("XDG_RUNTIME_DIR")
+        .map(|runtime| PathBuf::from(runtime).join("wayhint-icon.svg"));
+    match path {
+        Some(path)
+            if fs::read(&path).is_ok_and(|b| b == ICON) || fs::write(&path, ICON).is_ok() =>
+        {
+            path.to_string_lossy().into_owned()
+        }
+        _ => "dialog-warning".into(),
+    }
+}
+
 /// Sends `message` to the notification server, titled "wayhint" (its
 /// `wayhint: ` prefix goes), lines and all. On a thread with a runtime of
 /// its own: a warning can come from inside the scan's runtime, and blocking
@@ -119,6 +138,7 @@ fn notify(message: &str) -> Result<()> {
         .replace('&', "&amp;")
         .replace('<', "&lt;")
         .replace('>', "&gt;");
+    let icon = icon();
     let send = async {
         let connection = zbus::Connection::session().await?;
         let actions: Vec<&str> = Vec::new();
@@ -132,7 +152,7 @@ fn notify(message: &str) -> Result<()> {
                 &(
                     "wayhint",
                     0u32,
-                    "dialog-warning",
+                    icon.as_str(),
                     "wayhint",
                     body.as_str(),
                     actions,
