@@ -12,8 +12,8 @@ Click anything on your Hyprland desktop from the keyboard.
 **Find mode** is where wayhint opens. Type a word you see, and every match
 lights up. `Enter` clicks the current one, and `Tab` steps to the next.
 
-**Hint mode** puts a short hint on every button, link and field. Press `Tab`
-to switch to it, then type a hint to click it.
+**Hint mode** puts a short hint on every button, link and field that has no
+text to find. Press `Tab` to switch to it, then type a hint to click it.
 
 ![Tab switches to hint mode; typing a hint clicks its button](docs/media/hints.webp)
 

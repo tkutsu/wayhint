@@ -11,8 +11,8 @@ use crate::{action::Action, geometry::Point, pixels::Detector};
 /// Keyboard hints for everything clickable on a Wayland desktop.
 ///
 /// With no command: type text you see on the focused monitor and Enter
-/// clicks it, or press Tab for a hint on every control; then keep going
-/// until the configured close key (Esc by default).
+/// clicks it, or press Tab for a hint on every control without text;
+/// then keep going until the configured close key (Esc by default).
 #[derive(Debug, Parser)]
 #[command(version, about, long_about)]
 pub struct Cli {
