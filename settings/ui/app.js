@@ -473,7 +473,7 @@ function callout() {
   const button = settings.length ? `<button class="btn pri" data-fixall data-tip="Adds every missing line to your config files. Reopen the apps afterwards.">${verb}</button>` : '';
   return `<div class="callout">${WARN}<div><strong>${title}</strong><p>${text}</p></div>${button}</div>`;
 }
-const home = p => String(p).replace(/\/home\/[^/\s]+/g, '~');
+const home = p => String(p).replace(/(?<![^\s"'(=:])\/home\/[^/\s]+/g, '~');
 
 async function check() {
   checking = true;
