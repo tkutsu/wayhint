@@ -3,12 +3,19 @@
 [![CI](https://github.com/tkutsu/wayhint/actions/workflows/ci.yml/badge.svg)](https://github.com/tkutsu/wayhint/actions/workflows/ci.yml)
 [![License: MIT OR Apache-2.0](https://img.shields.io/badge/license-MIT%20OR%20Apache--2.0-blue.svg)](#license)
 
-Click anything on your Hyprland desktop from the keyboard. Type a word you see
-and press `Enter`, or press `Tab` for a hint on every button.
+Click anything on your Hyprland desktop from the keyboard.
 
-![Wayhint finding doc across Chromium, Dolphin and Neovim, with Calculator alongside](docs/images/text-search.png)
+![Typing "key" marks every match across Chromium, Dolphin and Neovim; Tab steps through them and Enter clicks](docs/media/find.webp)
 
-![Wayhint showing yellow keyboard hints across four apps](docs/images/keyboard-hints.png)
+## Two ways to click
+
+**Find mode** is where wayhint opens. Type a word you see, and every match
+lights up. `Enter` clicks the current one, and `Tab` steps to the next.
+
+**Hint mode** puts a short hint on every button, link and field. Press `Tab`
+to switch to it, then type a hint to click it.
+
+![Tab switches to hint mode; typing a hint clicks its button](docs/media/hints.webp)
 
 ## Install
 
@@ -17,21 +24,14 @@ cargo install --locked --git https://github.com/tkutsu/wayhint
 wayhint doctor
 ```
 
-It needs Rust 1.88 or newer. `wayhint doctor` checks the rest and says how to
-fix what fails. Then bind it in your Hyprland config:
+It needs Rust 1.88 or newer. `wayhint doctor` checks everything else and tells
+you how to fix what fails. Then bind wayhint in your Hyprland config:
 
 ```lua
 hl.bind("SUPER + W", hl.dsp.exec_cmd("wayhint"))
 ```
 
-For a frosted input box, turn on Translucent in the settings
-(`translucent = true` under `[input]`) and let Hyprland blur behind it:
-
-```lua
-hl.layer_rule({ match = { namespace = "^wayhint$" }, blur = true, blur_popups = true, ignore_alpha = 0.55 })
-```
-
-## Make apps visible
+## Make your apps visible
 
 wayhint reads the accessibility tree that screen readers use. Apps that hide
 theirs still get hints, guessed from their pixels.
@@ -44,8 +44,10 @@ theirs still get hints, guessed from their pixels.
 | Kitty | `allow_remote_control socket-only` and `listen_on unix:${XDG_RUNTIME_DIR}/kitty-{kitty_pid}.sock` in `kitty.conf` |
 
 Reopen an app after changing its setup. An `hl.env` line reaches apps that
-your bar or launcher opens only after you log in again. `wayhint doctor` says
-which open apps miss what, and `wayhint doctor --fix <setting>` adds the line.
+your bar or launcher opens only after you log in again.
+
+`wayhint doctor` lists which open apps are missing what, and
+`wayhint doctor --fix <setting>` adds the line for you.
 
 ## Keys
 
@@ -60,33 +62,57 @@ which open apps miss what, and `wayhint doctor --fix <setting>` adds the line.
 | `/` | Open settings |
 | Hold `P` | Fade wayhint to see what's under it |
 
-Type a capital anywhere before `Enter` to change the click: `R` right,
-`M` middle, `D` double, `H` hover, `G` drag (the next pick drops, `Esc`
-cancels). wayhint opens in find mode, or in hint mode with `[input]
-start = "hints"`. `wayhint --hints` shows one hint screen: one action, and
-it's gone.
+### Actions
 
-wayhint stays open after a click. It closes on `Esc`, on its shortcut again,
-after a click into a text field, or when you click with the mouse yourself
-(that needs your user in the `input` group).
+Type a capital letter anywhere before `Enter` to change the click:
+
+| Key | Action |
+|---|---|
+| `R` | Right click |
+| `M` | Middle click |
+| `D` | Double click |
+| `H` | Hover |
+| `G` | Drag: the next pick drops it, `Esc` cancels |
+
+![G picks up a file by name, and the next pick drops it into a folder](docs/media/drag.webp)
+
+### When it closes
+
+wayhint stays open after a click, so you can keep going. It closes on `Esc`,
+on its shortcut again, after a click into a text field, or when you click with
+the mouse yourself (that needs your user in the `input` group).
+
+To open in hint mode instead, set `start = "hints"` under `[input]`.
+`wayhint --hints` shows a single hint screen: one action, and it's gone.
 
 ## Settings
 
-`wayhint config --default` prints every option with an explanation. Put the
-ones you change in `~/.config/wayhint/config.toml`.
+![? lists every key, / opens the settings window](docs/media/settings.webp)
 
-Or use the settings window. It saves as you go, keeps your file's comments,
-and fixes app setup with a click. It needs WebKitGTK (`webkit2gtk-4.1`):
+The settings window saves as you go, keeps your file's comments, and fixes app
+setup with a click. It needs WebKitGTK (`webkit2gtk-4.1`):
 
 ```sh
 cargo install --locked --git https://github.com/tkutsu/wayhint wayhint-settings
 ```
 
 `wayhint settings` opens it, or brings it forward if it's already open, so it
-can have a shortcut:
+can have its own shortcut:
 
 ```lua
 hl.bind("SUPER + COMMA", hl.dsp.exec_cmd("wayhint settings"))
+```
+
+Prefer a file? `wayhint config --default` prints every option with an
+explanation. Put the ones you change in `~/.config/wayhint/config.toml`.
+
+### Frosted glass
+
+Turn on Translucent in the settings (`translucent = true` under `[input]`) and
+let Hyprland blur behind the input box:
+
+```lua
+hl.layer_rule({ match = { namespace = "^wayhint$" }, blur = true, blur_popups = true, ignore_alpha = 0.55 })
 ```
 
 ## License
