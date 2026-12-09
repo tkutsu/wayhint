@@ -26,6 +26,7 @@ use serde::{Deserialize, Serialize};
 use crate::{
     action::Action,
     desktop::ScanOptions,
+    exclude::Exclude,
     keys::{self, DEFAULT_ALPHABET, Key, KeyCode, Layout},
     pixels::Detector,
     status::Message,
@@ -50,6 +51,7 @@ struct File {
     scan: FileScan,
     words: FileWords,
     input: FileInput,
+    exclude: FileExclude,
 }
 
 impl File {
@@ -228,6 +230,32 @@ impl FilePixels {
             );
         }
         Ok(())
+    }
+}
+
+/// `[exclude]`: apps the shortcut leaves alone.
+#[derive(Debug, Default, Deserialize)]
+#[serde(default)]
+struct FileExclude {
+    apps: Vec<String>,
+    games: Option<bool>,
+}
+
+impl FileExclude {
+    fn resolve(self) -> Result<Exclude> {
+        if self
+            .apps
+            .iter()
+            .any(|name| name.trim().is_empty() || name.contains('/'))
+        {
+            bail!(
+                "[exclude] apps: use window classes or executable names, without paths or empty names"
+            );
+        }
+        Ok(Exclude {
+            apps: self.apps,
+            games: self.games.unwrap_or(Exclude::default().games),
+        })
     }
 }
 
@@ -563,6 +591,8 @@ pub struct Config {
     pub refresh: Option<Duration>,
     /// Nearby hint centers share one tag: `[scan] merge_distance_px`.
     pub merge_distance: u16,
+    /// Apps the shortcut leaves alone: `[exclude]`.
+    pub exclude: Exclude,
     /// A sentence for each key in the file this build doesn't know, which
     /// it skipped: "Skipped "settings" in [keys] (line 21): ...".
     pub skipped: Vec<String>,
@@ -1238,6 +1268,7 @@ impl Config {
         let marks = Marks::tinted(find_color, style.radius, file.words.first_character);
         let start = file.input.start;
         let input = file.input.resolve(&style)?;
+        let exclude = file.exclude.resolve()?;
         let nudge = file.pointer.nudge.unwrap_or(NUDGE);
         if nudge == 0 {
             bail!("[pointer] nudge_px = 0: an arrow press must move at least 1 px");
@@ -1283,6 +1314,7 @@ impl Config {
                 ms => Some(Duration::from_millis(ms.into())),
             },
             merge_distance: file.scan.merge_distance.unwrap_or(MERGE_DISTANCE),
+            exclude,
             skipped,
         })
     }
@@ -1441,6 +1473,21 @@ impl Config {
             out,
             "merge_distance_px = {}   # logical px between nearby hint centers; 0 keeps every hint",
             self.merge_distance
+        );
+        let _ = write!(
+            out,
+            "\n[exclude]\napps = [{}]   # window classes or executables the shortcut leaves alone\n",
+            self.exclude
+                .apps
+                .iter()
+                .map(|name| quote(name))
+                .collect::<Vec<_>>()
+                .join(", ")
+        );
+        let _ = writeln!(
+            out,
+            "games = {}   # leave Steam, Proton and Wine games and emulators alone too",
+            self.exclude.games
         );
         out
     }
