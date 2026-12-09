@@ -69,9 +69,10 @@ const TOKEN_TINT: u8 = 0x47;
 /// While a drag is held, what it went down on is left as a ghost, at this
 /// opacity when `[input] translucent`: over a compositor's blur floor
 /// (Hyprland's `ignore_alpha`, as the input box's glass), so what's behind
-/// it is blurred, not legible through it; else solid. A hint's ghost is a chip with the hand, this many times a
-/// tag's height, the hand's outline inset by this share of it on each
-/// side; a find match's is its mark, capped.
+/// it is blurred, not legible through it; else solid. It is the mark of
+/// the target or match, capped; a drag at the pointer, on nothing, leaves
+/// a chip with the hand, this many times a tag's height, the hand's
+/// outline inset by this share of it on each side.
 const GHOST: f32 = 0.56;
 const HELD_CHIP: f32 = 1.6;
 const HELD_INSET: f32 = 0.16;
@@ -118,12 +119,13 @@ pub struct Frame {
     pub aimed: bool,
 }
 
-/// Where a drag's button went down, and the line of text it went down on,
-/// for one started on a find match: its ghost is that text's capped mark.
+/// Where a drag's button went down, and the box of what it went down on:
+/// a hint's target, or a find match's first line. Its ghost is that box's
+/// capped mark, in the mode's colour.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub struct DragStart {
     pub at: Point,
-    pub text: Option<BoxRect>,
+    pub target: Option<BoxRect>,
 }
 
 impl Frame {
@@ -1037,7 +1039,7 @@ impl Painter {
             self.paint_start(pixmap, letter, scaled);
         }
         let ghost = self.ghost();
-        let held = ghost.and_then(|(start, ..)| start.text);
+        let held = ghost.and_then(|(start, ..)| start.target);
         let mut cap = if self.hand(frame) { self.cap } else { 0.0 };
         for highlight in frame.highlights.iter().filter(|h| Some(h.rect) != held) {
             let (mark, grow, capped) = if highlight.current {
@@ -1053,10 +1055,10 @@ impl Painter {
         let Some((start, lifted)) = ghost else {
             return;
         };
-        match start.text {
-            Some(text) => {
-                let mark = self.marks.current;
-                if let Some(rect) = padded(text, mark.padding) {
+        match start.target {
+            Some(target) => {
+                let mark = self.held_mark(frame.status.mode);
+                if let Some(rect) = padded(target, mark.padding) {
                     self.paint_line(pixmap, rect, &mark, 1.0, Some(lifted), scaled);
                 }
             }
@@ -1064,8 +1066,21 @@ impl Painter {
         }
     }
 
-    /// The ghost of a hint a drag went down on: a chip in the mode's colour
-    /// with the hand, centred where it went down, as it has `lifted`: grown
+    /// The mark a held drag's ghost takes: the current match's, in the
+    /// mode's colour, so a hint's target is tinted as its tags are.
+    fn held_mark(&self, mode: Option<Mode>) -> Mark {
+        match mode {
+            Some(Mode::Tags) => {
+                let radius = self.marks.current.radius;
+                Marks::tinted(self.accent(mode), radius, StartMark::Off).current
+            }
+            _ => self.marks.current,
+        }
+    }
+
+    /// The ghost of a drag that went down at the pointer, on no target: a
+    /// chip in the mode's colour with the hand, centred where it went down,
+    /// as it has `lifted`: grown
     /// from a tag's height to [`HELD_CHIP`] times that, and faded.
     fn paint_held_chip(&self, pixmap: &mut Pixmap, frame: &Frame, at: Point, lifted: Lifted) {
         let (x, y) = centre(at);
@@ -2476,7 +2491,7 @@ mod tests {
         let tag = (painter.tags.line_height + 2.0 * painter.tags.style.padding[0]).ceil();
         let on_hint = DragStart {
             at: from,
-            text: None,
+            target: None,
         };
         let picked = Lifted {
             grown: 0.0,
@@ -2524,7 +2539,7 @@ mod tests {
         // standing in for it, while the current match elsewhere is capped.
         let on_text = DragStart {
             at: from,
-            text: Some(small),
+            target: Some(small),
         };
         painter.start = Some((on_text, Lifted::REST));
         let pixmap = draw(&mut painter, held.clone());
@@ -2538,6 +2553,36 @@ mod tests {
         let pixmap = draw_at(&mut painter, big, held.clone());
         let grown = tall.left() - edge(&pixmap, big).unwrap();
         assert!((grown - cap(tall.height())).abs() <= 1.5, "{grown}");
+
+        // Started on a hint: its target gets the same capped mark, in the
+        // hint colour, the cap outside its left edge.
+        painter.set_translucent(false);
+        let button = BoxRect::new(250, 220, 80, 20);
+        let on_target = DragStart {
+            at: button.center(),
+            target: Some(button),
+        };
+        painter.start = Some((on_target, Lifted::REST));
+        let pixmap = draw(&mut painter, hinted.clone());
+        let marked = padded(button, painter.marks.current.padding).unwrap();
+        let beside = BoxRect::new(button.x - 40, button.y - 4, 40, button.h + 8);
+        let [left, top, _, bottom] = within(&pixmap, beside, &|p| p == hint);
+        assert!(
+            (marked.left() - left as f32 - cap(marked.height())).abs() <= 1.5,
+            "{left} {marked:?}"
+        );
+        assert!(
+            (bottom as f32 - marked.bottom()).abs() <= 1.5,
+            "{top} {bottom}"
+        );
+        let tint = pixmap
+            .pixel(button.center().x as u32, button.center().y as u32)
+            .unwrap();
+        assert!(
+            (0x70..=0x90).contains(&tint.alpha()) && tint.red() > tint.blue(),
+            "tinted in the hint colour: {tint:?}"
+        );
+        painter.set_translucent(true);
 
         painter.drag_hand = false;
         let pixmap = draw(&mut painter, held);
@@ -3893,7 +3938,7 @@ mod tests {
             };
             let held = DragStart {
                 at: from,
-                text: None,
+                target: None,
             };
             panels.push((frame, (held, lifted), 1.0));
         }
@@ -3914,7 +3959,7 @@ mod tests {
             };
             let held = DragStart {
                 at: from,
-                text: Some(words[0]),
+                target: Some(words[0]),
             };
             panels.push((frame, (held, Lifted::REST), cap));
         }

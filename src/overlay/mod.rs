@@ -767,7 +767,7 @@ impl Overlay {
         let shift = Point::new(-origin.x, -origin.y);
         let local = DragStart {
             at: start.at.offset(shift),
-            text: start.text.map(|rect| rect.offset(shift)),
+            target: start.target.map(|rect| rect.offset(shift)),
         };
         Some((local, lifted))
     }

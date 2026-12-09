@@ -1305,7 +1305,7 @@ mod tests {
         assert!(!now.draw(&config).aimed, "no drag held");
         now.anchor = Some(DragStart {
             at: Point::new(10, 10),
-            text: None,
+            target: None,
         });
         now.aimed = false;
         assert!(!now.draw(&config).aimed, "Enter drops on the match");

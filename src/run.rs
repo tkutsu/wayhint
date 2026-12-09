@@ -130,15 +130,16 @@ struct Command {
 struct Held {
     at: Point,
     back: Option<Point>,
-    /// The match's first line, for a drag started on a find match.
-    text: Option<Rect>,
+    /// What it went down on: a hint's target, a find match's first line.
+    /// `None` at the pointer, with nothing typed.
+    target: Option<Rect>,
 }
 
 impl Held {
     fn start(self) -> DragStart {
         DragStart {
             at: self.at,
-            text: self.text,
+            target: self.target,
         }
     }
 }
@@ -459,14 +460,8 @@ impl Session {
             return Ok(Done::Refused);
         }
         let at = aimed.then(desktop::cursor).transpose()?;
-        // A drag that goes down on the match holds its text: once the
-        // arrows aim, the hand caps it there.
-        let starts = act.action == Action::Drag && self.held.is_none() && !aimed;
         let command = Command { object: None, act };
         let done = self.command(config, snapshot, &target, command, at);
-        if starts && let Some(held) = &mut self.held {
-            held.text = Some(target.visible);
-        }
         self.last = None;
         done
     }
@@ -504,8 +499,14 @@ impl Session {
             Verdict::Click { editable } => {
                 let restore = config.restore_on_action;
                 let Act { action, mods } = command.act;
+                // A drag that goes down on the target holds its box: its
+                // ghost stays there while the button is down.
+                let starts = action == Action::Drag && self.held.is_none() && at.is_none();
                 let at = at.unwrap_or(target.hit);
                 self.act(action, mods, at, restore)?;
+                if starts && let Some(held) = &mut self.held {
+                    held.target = Some(target.visible);
+                }
                 // A click on a text field ends the run, so typing goes to
                 // it: one its app says is editable, or a text body or a
                 // terminal's cursor found in pixels, which the recheck
@@ -598,7 +599,7 @@ impl Session {
             self.held = Some(Held {
                 at,
                 back,
-                text: None,
+                target: None,
             });
             return Ok(());
         }
