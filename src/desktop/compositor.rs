@@ -128,8 +128,8 @@ impl Compositor {
         match found {
             Some(compositor) => Ok(*compositor),
             None => bail!(
-                "neither HYPRLAND_INSTANCE_SIGNATURE nor SWAYSOCK is set: wayhint runs on \
-                 Hyprland or Sway, so run it from inside one of their sessions"
+                "HYPRLAND_INSTANCE_SIGNATURE is unset: wayhint runs on Hyprland, so run it \
+                 from inside a Hyprland session"
             ),
         }
     }
