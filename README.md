@@ -72,6 +72,7 @@ Type a capital letter anywhere before `Enter` to change the click:
 | `R` | Right click |
 | `M` | Middle click |
 | `D` | Double click |
+| `T` | Triple click |
 | `H` | Hover |
 | `G` | Drag: the next pick drops it, `Esc` cancels |
 

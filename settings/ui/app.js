@@ -30,6 +30,7 @@ const VERBS = [
   ['right', 'Right click', 'right', 'R', ''],
   ['middle', 'Middle click', 'middle', 'M', ''],
   ['double', 'Double click', 'double', 'D', ''],
+  ['triple', 'Triple click', 'triple', 'T', 'Usually selects a whole line or paragraph.'],
   ['hover', 'Hover', 'hover', 'H', 'Moves the pointer there without clicking.'],
   ['back', 'Back', 'back', 'B', 'Sends the mouse’s Back button there.'],
   ['forward', 'Forward', 'fwd', 'F', 'Sends the mouse’s Forward button there.'],
@@ -62,7 +63,7 @@ const SECTIONS = [
 {id: 'keys', name: 'Keys', tile: '#8e8e93', gap: 1, desc: 'The letters hints are made of, and a key for each action.', groups: [
   {title: 'Hint letters', rows: [
     {k: 'keys.alphabet', label: 'Alphabet', t: 'text', mono: 1, wide: 1, scale: 1, d: 'fjdkslaghrueiwoqptyvmcxzbn'},
-    {k: 'keys.default_action', label: 'Default action', t: 'sel', d: 'left', o: [['left', 'Left click'], ['right', 'Right click'], ['middle', 'Middle click'], ['double', 'Double click'], ['hover', 'Hover']],
+    {k: 'keys.default_action', label: 'Default action', t: 'sel', d: 'left', o: [['left', 'Left click'], ['right', 'Right click'], ['middle', 'Middle click'], ['double', 'Double click'], ['triple', 'Triple click'], ['hover', 'Hover']],
      sub: 'What a hint does when you type it without an action key first.'}]},
   {title: 'Actions', note: 'Press an action’s key, then type a hint. To change a key, click it and press the new one; Backspace turns it off. Capital letters mean hold Shift: R is Shift+R.',
    rows: VERBS.map(([n, label, , d, sub]) => ({k: 'keys.' + n, label, t: 'cap', d, sub, nullable: n !== 'close'}))}]},

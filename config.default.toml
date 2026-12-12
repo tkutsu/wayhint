@@ -15,6 +15,7 @@
 # right = "R"  # Right-click shortcut. Default: "R".
 # middle = "M"  # Middle-click shortcut. Default: "M".
 # double = "D"  # Double-click shortcut. Default: "D".
+# triple = "T"  # Triple-click shortcut, usually selects a line or paragraph. Default: "T".
 # hover = "H"  # Move to a target without clicking. Default: "H".
 # back = "B"  # Mouse back-button shortcut. Default: "B".
 # forward = "F"  # Mouse forward-button shortcut. Default: "F".

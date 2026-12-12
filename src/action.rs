@@ -18,6 +18,8 @@ pub enum Action {
     Middle,
     /// Two left clicks, close enough together to count as one double click.
     Double,
+    /// Three left clicks: most text selects its line or paragraph.
+    Triple,
     /// Move there and stay, for tooltips and hover menus. Never clicks.
     Hover,
     /// The mouse's back button (`BTN_SIDE`): a browser goes back.
@@ -37,11 +39,12 @@ pub enum Action {
 
 impl Action {
     /// Every action, in the order `wayhint config` prints them.
-    pub const ALL: [Self; 10] = [
+    pub const ALL: [Self; 11] = [
         Self::Left,
         Self::Right,
         Self::Middle,
         Self::Double,
+        Self::Triple,
         Self::Hover,
         Self::Back,
         Self::Forward,
@@ -57,6 +60,7 @@ impl Action {
             Self::Right => "right",
             Self::Middle => "middle",
             Self::Double => "double",
+            Self::Triple => "triple",
             Self::Hover => "hover",
             Self::Back => "back",
             Self::Forward => "forward",
@@ -74,6 +78,7 @@ impl Action {
             Self::Right => "right click",
             Self::Middle => "middle click",
             Self::Double => "double click",
+            Self::Triple => "triple click",
             Self::Hover => "move there and stay, for tooltips",
             Self::Back => "the mouse's back button",
             Self::Forward => "the mouse's forward button",
@@ -97,6 +102,7 @@ impl Action {
             Self::Right => "Right click",
             Self::Middle => "Middle click",
             Self::Double => "Double click",
+            Self::Triple => "Triple click",
             Self::Hover => "Hover",
             Self::Back => "Back",
             Self::Forward => "Forward",

@@ -377,6 +377,7 @@ struct FileKeys {
     right: Option<Binding>,
     middle: Option<Binding>,
     double: Option<Binding>,
+    triple: Option<Binding>,
     hover: Option<Binding>,
     back: Option<Binding>,
     forward: Option<Binding>,
@@ -423,6 +424,7 @@ impl FileKeys {
             Action::Right => &self.right,
             Action::Middle => &self.middle,
             Action::Double => &self.double,
+            Action::Triple => &self.triple,
             Action::Hover => &self.hover,
             Action::Back => &self.back,
             Action::Forward => &self.forward,
@@ -496,11 +498,12 @@ impl StartMode {
 
 /// Default shortcuts by position on the first layout. Capitals leave
 /// their lowercase letters available for hints and text.
-const DEFAULT_VERBS: [(Action, Option<KeyCode>, bool); 10] = [
+const DEFAULT_VERBS: [(Action, Option<KeyCode>, bool); 11] = [
     (Action::Left, None, false),
     (Action::Right, Some(KeyCode::from_evdev(19)), true),
     (Action::Middle, Some(KeyCode::from_evdev(50)), true),
     (Action::Double, Some(KeyCode::from_evdev(32)), true),
+    (Action::Triple, Some(KeyCode::from_evdev(20)), true),
     (Action::Hover, Some(KeyCode::from_evdev(35)), true),
     (Action::Back, Some(KeyCode::from_evdev(48)), true),
     (Action::Forward, Some(KeyCode::from_evdev(33)), true),
@@ -2461,6 +2464,7 @@ mod tests {
         assert_eq!(verbs.action_of(key(35, true)), Some(Action::Hover), "H");
         assert_eq!(verbs.action_of(key(34, true)), Some(Action::Drag), "G");
         assert_eq!(verbs.action_of(key(32, true)), Some(Action::Double), "D");
+        assert_eq!(verbs.action_of(key(20, true)), Some(Action::Triple), "T");
         assert_eq!(config.scroll, 2);
         let mine = Config::parse(
             "[keys]\nscroll_up = \"PgUp\"\nscroll_down = \"pagedown\"\ndrag = \"_\"\n[pointer]\nscroll_steps = 3",

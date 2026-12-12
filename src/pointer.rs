@@ -44,7 +44,7 @@ const BTN_SIDE: u32 = 0x113;
 const BTN_EXTRA: u32 = 0x114;
 /// Pauses that let apps see the pointer arrive and the press as a click,
 /// measured in the phase 1 spike (81 ms from pick to restored cursor). The
-/// gap between a double click's two clicks is also `PRESS`: far inside the
+/// gap between a double or triple click's clicks is also `PRESS`: far inside the
 /// 400 ms GTK and Qt allow by default.
 const ARRIVE: Duration = Duration::from_millis(30);
 const PRESS: Duration = Duration::from_millis(20);
@@ -63,6 +63,7 @@ const fn presses(action: Action) -> (u32, u32) {
     match action {
         Action::Left | Action::Drag => (BTN_LEFT, 1),
         Action::Double => (BTN_LEFT, 2),
+        Action::Triple => (BTN_LEFT, 3),
         Action::Right => (BTN_RIGHT, 1),
         Action::Middle => (BTN_MIDDLE, 1),
         Action::Back => (BTN_SIDE, 1),
