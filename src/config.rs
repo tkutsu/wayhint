@@ -879,6 +879,7 @@ impl Verbs {
     /// Hint mode's legend (see [`Self::legend_with`]): a hint picks, or a
     /// hint and Enter without `auto_accept`. The all key says what it
     /// would do: show the hints `skipping` leaves out, or hide them.
+    /// Tab switches to find mode.
     pub fn legend(&self, auto_accept: bool, skipping: bool) -> Message {
         let pick = hint_pick(auto_accept);
         let all = if skipping {
@@ -886,7 +887,10 @@ impl Verbs {
         } else {
             "Show fewer hints"
         };
-        let mut moves = vec![(Icon::Move, "arrows".into(), "Move the pointer")];
+        let mut moves = vec![
+            (Icon::Next, "Tab".into(), "Find mode"),
+            (Icon::Move, "arrows".into(), "Move the pointer"),
+        ];
         if let Some((_, label)) = &self.all {
             moves.push((Icon::All, keycap(label), all));
         }
@@ -897,7 +901,7 @@ impl Verbs {
     /// between matches; Tab with nothing typed switches mode.
     pub fn text_legend(&self) -> Message {
         let moves = vec![
-            (Icon::Next, "Tab".into(), "Next match / mode"),
+            (Icon::Next, "Tab".into(), "Next match / hint mode"),
             (Icon::Move, "arrows".into(), "Next match / move pointer"),
         ];
         self.legend_with("text Enter", &self.with_lines(moves))
