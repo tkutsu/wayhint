@@ -894,10 +894,10 @@ impl Verbs {
     }
 
     /// Find mode's: text and Enter pick, and Tab and the arrows go
-    /// between matches.
+    /// between matches; Tab with nothing typed switches mode.
     pub fn text_legend(&self) -> Message {
         let moves = vec![
-            (Icon::Next, "Tab".into(), "Next match"),
+            (Icon::Next, "Tab".into(), "Next match / mode"),
             (Icon::Move, "arrows".into(), "Next match / move pointer"),
         ];
         self.legend_with("text Enter", &self.with_lines(moves))
