@@ -316,27 +316,25 @@ impl Session {
                 &mut pick::keep_drawn(&mut self.overlay, Some(idle)),
             )?;
 
-            // `take` hands `--verb` to the first pick only, so later
+            // `--verb` goes to the first pick only, so later
             // rounds start with the default action again; the mode is
             // every round's. `snapshot` is what the pick ends
             // in: the last scan, or a block opened in it.
             let mut snapshot = scans.latest.clone();
             // Tab flips the mode on the same scan, and the mode stays
-            // for the rounds after.
+            // for the rounds after, as does the all key's flip.
             let picked = loop {
-                let first = Start {
-                    verb: start.verb.take(),
-                    text: start.text,
-                    anchor: self.held.map(Held::start),
-                };
-                match pick::pick(
+                start.anchor = self.held.map(Held::start);
+                let picked = pick::pick(
                     &mut self.overlay,
                     config,
                     &mut snapshot,
-                    first,
+                    &mut start,
                     &mut Hand::new(&mut self.pointer, &self.screens, &mut self.home),
                     &mut scans,
-                )? {
+                )?;
+                start.verb = None;
+                match picked {
                     Pick::Switch { verb } => {
                         start.text = !start.text;
                         start.verb = verb;

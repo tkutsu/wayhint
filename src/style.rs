@@ -436,6 +436,8 @@ pub enum Icon {
     /// Tab, to the next match.
     Next,
     Peek,
+    /// The all key: hints on controls with text.
+    All,
     Settings,
     Close,
     /// A held drag's hand on the hints and the current match: lighter

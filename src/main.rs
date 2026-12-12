@@ -110,7 +110,7 @@ fn dispatch(cli: &Cli) -> Result<()> {
             let mut start = pick::Start {
                 verb: cli.verb,
                 text: !cli.hints && config.start == StartMode::Find,
-                anchor: None,
+                ..pick::Start::default()
             };
             // A run reopens when the settings change, reading them again,
             // its input box already up. Skipped keys are said again only
@@ -131,9 +131,8 @@ fn dispatch(cli: &Cli) -> Result<()> {
                         reopened = true;
                         config = load()?;
                         start = pick::Start {
-                            verb: None,
                             text,
-                            anchor: None,
+                            ..pick::Start::default()
                         };
                     }
                 }
@@ -253,7 +252,7 @@ fn overlay_from(config: &Config, path: &Path) -> Result<()> {
         &mut overlay,
         config,
         &mut snapshot,
-        pick::Start::default(),
+        &mut pick::Start::default(),
         &mut Saved,
         &mut Saved,
     )? {

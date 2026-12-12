@@ -2,7 +2,10 @@
 //! the user leaves. The glue between `overlay` (pixels and keys) and
 //! `selection` (what the keys mean), so neither has to know the other.
 
-use std::time::{Duration, Instant};
+use std::{
+    cell::Cell,
+    time::{Duration, Instant},
+};
 
 use anyhow::{Result, bail};
 
@@ -88,13 +91,22 @@ enum Refresh {
 }
 
 /// How a pick starts: with a verb armed (`--verb`), in text mode or hint
-/// mode, and where a drag's button went down while it's held, so
-/// the pick is its drop.
+/// mode, where a drag's button went down while it's held, so the pick is
+/// its drop, and whether the all key flipped `[hints] skip_findable`. The
+/// pick keeps that flip here, so it lasts the run's later picks.
 #[derive(Debug, Clone, Copy, Default)]
 pub struct Start {
     pub verb: Option<Action>,
     pub text: bool,
     pub anchor: Option<DragStart>,
+    pub all_flipped: bool,
+}
+
+impl Start {
+    /// Whether hint mode leaves out the targets find mode reaches.
+    const fn skips_findable(&self, config: &Config) -> bool {
+        config.hint_skip_findable != self.all_flipped
+    }
 }
 
 /// What the screen holds while a pick runs: the targets, and whether a
@@ -102,6 +114,9 @@ pub struct Start {
 struct Scene<'a> {
     targets: &'a [Target],
     holding: bool,
+    /// Whether the targets find mode reaches are left out: the help
+    /// legend says what the all key would do.
+    skipping: bool,
 }
 
 /// What the drawing thread is asked to do while a scan runs on another.
@@ -239,6 +254,11 @@ pub fn after_scroll(config: &Config) -> Instant {
 /// While a drag keeps a button down (`start.anchor`), whatever is picked
 /// is where it drops, a verb shakes the box, and the close key cancels.
 ///
+/// The all key shows the targets `[hints] skip_findable` leaves out, or
+/// hides them again, at once: from the last whole scan, kept for that,
+/// with letters kept as a refresh keeps them. `start` keeps the flip for
+/// the run's later picks.
+///
 /// The input box says [`NO_HINTS`](crate::status::NO_HINTS) while nothing
 /// has a hint, marks a letter no tag goes on with until the next meaningful
 /// input, and every key shows beside it while the help key has it up (see
@@ -248,16 +268,15 @@ pub fn pick(
     overlay: &mut Overlay,
     config: &Config,
     shown: &mut Snapshot,
-    start: Start,
+    start: &mut Start,
     mouse: &mut dyn Mouse,
     source: &mut dyn Source,
 ) -> Result<Pick> {
-    if config.hint_skip_findable && !start.text {
-        shown.drop_findable();
-    }
     let held = start.anchor.map(|anchor| anchor.at);
-    drop_held(shown, held);
-    shown.merge_nearby(config.merge_distance);
+    // Everything scanned, the hints `skip` leaves out too, for the all key.
+    let mut whole = shown.clone();
+    let skip = Cell::new(start.skips_findable(config));
+    *shown = hinted(whole.clone(), skip.get() && !start.text, held, config);
     overlay.set_layout(shown);
     overlay.set_scroll_keys(config.verbs.scroll_keys());
     overlay.set_drag_hand(config.drag_hand);
@@ -280,6 +299,7 @@ pub fn pick(
         let scene = Scene {
             targets: &shown.targets,
             holding: start.anchor.is_some(),
+            skipping: skip.get(),
         };
         Frame {
             aimed,
@@ -323,18 +343,13 @@ pub fn pick(
             due = None;
             // The spinner only while a scroll has the tags hidden.
             let slow = scrolled.then(|| tags(&selector, shown, &said, aimed).bare());
-            let refresh = rescan(
-                config,
-                shown,
-                held,
-                &mut selector,
-                source,
-                &mut keep_drawn(overlay, slow),
-            )?;
             // A source that can't change has nothing to scroll.
-            let Some(refresh) = refresh else {
+            let Some(fresh) = source.rescan(&mut keep_drawn(overlay, slow))? else {
                 continue;
             };
+            whole = fresh;
+            let fresh = hinted(whole.clone(), skip.get(), held, config);
+            let refresh = retag(config, shown, fresh, &mut selector);
             let hidden = std::mem::take(&mut scrolled);
             if refresh != Refresh::Unchanged || hidden {
                 overlay.set_layout(shown);
@@ -395,6 +410,20 @@ pub fn pick(
         if config.verbs.is_settings(key) {
             return Ok(Pick::Settings);
         }
+        if config.verbs.is_all(key) {
+            skip.set(!skip.get());
+            start.all_flipped = !start.all_flipped;
+            let fresh = hinted(whole.clone(), skip.get(), held, config);
+            let refresh = retag(config, shown, fresh, &mut selector);
+            overlay.set_layout(shown);
+            let frame = tags(&selector, shown, &said, aimed);
+            if refresh == Refresh::Retag {
+                overlay.show(&frame)?;
+            } else {
+                overlay.update(&frame)?;
+            }
+            continue;
+        }
         if !config.verbs.is_close(key)
             && let Some(by) = arrow(key.code, config)
         {
@@ -405,11 +434,13 @@ pub fn pick(
             }
             continue;
         }
-        // Tab with no letter typed: find mode, the verb going along.
+        // Tab with no letter typed: find mode, the verb going along, on
+        // everything scanned, as a run that starts there has it.
         if key.code == KeyCode::TAB
             && selector.typed().is_empty()
             && config.verbs.action_of(key).is_none()
         {
+            *shown = whole;
             return Ok(Pick::Switch {
                 verb: selector.armed(),
             });
@@ -474,6 +505,8 @@ pub fn pick(
                 if !open(shown, index, &*source, config) {
                     continue;
                 }
+                // The lines are pixels: the all key has nothing to add.
+                whole = shown.clone();
                 selector.reopen(shown.targets.len(), config.alphabet.len());
                 due = None;
                 // The lines have new labels: discard taps queued for the
@@ -525,27 +558,28 @@ fn drop_held(shown: &mut Snapshot, at: Option<Point>) {
     }
 }
 
-/// Brings `shown` up to date with a fresh scan from `source`: a target
-/// found again keeps its tag, and what was typed for it stays typed (see
-/// `selection::relabel`), but what a held drag went down on stays without
-/// one. Says whether tags need drawing or new input; `None` if targets
-/// never change (a saved snapshot).
-fn rescan(
+/// What hint mode shows of `scan`: without the targets find mode reaches
+/// if `skip` (`[hints] skip_findable`, or the all key), without what a
+/// held drag went down `held` on, and near ones merged.
+fn hinted(mut scan: Snapshot, skip: bool, held: Option<Point>, config: &Config) -> Snapshot {
+    if skip {
+        scan.drop_findable();
+    }
+    drop_held(&mut scan, held);
+    scan.merge_nearby(config.merge_distance);
+    scan
+}
+
+/// Brings `shown` up to date with `fresh` (a rescan, or the all key's
+/// flip): a target found again keeps its tag, and what was typed for it
+/// stays typed (see `selection::relabel`). Says whether tags need drawing
+/// or new input.
+fn retag(
     config: &Config,
     shown: &mut Snapshot,
-    held: Option<Point>,
+    fresh: Snapshot,
     selector: &mut Selector,
-    source: &mut dyn Source,
-    busy: &mut Waiting<'_>,
-) -> Result<Option<Refresh>> {
-    let Some(mut fresh) = source.rescan(busy)? else {
-        return Ok(None);
-    };
-    if config.hint_skip_findable {
-        fresh.drop_findable();
-    }
-    drop_held(&mut fresh, held);
-    fresh.merge_nearby(config.merge_distance);
+) -> Refresh {
     let changed = fresh.obstacles != shown.obstacles || fresh.targets != shown.targets;
     let survivors = fresh.survivors(shown);
     let misleads = selector.relabel(&survivors, config.alphabet.len());
@@ -557,13 +591,13 @@ fn rescan(
     // replacement window with identical pixel boxes.
     let replaced = fresh.replaced(shown, &survivors);
     *shown = fresh;
-    Ok(Some(if misleads || replaced {
+    if misleads || replaced {
         Refresh::Retag
     } else if changed {
         Refresh::Redraw
     } else {
         Refresh::Unchanged
-    }))
+    }
 }
 
 /// What a key means, an arrow aside: a built-in key, else a verb or
@@ -634,7 +668,7 @@ fn frame(selector: &Selector, config: &Config, scene: &Scene, said: &Said) -> Fr
         Said::Help if scene.holding => {
             Some(config.verbs.drag_legend(false, config.hint_auto_accept))
         }
-        Said::Help => Some(config.verbs.legend(config.hint_auto_accept)),
+        Said::Help => Some(config.verbs.legend(config.hint_auto_accept, scene.skipping)),
         Said::Missed(message) => Some(Message::new(Notice::NoMatch, message.clone())),
         Said::Nothing => None,
     };
@@ -757,37 +791,6 @@ pub fn moved(at: Point, by: Point, screens: &[Rect]) -> Point {
 mod tests {
     use super::*;
 
-    /// Nothing to draw while a test scans.
-    fn waiting(_: Busy) -> Option<Instant> {
-        None
-    }
-
-    impl Source for Snapshot {
-        fn rescan(&mut self, _: &mut Waiting<'_>) -> Result<Option<Snapshot>> {
-            Ok(Some(self.clone()))
-        }
-
-        fn keep(&self, _: &mut Snapshot) {
-            unreachable!("refresh tests do not open blocks")
-        }
-
-        fn read_text(&mut self, _: &Snapshot) -> Vec<Text> {
-            unreachable!("refresh tests do not enter text mode")
-        }
-
-        fn locate(&mut self, _: &Snapshot, _: &[Text], _: &[Span]) -> Vec<Located> {
-            unreachable!("refresh tests do not locate text")
-        }
-
-        fn shows(&self, _: &Snapshot, _: usize, _: Point) -> bool {
-            unreachable!("refresh tests do not locate text")
-        }
-
-        fn scroll_target(&mut self) -> Result<Option<Point>> {
-            unreachable!("refresh tests do not scroll")
-        }
-    }
-
     fn refresh_scene() -> (Config, Snapshot, Selector) {
         let config = Config::parse(
             "[keys]\nalphabet = \"ab\"\ndefault_action = \"left\"",
@@ -834,9 +837,48 @@ mod tests {
         config: &Config,
         shown: &mut Snapshot,
         selector: &mut Selector,
-        fresh: &mut Snapshot,
-    ) -> Option<Refresh> {
-        rescan(config, shown, None, selector, fresh, &mut waiting).unwrap()
+        fresh: &Snapshot,
+    ) -> Refresh {
+        let fresh = hinted(fresh.clone(), false, None, config);
+        retag(config, shown, fresh, selector)
+    }
+
+    #[test]
+    fn the_all_key_shows_and_hides_findable_hints_keeping_the_others_letters() {
+        let (_, whole, _) = refresh_scene();
+        let config = Config::parse(
+            "[keys]\nalphabet = \"asdf\"",
+            &crate::keys::Layout::named("us", ""),
+        )
+        .unwrap();
+        let mut whole = whole;
+        // The middle control's label is text find mode reaches.
+        let middle = whole.targets[1].object.clone().unwrap();
+        whole.texts = vec![crate::snapshot::TextSource {
+            object: middle.clone(),
+            window: 0,
+            role: "push button".into(),
+            editable: false,
+            named: true,
+            area: Rect::new(0, 0, 800, 600),
+            clips: Vec::new(),
+            owner: Some(middle.clone()),
+            button: None,
+            menu: None,
+        }];
+        let mut shown = hinted(whole.clone(), true, None, &config);
+        assert_eq!(shown.targets.len(), 2);
+        let mut selector = Selector::new(2, config.alphabet.len(), Action::Left);
+        let skipped = selector.labels().to_vec();
+        let all = hinted(whole.clone(), false, None, &config);
+        retag(&config, &mut shown, all, &mut selector);
+        assert_eq!(shown.targets.len(), 3);
+        assert_eq!(shown.targets[1].object.as_ref(), Some(&middle));
+        let labels = selector.labels();
+        assert_eq!([&labels[0], &labels[2]], [&skipped[0], &skipped[1]]);
+        let fewer = hinted(whole, true, None, &config);
+        retag(&config, &mut shown, fewer, &mut selector);
+        assert_eq!(selector.labels(), skipped);
     }
 
     #[test]
@@ -859,8 +901,8 @@ mod tests {
         fresh.targets[1].visible.x += 1;
         fresh.targets[1].hit.x += 1;
         assert_eq!(
-            refreshed(&config, &mut shown, &mut selector, &mut fresh),
-            Some(Refresh::Redraw),
+            refreshed(&config, &mut shown, &mut selector, &fresh),
+            Refresh::Redraw,
             "a redraw must keep queued keys and presses awaiting release"
         );
         assert_eq!(selector.press(Input::Letter(0, Mods::NONE)), Step::Typing);
@@ -871,16 +913,8 @@ mod tests {
     fn a_refresh_during_a_drag_keeps_the_grabbed_hint_off() {
         let (config, mut shown, mut selector) = refresh_scene();
         let held = shown.targets[1].hit;
-        let mut fresh = shown.clone();
-        let refresh = rescan(
-            &config,
-            &mut shown,
-            Some(held),
-            &mut selector,
-            &mut fresh,
-            &mut waiting,
-        );
-        assert!(refresh.unwrap().is_some());
+        let fresh = hinted(shown.clone(), false, Some(held), &config);
+        retag(&config, &mut shown, fresh, &mut selector);
         assert_eq!(shown.targets.len(), 2);
         assert!(shown.targets.iter().all(|t| t.hit != held));
     }
@@ -892,13 +926,13 @@ mod tests {
         let mut fresh = shown.clone();
         fresh.obstacles.push(Rect::new(200, 200, 20, 20));
         assert_eq!(
-            refreshed(&config, &mut shown, &mut selector, &mut fresh),
-            Some(Refresh::Redraw)
+            refreshed(&config, &mut shown, &mut selector, &fresh),
+            Refresh::Redraw
         );
         fresh.targets.reverse();
         assert_eq!(
-            refreshed(&config, &mut shown, &mut selector, &mut fresh),
-            Some(Refresh::Redraw)
+            refreshed(&config, &mut shown, &mut selector, &fresh),
+            Refresh::Redraw
         );
         assert_eq!(selector.typed(), [0]);
         assert!(matches!(
@@ -906,8 +940,8 @@ mod tests {
             Step::Picked { index: 1, .. }
         ));
         assert_eq!(
-            refreshed(&config, &mut shown, &mut selector, &mut fresh),
-            Some(Refresh::Unchanged)
+            refreshed(&config, &mut shown, &mut selector, &fresh),
+            Refresh::Unchanged
         );
     }
 
@@ -930,8 +964,8 @@ mod tests {
         late.object.as_mut().unwrap().path = "/late".into();
         fresh.targets.push(late);
         assert_eq!(
-            refreshed(&config, &mut shown, &mut selector, &mut fresh),
-            Some(Refresh::Redraw),
+            refreshed(&config, &mut shown, &mut selector, &fresh),
+            Refresh::Redraw,
             "a gate reset here drops every key pressed during the scan"
         );
     }
@@ -943,8 +977,8 @@ mod tests {
             let mut fresh = shown.clone();
             change(&mut fresh);
             assert_eq!(
-                refreshed(&config, &mut shown, &mut selector, &mut fresh),
-                Some(Refresh::Retag)
+                refreshed(&config, &mut shown, &mut selector, &fresh),
+                Refresh::Retag
             );
         };
         check(|s| s.targets[1].name = "Replacement action".into());
@@ -971,13 +1005,13 @@ mod tests {
             target.hit = target.hit.offset(by);
         }
         assert_eq!(
-            refreshed(&config, &mut shown, &mut selector, &mut fresh),
-            Some(Refresh::Redraw)
+            refreshed(&config, &mut shown, &mut selector, &fresh),
+            Refresh::Redraw
         );
         fresh.windows[0].window.address = "0x2".into();
         assert_eq!(
-            refreshed(&config, &mut shown, &mut selector, &mut fresh),
-            Some(Refresh::Retag)
+            refreshed(&config, &mut shown, &mut selector, &fresh),
+            Refresh::Retag
         );
     }
 
@@ -1157,6 +1191,7 @@ mod tests {
         let scene = Scene {
             targets: &targets,
             holding: false,
+            skipping: true,
         };
         let selector = Selector::new(2, 2, Action::Left);
         let tags = |extra: &str| {
@@ -1188,6 +1223,7 @@ mod tests {
         let scene = Scene {
             targets: &targets,
             holding: false,
+            skipping: true,
         };
         let mut selector = Selector::new(targets.len(), config.alphabet.len(), Action::Left);
         let first = frame(&selector, &config, &scene, &Said::Nothing);
@@ -1227,6 +1263,7 @@ mod tests {
         let scene = Scene {
             targets: &targets,
             holding: false,
+            skipping: true,
         };
         let selector = Selector::new(targets.len(), config.alphabet.len(), Action::Left);
         let frame = frame(&selector, &config, &scene, &Said::Nothing);
@@ -1286,6 +1323,7 @@ mod tests {
         let scene = |holding| Scene {
             targets: &targets,
             holding,
+            skipping: true,
         };
         let shown = |extra: &str, holding| {
             let config = Config::parse(
@@ -1332,6 +1370,7 @@ mod tests {
         let scene = Scene {
             targets: &targets,
             holding: false,
+            skipping: true,
         };
         let frame = frame(&selector, &config, &scene, &Said::Nothing);
         assert_eq!(frame.tags.len(), 1);
@@ -1347,6 +1386,7 @@ mod tests {
         let scene = |targets| Scene {
             targets,
             holding: false,
+            skipping: true,
         };
         let status = |targets, said: &Said| frame(&selector, &config, &scene(targets), said).status;
         let info = |targets, said: &Said| status(targets, said).info;

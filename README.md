@@ -61,6 +61,7 @@ your bar or launcher opens only after you log in again.
 | `?` | Show every key |
 | `/` | Open settings |
 | Hold `P` | Fade wayhint to see what's under it |
+| `A` | In hint mode, show hints on buttons with text too, or hide them again |
 
 ### Actions
 

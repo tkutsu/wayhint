@@ -3613,7 +3613,7 @@ mod tests {
         let input = crate::style::Input::new(&tags).style;
         let mut painter =
             Painter::new(&tags, &Marks::new(&tags), &input, &Info::default(), 2.0).unwrap();
-        for legend in [config.verbs.legend(true), config.verbs.text_legend()] {
+        for legend in [config.verbs.legend(true, true), config.verbs.text_legend()] {
             let words = Message::new(Notice::Help, legend.text.clone());
             let frame = |info: Message| Frame {
                 status: Status {

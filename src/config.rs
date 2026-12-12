@@ -389,6 +389,8 @@ struct FileKeys {
     peek: Option<Binding>,
     /// Closes wayhint and opens the settings window.
     settings: Option<Binding>,
+    /// Flips `[hints] skip_findable` until the run ends.
+    all: Option<Binding>,
     /// Closing must always have a key.
     close: Option<String>,
 }
@@ -528,6 +530,8 @@ const HELP_KEY: KeyCode = KeyCode::from_evdev(53);
 const SETTINGS_KEY: KeyCode = KeyCode::from_evdev(53);
 /// The peek key is `P` on US, for peek: shifted, so `p` stays a tag letter.
 const PEEK_KEY: KeyCode = KeyCode::from_evdev(25);
+/// The all key is `A` on US, for all: shifted, so `a` stays a tag letter.
+const ALL_KEY: KeyCode = KeyCode::from_evdev(30);
 
 /// Keys every mode reads itself, so no verb may take them, and how the
 /// message that says so lists them.
@@ -774,6 +778,9 @@ pub struct Verbs {
     /// The settings key, the same way.
     settings: Option<(Key, String)>,
     settings_unbound: Option<String>,
+    /// The all key, the same way: hint mode's alone.
+    all: Option<(Key, String)>,
+    all_unbound: Option<String>,
 }
 
 impl Verbs {
@@ -842,6 +849,12 @@ impl Verbs {
         self.settings.as_ref().is_some_and(|(k, _)| *k == key)
     }
 
+    /// Whether `key` is the all key, which shows or hides the hints
+    /// `[hints] skip_findable` leaves out.
+    pub fn is_all(&self, key: Key) -> bool {
+        self.all.as_ref().is_some_and(|(k, _)| *k == key)
+    }
+
     /// The help key as `wayhint config` prints it, for the input box's
     /// placeholder; `None` when it has no key.
     pub fn help_label(&self) -> Option<&str> {
@@ -849,10 +862,20 @@ impl Verbs {
     }
 
     /// Hint mode's legend (see [`Self::legend_with`]): a hint picks, or a
-    /// hint and Enter without `auto_accept`.
-    pub fn legend(&self, auto_accept: bool) -> Message {
+    /// hint and Enter without `auto_accept`. The all key says what it
+    /// would do: show the hints `skipping` leaves out, or hide them.
+    pub fn legend(&self, auto_accept: bool, skipping: bool) -> Message {
         let pick = hint_pick(auto_accept);
-        self.legend_with(pick, &[(Icon::Move, "arrows", "Move the pointer")])
+        let all = if skipping {
+            "Show all hints"
+        } else {
+            "Show fewer hints"
+        };
+        let mut moves = vec![(Icon::Move, "arrows".into(), "Move the pointer")];
+        if let Some((_, label)) = &self.all {
+            moves.push((Icon::All, keycap(label), all));
+        }
+        self.legend_with(pick, &moves)
     }
 
     /// Find mode's: text and Enter pick, and Tab and the arrows go
@@ -861,8 +884,8 @@ impl Verbs {
         self.legend_with(
             "text Enter",
             &[
-                (Icon::Next, "Tab", "Next match"),
-                (Icon::Move, "arrows", "Next match / move pointer"),
+                (Icon::Next, "Tab".into(), "Next match"),
+                (Icon::Move, "arrows".into(), "Next match / move pointer"),
             ],
         )
     }
@@ -895,7 +918,7 @@ impl Verbs {
     /// peek and close, and a note on what action keys look like. A scroll
     /// acts at once, so its key stands alone. Tab's mode switch is left to
     /// the input box's placeholder.
-    fn legend_with(&self, pick: &str, moves: &[(Icon, &str, &str)]) -> Message {
+    fn legend_with(&self, pick: &str, moves: &[(Icon, Cow<'_, str>, &str)]) -> Message {
         let default = self.default.short();
         let line = |icon, what: &str, key: &str| (Some(icon), format!("{what}\t{key}"));
         let mut lines = vec![line(Icon::Action(self.default), default, pick)];
@@ -914,7 +937,11 @@ impl Verbs {
         lines.push((None, String::new()));
         let at_pointer = format!("{default} at pointer");
         let built_in = std::iter::once((Icon::Pointer, "Enter", at_pointer.as_str()))
-            .chain(moves.iter().copied())
+            .chain(
+                moves
+                    .iter()
+                    .map(|(icon, key, what)| (*icon, key.as_ref(), *what)),
+            )
             .filter(|(_, key, _)| keys::named(key) != Some(self.close.0.code));
         lines.extend(built_in.map(|(icon, key, what)| line(icon, what, key)));
         if let Some((_, label)) = &self.peek {
@@ -966,6 +993,8 @@ impl Verbs {
             peek_unbound: None,
             settings: None,
             settings_unbound: None,
+            all: None,
+            all_unbound: None,
         };
         for action in Action::ALL {
             if let Some(binding) = file.verb(action)
@@ -975,26 +1004,11 @@ impl Verbs {
                 verbs.keys.push((action, key, label));
             }
         }
-        if let Some(binding) = &file.repeat
-            && let Some(text) = binding.key("repeat")?
-        {
-            verbs.repeat = Some(verbs.written("repeat", text, layout)?);
-        }
-        if let Some(binding) = &file.help
-            && let Some(text) = binding.key("help")?
-        {
-            verbs.help = Some(verbs.written("help", text, layout)?);
-        }
-        if let Some(binding) = &file.peek
-            && let Some(text) = binding.key("peek")?
-        {
-            verbs.peek = Some(verbs.written("peek", text, layout)?);
-        }
-        if let Some(binding) = &file.settings
-            && let Some(text) = binding.key("settings")?
-        {
-            verbs.settings = Some(verbs.written("settings", text, layout)?);
-        }
+        verbs.repeat = verbs.written_command("repeat", file.repeat.as_ref(), layout)?;
+        verbs.help = verbs.written_command("help", file.help.as_ref(), layout)?;
+        verbs.peek = verbs.written_command("peek", file.peek.as_ref(), layout)?;
+        verbs.settings = verbs.written_command("settings", file.settings.as_ref(), layout)?;
+        verbs.all = verbs.written_command("all", file.all.as_ref(), layout)?;
         for (action, default, shift) in DEFAULT_VERBS {
             if file.verb(action).is_some() || action == verbs.default {
                 continue;
@@ -1037,6 +1051,13 @@ impl Verbs {
             (verbs.settings, verbs.settings_unbound) =
                 verbs.default_command("settings", key, layout, tag_keys)?;
         }
+        if file.all.is_none() {
+            let key = Key {
+                code: ALL_KEY,
+                shift: true,
+            };
+            (verbs.all, verbs.all_unbound) = verbs.default_command("all", key, layout, tag_keys)?;
+        }
         // In `Action::ALL`'s order, however they were bound, so the same
         // keys compare equal and print the same.
         verbs.keys.sort_by_key(|v| v.0);
@@ -1063,6 +1084,7 @@ impl Verbs {
             .or_else(|| self.is_help(key).then_some("help"))
             .or_else(|| self.is_peek(key).then_some("peek"))
             .or_else(|| self.is_settings(key).then_some("settings"))
+            .or_else(|| self.is_all(key).then_some("all"))
             .or_else(|| self.is_close(key).then_some("close"));
         if let Some(other) = clash {
             bail!("[keys] {other} and {command} are both {label:?}");
@@ -1075,6 +1097,20 @@ impl Verbs {
         Ok((key, label))
     }
 
+    /// The key the file writes for `command`'s `binding`, if it writes one
+    /// (see [`Self::written`]).
+    fn written_command(
+        &self,
+        command: &str,
+        binding: Option<&Binding>,
+        layout: &Layout,
+    ) -> Result<Option<(Key, String)>> {
+        match binding.map(|b| b.key(command)).transpose()?.flatten() {
+            Some(text) => self.written(command, text, layout).map(Some),
+            None => Ok(None),
+        }
+    }
+
     /// Written commands take priority over defaults; shifted keys keep their tags.
     fn taken_by(&self, key: Key, tag_keys: &[KeyCode]) -> bool {
         (!key.shift && tag_keys.contains(&key.code))
@@ -1083,6 +1119,7 @@ impl Verbs {
             || self.is_help(key)
             || self.is_peek(key)
             || self.is_settings(key)
+            || self.is_all(key)
             || self.close.0 == key
     }
 
@@ -1105,7 +1142,7 @@ impl Verbs {
         })
     }
 
-    /// The help, peek and settings keys' lines in `[keys]`, for `wayhint config`.
+    /// The help, peek, settings and all keys' lines in `[keys]`, for `wayhint config`.
     fn render_commands(&self) -> String {
         let line = |name: &str,
                     about: &str,
@@ -1134,6 +1171,11 @@ impl Verbs {
             "closes wayhint and opens the settings window",
             &self.settings,
             &self.settings_unbound,
+        ) + &line(
+            "all",
+            "hint mode: shows or hides the hints skip_findable leaves out, until wayhint closes",
+            &self.all,
+            &self.all_unbound,
         )
     }
 
@@ -1148,6 +1190,7 @@ impl Verbs {
             .chain(self.help.iter().map(|(key, _)| (*key, "help")))
             .chain(self.peek.iter().map(|(key, _)| (*key, "peek")))
             .chain(self.settings.iter().map(|(key, _)| (*key, "settings")))
+            .chain(self.all.iter().map(|(key, _)| (*key, "all")))
             .chain([(self.close.0, "close")])
             .filter(|(key, _)| !key.shift)
             .map(|(key, command)| (key.code, command))
@@ -1652,8 +1695,8 @@ mod tests {
         assert!(!config.verbs.is_close(key(1, false)));
         assert!(!config.verbs.uses_escape(false));
         assert!(!config.verbs.uses_escape(true));
-        assert!(config.verbs.legend(true).text.contains("Close\tq"));
-        assert!(!config.verbs.legend(true).text.contains("Close\tEsc"));
+        assert!(config.verbs.legend(true, true).text.contains("Close\tq"));
+        assert!(!config.verbs.legend(true, true).text.contains("Close\tEsc"));
         assert_eq!(
             Config::parse(&config.render(), &us()).unwrap().verbs,
             config.verbs
@@ -1845,7 +1888,7 @@ mod tests {
                 assert!(
                     config
                         .verbs
-                        .legend(true)
+                        .legend(true, true)
                         .text
                         .contains("Repeat last command\tSpace")
                 );
@@ -2179,7 +2222,11 @@ mod tests {
             skipped[0].starts_with("Skipped \"text\" in [keys]"),
             "{skipped:?}"
         );
-        let legend = Config::parse("", &us()).unwrap().verbs.legend(true).text;
+        let legend = Config::parse("", &us())
+            .unwrap()
+            .verbs
+            .legend(true, true)
+            .text;
         assert!(!legend.contains("text mode"), "{legend}");
     }
 
@@ -2521,7 +2568,7 @@ mod tests {
         let rendered = taken.render();
         assert!(rendered.contains("# help has no key"), "{rendered}");
         assert_eq!(Config::parse(&rendered, &us()).unwrap().verbs, taken.verbs);
-        let legend = config.verbs.legend(true).text;
+        let legend = config.verbs.legend(true, true).text;
         assert!(legend.starts_with("Left click\thint\n"), "{legend}");
         assert!(legend.contains("Right click\t⇧R hint"), "{legend}");
     }
@@ -2530,7 +2577,7 @@ mod tests {
     fn settings_uses_slash_unless_that_is_taken() {
         let config = Config::parse("", &us()).unwrap();
         assert!(config.verbs.is_settings(key(53, false)), "/");
-        assert!(config.verbs.legend(true).text.contains("Settings\t/"));
+        assert!(config.verbs.legend(true, true).text.contains("Settings\t/"));
         // An older file that put help on `/` still loads: settings steps aside.
         let old = Config::parse("[keys]\nhelp = \"/\"", &us()).unwrap();
         assert!(old.verbs.is_help(key(53, false)));
@@ -2550,7 +2597,27 @@ mod tests {
         );
         let off = Config::parse("[keys]\nsettings = false", &us()).unwrap();
         assert!(!off.verbs.is_settings(key(53, false)));
-        assert!(!off.verbs.legend(true).text.contains("Settings"));
+        assert!(!off.verbs.legend(true, true).text.contains("Settings"));
+    }
+
+    #[test]
+    fn the_all_key_is_a_capital_a_and_its_legend_says_what_it_would_do() {
+        let config = Config::parse("", &us()).unwrap();
+        assert!(config.verbs.is_all(key(30, true)), "A");
+        assert!(
+            !config.verbs.is_all(key(30, false)),
+            "a stays a hint letter"
+        );
+        let legend = |skipping| config.verbs.legend(true, skipping).text;
+        assert!(legend(true).contains("Show all hints\t⇧A"));
+        assert!(legend(false).contains("Show fewer hints\t⇧A"));
+        assert!(!config.verbs.text_legend().text.contains("hints\t⇧A"));
+        let clash = Config::parse("[keys]\nall = \"R\"\nright = \"R\"", &us()).unwrap_err();
+        assert!(format!("{clash:#}").contains("right and all"), "{clash:#}");
+        let off = Config::parse("[keys]\nall = false", &us()).unwrap();
+        assert!(!off.verbs.is_all(key(30, true)));
+        assert!(off.render().contains("all = false"));
+        assert!(!off.verbs.legend(true, true).text.contains("Show all"));
     }
 
     #[test]
@@ -2581,7 +2648,7 @@ mod tests {
                 .text
                 .starts_with("Drop\ttext Enter\n")
         );
-        assert!(verbs.legend(true).text.contains("Drag\t⇧G hint"));
+        assert!(verbs.legend(true, true).text.contains("Drag\t⇧G hint"));
     }
 
     #[test]
@@ -2592,7 +2659,7 @@ mod tests {
         assert!(
             defaults
                 .verbs
-                .legend(true)
+                .legend(true, true)
                 .text
                 .contains("Peek underneath\thold ⇧P")
         );

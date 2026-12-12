@@ -40,6 +40,7 @@ const VERBS = [
   ['help', 'Actions', 'actions', '?', 'Lists every action and its key while Wayhint is open.'],
   ['peek', 'Peek', 'peek', 'P', 'Hold to fade the input box, then the hints, to see what’s under them.'],
   ['settings', 'Settings', 'settings', '/', 'Opens this window while Wayhint is open.'],
+  ['all', 'All hints', 'all', 'A', 'In hint mode, shows or hides the hints “Skip controls with text” leaves out, until Wayhint closes.'],
   ['close', 'Close', 'close', 'Esc', 'Closes Wayhint without doing anything.'],
 ];
 const TERMINALS = ['kitty', 'foot', 'footclient', 'alacritty', 'ghostty', 'com.mitchellh.ghostty', 'wezterm', 'wezterm-gui', 'org.wezfurlong.wezterm', 'xterm'];
