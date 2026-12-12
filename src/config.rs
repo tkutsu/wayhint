@@ -392,6 +392,8 @@ struct FileKeys {
     settings: Option<Binding>,
     /// Flips `[hints] skip_findable` until the run ends.
     all: Option<Binding>,
+    /// Puts a tag on every line of text, to select lines.
+    lines: Option<Binding>,
     /// Closing must always have a key.
     close: Option<String>,
 }
@@ -535,6 +537,8 @@ const SETTINGS_KEY: KeyCode = KeyCode::from_evdev(53);
 const PEEK_KEY: KeyCode = KeyCode::from_evdev(25);
 /// The all key is `A` on US, for all: shifted, so `a` stays a tag letter.
 const ALL_KEY: KeyCode = KeyCode::from_evdev(30);
+/// The lines key is `L` on US, for lines: shifted, so `l` stays a tag letter.
+const LINES_KEY: KeyCode = KeyCode::from_evdev(38);
 
 /// Keys every mode reads itself, so no verb may take them, and how the
 /// message that says so lists them.
@@ -784,6 +788,9 @@ pub struct Verbs {
     /// The all key, the same way: hint mode's alone.
     all: Option<(Key, String)>,
     all_unbound: Option<String>,
+    /// The lines key, the same way: both modes'.
+    lines: Option<(Key, String)>,
+    lines_unbound: Option<String>,
 }
 
 impl Verbs {
@@ -858,6 +865,11 @@ impl Verbs {
         self.all.as_ref().is_some_and(|(k, _)| *k == key)
     }
 
+    /// Whether `key` is the lines key, which tags every line of text.
+    pub fn is_lines(&self, key: Key) -> bool {
+        self.lines.as_ref().is_some_and(|(k, _)| *k == key)
+    }
+
     /// The help key as `wayhint config` prints it, for the input box's
     /// placeholder; `None` when it has no key.
     pub fn help_label(&self) -> Option<&str> {
@@ -878,19 +890,47 @@ impl Verbs {
         if let Some((_, label)) = &self.all {
             moves.push((Icon::All, keycap(label), all));
         }
-        self.legend_with(pick, &moves)
+        self.legend_with(pick, &self.with_lines(moves))
     }
 
     /// Find mode's: text and Enter pick, and Tab and the arrows go
     /// between matches.
     pub fn text_legend(&self) -> Message {
-        self.legend_with(
-            "text Enter",
-            &[
-                (Icon::Next, "Tab".into(), "Next match"),
-                (Icon::Move, "arrows".into(), "Next match / move pointer"),
-            ],
-        )
+        let moves = vec![
+            (Icon::Next, "Tab".into(), "Next match"),
+            (Icon::Move, "arrows".into(), "Next match / move pointer"),
+        ];
+        self.legend_with("text Enter", &self.with_lines(moves))
+    }
+
+    /// `moves` and, if it has a key, the lines key.
+    fn with_lines<'a>(
+        &'a self,
+        mut moves: Vec<(Icon, Cow<'a, str>, &'static str)>,
+    ) -> Vec<(Icon, Cow<'a, str>, &'static str)> {
+        if let Some((_, label)) = &self.lines {
+            moves.push((Icon::Lines, keycap(label), "Select lines"));
+        }
+        moves
+    }
+
+    /// Line mode's legend: a hint picks the first line, then, once one
+    /// is picked (`anchored`), the last, or the arrows extend it and
+    /// Enter selects. Backspace steps back, and the close key leaves.
+    pub fn lines_legend(&self, anchored: bool) -> Message {
+        let line = |icon, what: &str, key: &str| (Some(icon), format!("{what}\t{key}"));
+        let mut lines = if anchored {
+            vec![
+                line(Icon::Lines, "Select through", "hint"),
+                line(Icon::Extend, "Extend", "↑ ↓"),
+                line(Icon::Pointer, "Select", "Enter"),
+            ]
+        } else {
+            vec![line(Icon::Lines, "First line", "hint")]
+        };
+        lines.push(line(Icon::Action(Action::Back), "Back", "Backspace"));
+        lines.push(line(Icon::Close, "Close", &keycap(&self.close.1)));
+        Message::legend(lines)
     }
 
     /// The legend while a drag holds the button down: only the keys that
@@ -998,6 +1038,8 @@ impl Verbs {
             settings_unbound: None,
             all: None,
             all_unbound: None,
+            lines: None,
+            lines_unbound: None,
         };
         for action in Action::ALL {
             if let Some(binding) = file.verb(action)
@@ -1012,6 +1054,7 @@ impl Verbs {
         verbs.peek = verbs.written_command("peek", file.peek.as_ref(), layout)?;
         verbs.settings = verbs.written_command("settings", file.settings.as_ref(), layout)?;
         verbs.all = verbs.written_command("all", file.all.as_ref(), layout)?;
+        verbs.lines = verbs.written_command("lines", file.lines.as_ref(), layout)?;
         for (action, default, shift) in DEFAULT_VERBS {
             if file.verb(action).is_some() || action == verbs.default {
                 continue;
@@ -1061,6 +1104,14 @@ impl Verbs {
             };
             (verbs.all, verbs.all_unbound) = verbs.default_command("all", key, layout, tag_keys)?;
         }
+        if file.lines.is_none() {
+            let key = Key {
+                code: LINES_KEY,
+                shift: true,
+            };
+            (verbs.lines, verbs.lines_unbound) =
+                verbs.default_command("lines", key, layout, tag_keys)?;
+        }
         // In `Action::ALL`'s order, however they were bound, so the same
         // keys compare equal and print the same.
         verbs.keys.sort_by_key(|v| v.0);
@@ -1088,6 +1139,7 @@ impl Verbs {
             .or_else(|| self.is_peek(key).then_some("peek"))
             .or_else(|| self.is_settings(key).then_some("settings"))
             .or_else(|| self.is_all(key).then_some("all"))
+            .or_else(|| self.is_lines(key).then_some("lines"))
             .or_else(|| self.is_close(key).then_some("close"));
         if let Some(other) = clash {
             bail!("[keys] {other} and {command} are both {label:?}");
@@ -1123,6 +1175,7 @@ impl Verbs {
             || self.is_peek(key)
             || self.is_settings(key)
             || self.is_all(key)
+            || self.is_lines(key)
             || self.close.0 == key
     }
 
@@ -1145,7 +1198,8 @@ impl Verbs {
         })
     }
 
-    /// The help, peek, settings and all keys' lines in `[keys]`, for `wayhint config`.
+    /// The help, peek, settings, all and lines keys' lines in `[keys]`, for
+    /// `wayhint config`.
     fn render_commands(&self) -> String {
         let line = |name: &str,
                     about: &str,
@@ -1179,6 +1233,11 @@ impl Verbs {
             "hint mode: shows or hides the hints skip_findable leaves out, until wayhint closes",
             &self.all,
             &self.all_unbound,
+        ) + &line(
+            "lines",
+            "tags every line of text: pick one, then the last, or extend with the arrows",
+            &self.lines,
+            &self.lines_unbound,
         )
     }
 
@@ -1194,6 +1253,7 @@ impl Verbs {
             .chain(self.peek.iter().map(|(key, _)| (*key, "peek")))
             .chain(self.settings.iter().map(|(key, _)| (*key, "settings")))
             .chain(self.all.iter().map(|(key, _)| (*key, "all")))
+            .chain(self.lines.iter().map(|(key, _)| (*key, "lines")))
             .chain([(self.close.0, "close")])
             .filter(|(key, _)| !key.shift)
             .map(|(key, command)| (key.code, command))
@@ -2602,6 +2662,39 @@ mod tests {
         let off = Config::parse("[keys]\nsettings = false", &us()).unwrap();
         assert!(!off.verbs.is_settings(key(53, false)));
         assert!(!off.verbs.legend(true, true).text.contains("Settings"));
+    }
+
+    #[test]
+    fn the_lines_key_is_a_capital_l_in_both_legends_with_its_own() {
+        let config = Config::parse("", &us()).unwrap();
+        assert!(config.verbs.is_lines(key(38, true)), "L");
+        assert!(
+            !config.verbs.is_lines(key(38, false)),
+            "l stays a hint letter"
+        );
+        assert!(
+            config
+                .verbs
+                .legend(true, true)
+                .text
+                .contains("Select lines\t⇧L")
+        );
+        assert!(config.verbs.text_legend().text.contains("Select lines\t⇧L"));
+        let first = config.verbs.lines_legend(false).text;
+        assert!(first.starts_with("First line\thint\n"), "{first}");
+        assert!(!first.contains("Extend"), "{first}");
+        let last = config.verbs.lines_legend(true).text;
+        assert!(last.contains("Extend\t↑ ↓"), "{last}");
+        assert!(last.ends_with("Close\tEsc"), "{last}");
+        let clash = Config::parse("[keys]\nlines = \"R\"\nright = \"R\"", &us()).unwrap_err();
+        assert!(
+            format!("{clash:#}").contains("right and lines"),
+            "{clash:#}"
+        );
+        let off = Config::parse("[keys]\nlines = false", &us()).unwrap();
+        assert!(!off.verbs.is_lines(key(38, true)));
+        assert!(off.render().contains("lines = false"));
+        assert!(!off.verbs.text_legend().text.contains("Select lines"));
     }
 
     #[test]

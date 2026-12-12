@@ -30,6 +30,16 @@ pub const SWITCH: &str = "Tab";
 /// is where it drops.
 pub const DROP: &str = "Drop";
 
+/// Line mode's token: every line of text has a tag.
+pub const LINES: &str = "Lines";
+
+/// Line mode's placeholder before the first line is picked, and after.
+pub const FIRST_LINE: &str = "Choose a line";
+pub const LAST_LINE: &str = "Choose the last line";
+
+/// Line mode's placeholder while no line on the monitor can be selected.
+pub const NO_LINES: &str = "No text to select here";
+
 /// The input box, whole: which mode, what's typed, its first line, the
 /// match count, the message.
 #[derive(Debug, Clone, Default, PartialEq, Eq, Serialize)]
@@ -43,6 +53,8 @@ pub struct Status {
     pub verb: Option<&'static str>,
     /// A drag keeps a button down: whatever is picked next is the drop.
     pub holding: bool,
+    /// Line mode: the tags are on lines of text, and pick a range.
+    pub lines: bool,
     /// The first line as the box shows it.
     pub segments: Vec<Segment>,
     /// Keys the placeholder offers, drawn as keycaps where the count goes:
@@ -80,6 +92,8 @@ pub enum Role {
     Verb,
     /// [`DROP`], while a drag keeps a button down.
     Drop,
+    /// [`LINES`], in line mode.
+    Lines,
     /// The tag letters typed.
     TagInput,
     Query,
@@ -248,6 +262,34 @@ impl Status {
         }
     }
 
+    /// Line mode, in the colour of find mode if `text`, else of hint mode:
+    /// the [`LINES`] token, then the tag letters `typed`, or with none,
+    /// [`FIRST_LINE`] or, once one is `anchored`, [`LAST_LINE`]. The
+    /// placeholder offers the arrows and Enter once a line is picked, and
+    /// the `help` key.
+    pub fn lines(text: bool, typed: String, anchored: bool, help: Option<&str>) -> Self {
+        let mut segments = vec![Segment::new(Role::Lines, format!("{LINES} "), true)];
+        let mut keys = Vec::new();
+        if typed.is_empty() {
+            let placeholder = if anchored { LAST_LINE } else { FIRST_LINE };
+            segments.push(Segment::new(Role::Placeholder, placeholder, true));
+            if anchored {
+                keys = vec!["↑↓".to_owned(), "Enter".to_owned()];
+            }
+            keys.extend(help.map(str::to_owned));
+        } else {
+            segments.push(Segment::new(Role::TagInput, typed.as_str(), false));
+        }
+        Self {
+            mode: Some(if text { Mode::Text } else { Mode::Tags }),
+            input: typed,
+            lines: true,
+            segments,
+            keys,
+            ..Self::default()
+        }
+    }
+
     /// The match count as the box shows it, `2 of 5`: `None` before
     /// anything is found, while matches are being found and with none (the
     /// no-match mark says so).
@@ -279,6 +321,16 @@ impl Status {
         for segment in &mut self.segments {
             if matches!(segment.role, Role::Placeholder) {
                 NO_HINTS.clone_into(&mut segment.text);
+            }
+        }
+        self
+    }
+
+    /// [`NO_LINES`] in place of line mode's placeholder.
+    pub fn nothing_to_select(mut self) -> Self {
+        for segment in &mut self.segments {
+            if matches!(segment.role, Role::Placeholder) {
+                NO_LINES.clone_into(&mut segment.text);
             }
         }
         self
@@ -325,7 +377,7 @@ impl Status {
     pub fn verb_len(&self) -> usize {
         self.segments
             .iter()
-            .take_while(|s| matches!(s.role, Role::Verb | Role::Drop))
+            .take_while(|s| matches!(s.role, Role::Verb | Role::Drop | Role::Lines))
             .map(|s| s.text.chars().count())
             .sum()
     }
@@ -396,6 +448,33 @@ mod tests {
             .iter()
             .skip_while(|s| s.dimmed)
             .all(|s| !s.dimmed)
+    }
+
+    #[test]
+    fn line_mode_leads_with_its_token_and_asks_for_the_first_then_the_last_line() {
+        let first = Status::lines(true, String::new(), false, Some("?"));
+        assert_eq!(first.mode, Some(Mode::Text), "find mode's colour");
+        assert_eq!(
+            roles(&first),
+            [
+                (Role::Lines, "Lines ", true),
+                (Role::Placeholder, FIRST_LINE, true)
+            ]
+        );
+        assert_eq!(first.keys, ["?"]);
+        assert_eq!(first.verb_len(), "Lines ".len(), "drawn as a token");
+        let last = Status::lines(false, String::new(), true, Some("?"));
+        assert_eq!(last.mode, Some(Mode::Tags));
+        assert_eq!(last.line().unwrap().0, format!("Lines {LAST_LINE}"));
+        assert_eq!(last.keys, ["↑↓", "Enter", "?"]);
+        let typing = Status::lines(true, "F".into(), true, Some("?"));
+        assert_eq!(
+            roles(&typing),
+            [(Role::Lines, "Lines ", true), (Role::TagInput, "F", false)]
+        );
+        assert!(typing.keys.is_empty() && dimmed_first(&typing));
+        let none = Status::lines(true, String::new(), false, None).nothing_to_select();
+        assert_eq!(none.line().unwrap().0, format!("Lines {NO_LINES}"));
     }
 
     #[test]

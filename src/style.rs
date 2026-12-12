@@ -438,6 +438,10 @@ pub enum Icon {
     Peek,
     /// The all key: hints on controls with text.
     All,
+    /// The lines key, and line mode's token.
+    Lines,
+    /// Line mode's arrows: the range grows or shrinks a line.
+    Extend,
     Settings,
     Close,
     /// A held drag's hand on the hints and the current match: lighter

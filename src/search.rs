@@ -502,7 +502,8 @@ fn keys(
         // its own) leaves the info line as it is.
         let built_in = matches!(key.code, KeyCode::BACKSPACE | KeyCode::ENTER | KeyCode::TAB);
         let settings = config.verbs.is_settings(key);
-        if typed.is_none() && action.is_none() && !help && !settings && !built_in {
+        let lines = config.verbs.is_lines(key);
+        if typed.is_none() && action.is_none() && !help && !settings && !lines && !built_in {
             continue;
         }
         // The help key, with nothing typed, lists every key until the next.
@@ -513,6 +514,14 @@ fn keys(
         }
         if settings && now.idle() {
             return Ok(Pick::Settings);
+        }
+        // The lines key with nothing typed or held: line mode.
+        if lines {
+            if now.idle() && anchor.is_none() {
+                return Ok(Pick::LineMode);
+            }
+            overlay.shake()?;
+            continue;
         }
         // Backspace with nothing to take back shakes the box: no.
         if key.code == KeyCode::BACKSPACE && now.idle() {

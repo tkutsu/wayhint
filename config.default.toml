@@ -27,6 +27,7 @@
 # peek = "P"  # Hold to fade the input box, and after half a second the hints, to see what's under them; hints still work meanwhile. Default: "P".
 # settings = "/"  # Close Wayhint and open the settings window. Default: "/".
 # all = "A"  # Hint mode: show the hints skip_findable leaves out, or hide them again, until Wayhint closes. Default: "A".
+# lines = "L"  # Put a hint before every line of text: pick the first line, then the last, or extend with the arrows. Default: "L".
 # close = "Esc"  # Exit Wayhint; cannot be disabled and can override a built-in key. Default: "Esc".
 
 # Optional alternate keys for hint letters: "key" = "letter". Default: no aliases.

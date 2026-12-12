@@ -384,8 +384,9 @@ impl Scanner {
 /// at most this much of it: an editor's whole file isn't on screen.
 const LONG_TEXT: i32 = 8_192;
 
-/// The most lines one match is split into, wrapped.
-const MAX_LINES: usize = 8;
+/// The most lines one span is split into, wrapped: a match rarely wraps,
+/// but line mode locates whole paragraphs.
+const MAX_LINES: usize = 64;
 
 /// One object's text as text mode reads it. Window-relative.
 pub struct TextRead {
@@ -394,6 +395,19 @@ pub struct TextRead {
     /// The character offset `content` starts at.
     pub start: u32,
     pub content: String,
+}
+
+/// `part`, a line's box, with its `last` character's box in it, if that
+/// shows on the same line: a line break can be placed on the next.
+fn widened(part: Rect, last: Option<Rect>) -> Rect {
+    let level = |last: &Rect| {
+        let middle = last.center().y;
+        !last.is_empty() && part.y <= middle && middle < part.bottom()
+    };
+    match last.filter(level) {
+        Some(last) => Rect::bounding([part, last]).unwrap_or(part),
+        None => part,
+    }
 }
 
 /// A character offset as AT-SPI takes it.
@@ -1333,7 +1347,9 @@ impl<'c> Walk<'c> {
     /// Where characters `start..end` of an object are, a box per line.
     /// A box taller than a line and a half, by the height of the match's
     /// first character, is wrapped: it's split where the line it starts
-    /// on ends, and so on. Nothing if the app can't say.
+    /// on ends, and so on. Each line's box takes in its last character's
+    /// own box too: GTK 4.24's text view says a range on one line is its
+    /// first character. Nothing if the app can't say.
     async fn locate(&self, object: &ObjectId, start: u32, end: u32) -> Vec<Rect> {
         let Ok(text) = self.proxy::<TextProxy>(object).await else {
             return Vec::new();
@@ -1356,11 +1372,17 @@ impl<'c> Walk<'c> {
             let request = text.get_range_extents(from, to.saturating_add(extra), frame.coords);
             Some(frame.to_window(self.call(request).await.ok()?)).filter(|r| !r.is_empty())
         };
+        // The character before `to`, the last of a range ending there.
+        let before = move |to: i32| async move {
+            let request = text.get_character_extents(to.saturating_sub(1), frame.coords);
+            self.call(request).await.ok().map(|e| frame.to_window(e))
+        };
         let mut parts = Vec::new();
         for _ in 0..MAX_LINES {
-            let (whole, first) = tokio::join!(
+            let (whole, first, last) = tokio::join!(
                 range(from, end),
-                self.call(text.get_character_extents(from, frame.coords))
+                self.call(text.get_character_extents(from, frame.coords)),
+                before(end)
             );
             let Some(whole) = whole else { break };
             let line = first.map_or(0, |e| frame.to_window(e).h);
@@ -1378,11 +1400,11 @@ impl<'c> Walk<'c> {
                 end
             };
             if line_end <= from || line_end >= end {
-                parts.push(whole);
+                parts.push(widened(whole, last));
                 break;
             }
             if let Some(part) = range(from, line_end).await {
-                parts.push(part);
+                parts.push(widened(part, before(line_end).await));
             }
             from = line_end;
         }
@@ -1595,6 +1617,18 @@ fn start_time(stat: &str) -> Option<u64> {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn a_line_takes_in_its_last_character_but_not_one_on_the_next_line() {
+        // GTK 4.24's text view: "alpha one" said to be its "a".
+        let first = Rect::new(60, 60, 8, 18);
+        let last = Rect::new(119, 60, 9, 18);
+        assert_eq!(widened(first, Some(last)), Rect::new(60, 60, 68, 18));
+        let break_below = Rect::new(60, 78, 9, 18);
+        assert_eq!(widened(first, Some(break_below)), first);
+        assert_eq!(widened(first, Some(Rect::default())), first);
+        assert_eq!(widened(first, None), first);
+    }
 
     struct RangeApp(&'static str);
 

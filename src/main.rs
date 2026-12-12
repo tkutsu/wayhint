@@ -16,6 +16,7 @@
 //! | `overlay`   | the Wayland surface: draws tags, reads keys              |
 //! | `pick`      | overlay plus selection: choose one target                |
 //! | `search`    | text mode: overlay plus text, until Enter, a tag or Esc  |
+//! | `lines`     | line mode: a tag per line of text, two picks a range     |
 //! | `pointer`   | the virtual pointer: click, and never leave a button held |
 //! | `keyboard`  | your keymap, and modifiers held around a click           |
 //! | `run`       | the loop: scan, pick, re-check, click, again             |
@@ -35,6 +36,7 @@ mod feed;
 mod geometry;
 mod keyboard;
 mod keys;
+mod lines;
 mod overlay;
 mod pick;
 mod pixels;
@@ -275,6 +277,8 @@ fn overlay_from(config: &Config, path: &Path) -> Result<()> {
             eprintln!("wayhint: {} on a text match", chosen.act.action.name());
             println!("{}", serde_json::to_string_pretty(&chosen.target)?);
         }
+        // A saved snapshot has no text to read, so no lines.
+        Pick::LineMode | Pick::Lines(_) => eprintln!("wayhint: lines (no text here)"),
         // Only a run follows workspaces: tags from a file stay put.
         Pick::Leave
         | Pick::Clicked

@@ -69,6 +69,12 @@ pub enum Pick {
     Switch { verb: Option<Action> },
     /// The settings key: leave, and open the settings window.
     Settings,
+    /// The lines key with nothing typed: line mode, on the same scan
+    /// (`lines.rs`).
+    LineMode,
+    /// A range of lines chosen in line mode (boxed: it carries two
+    /// targets).
+    Lines(Box<crate::lines::Range>),
 }
 
 /// What the box beside the input box says.
@@ -422,6 +428,16 @@ pub fn pick(
             } else {
                 overlay.update(&frame)?;
             }
+            continue;
+        }
+        // The lines key with nothing typed or held: line mode, on
+        // everything scanned.
+        if config.verbs.is_lines(key) {
+            if start.anchor.is_none() && selector.typed().is_empty() && selector.armed().is_none() {
+                *shown = whole;
+                return Ok(Pick::LineMode);
+            }
+            overlay.shake()?;
             continue;
         }
         if !config.verbs.is_close(key)

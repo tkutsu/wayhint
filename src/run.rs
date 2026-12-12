@@ -72,6 +72,7 @@ use crate::{
     desktop::{self, Desktop, Monitor, Stack, Unread, Verdict, tree::ObjectId},
     geometry::{Point, Rect},
     keyboard::Keyboard,
+    lines::{self, Range},
     overlay::{DragStart, Frame, Overlay},
     pick::{self, Busy, Pick, Start, Waiting, moved},
     pointer::Pointer,
@@ -340,6 +341,16 @@ impl Session {
                         start.verb = verb;
                         self.overlay.set_text_run(start.text);
                     }
+                    // Line mode, until it picks or goes back to the mode
+                    // the run is in.
+                    Pick::LineMode => {
+                        let lines = &mut self.overlay;
+                        if let Some(picked) =
+                            lines::pick(lines, config, &snapshot, start.text, &mut scans)?
+                        {
+                            break picked;
+                        }
+                    }
                     picked => break picked,
                 }
             };
@@ -367,7 +378,7 @@ impl Session {
                 // Nothing was done, so `--once` goes on too, and the letters
                 // typed so far go with the old tags.
                 // A switch is taken by the loop above, which picks again.
-                Pick::Rescan | Pick::Switch { .. } => continue,
+                Pick::Rescan | Pick::Switch { .. } | Pick::LineMode => continue,
                 // Enter with nothing typed: the cursor is already there,
                 // with no target to re-check, or to repeat on, nor anything
                 // saying what's under it: the run goes on, and the close
@@ -387,6 +398,7 @@ impl Session {
                     self.command(config, &snapshot, target, Command { object, act }, None)?
                 }
                 Pick::Text(chosen) => self.text(config, &snapshot, *chosen)?,
+                Pick::Lines(range) => self.select(config, &snapshot, &range)?,
                 Pick::Repeat => {
                     // `clone`: `self.command` needs all of `self`, so
                     // `self.last` can't stay borrowed through the call.
@@ -462,6 +474,27 @@ impl Session {
         let done = self.command(config, snapshot, &target, command, at);
         self.last = None;
         done
+    }
+
+    /// Selects a range of lines chosen in line mode, if both its ends'
+    /// text still reads the same where it was: a drag from the first
+    /// line's start to the last's end. The run ends there, so the keys go
+    /// to the app, a copy most likely; the pointer goes back, as after a
+    /// drag, with `[pointer] restore_on_action`.
+    fn select(&mut self, config: &Config, snapshot: &Snapshot, range: &Range) -> Result<Done> {
+        for end in [&range.from, &range.to] {
+            if let Some(check) = &end.check
+                && let Err(e) = self.desktop.still_reads(snapshot, &end.target, check)
+            {
+                desktop::log(&format!("wayhint: refreshing {:?}: {e:#}", check.text));
+                return Ok(Done::Refused);
+            }
+        }
+        self.last = None;
+        let restore = config.restore_on_action;
+        self.act(Action::Drag, Mods::NONE, range.from.target.hit, restore)?;
+        self.act(Action::Left, Mods::NONE, range.to.target.hit, false)?;
+        Ok(Done::Acted { ends: true })
     }
 
     /// Re-checks `target` and, if it's still the same, does `command` at

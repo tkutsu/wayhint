@@ -62,6 +62,7 @@ your bar or launcher opens only after you log in again.
 | `/` | Open settings |
 | Hold `P` | Fade wayhint to see what's under it |
 | `A` | In hint mode, show hints on buttons with text too, or hide them again |
+| `L` | Select lines: pick the first line, then the last, or extend with `↑` `↓` and `Enter` |
 
 ### Actions
 
@@ -81,8 +82,9 @@ Type a capital letter anywhere before `Enter` to change the click:
 ### When it closes
 
 wayhint stays open after a click, so you can keep going. It closes on `Esc`,
-on its shortcut again, after a click into a text field, or when you click with
-the mouse yourself (that needs your user in the `input` group).
+on its shortcut again, after a click into a text field, after selecting lines
+(so `Ctrl+C` reaches the app), or when you click with the mouse yourself (that
+needs your user in the `input` group).
 
 To open in hint mode instead, set `start = "hints"` under `[input]`.
 `wayhint --hints` shows a single hint screen: one action, and it's gone.

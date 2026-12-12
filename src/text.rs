@@ -127,7 +127,7 @@ impl Text {
 
     /// Clips a character box to the object's box and its containing area.
     /// An empty object box is unknown, so only the area clips it then.
-    fn clip(&self, part: Rect) -> Option<Rect> {
+    pub(crate) fn clip(&self, part: Rect) -> Option<Rect> {
         let part = part.intersect(self.area)?;
         let part = if self.rect.is_empty() {
             part

@@ -623,7 +623,7 @@ impl Painter {
             let name = frame.status.verb;
             Action::ALL.into_iter().find(|a| Some(a.name()) == name)
         };
-        let token_icon = armed.map(Icon::Action);
+        let token_icon = (frame.status.lines.then_some(Icon::Lines)).or(armed.map(Icon::Action));
         let width = if self.resting.is_empty() {
             content
                 + reserved
