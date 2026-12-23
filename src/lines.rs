@@ -74,7 +74,7 @@ pub struct Range {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct End {
     pub target: Target,
-    pub check: Option<Check>,
+    pub check: Check,
 }
 
 /// Whether line mode tags `text`: a terminal's, or an object's own text
@@ -290,12 +290,12 @@ pub fn pick(
     text: bool,
     source: &mut dyn Source,
 ) -> Result<Option<Pick>> {
-    // The box first, as the text is read: it opens the keys.
+    // The box first, as the text is read.
     let reading = Status {
         loading: true,
         ..Status::lines(text, String::new(), false, None)
     };
-    overlay.show(&Frame {
+    overlay.update(&Frame {
         status: reading,
         ..Frame::default()
     })?;
@@ -316,7 +316,8 @@ pub fn pick(
         help: false,
         missed: false,
     };
-    overlay.update(&now.frame(config, text))?;
+    // The hints open the keys: a letter typed before them was aimed at none.
+    overlay.show(&now.frame(config, text))?;
     loop {
         let Some(event) = overlay.next_event(None)? else {
             continue;
@@ -476,7 +477,7 @@ fn end_at(line: &Line, at: Point, texts: &[Text], shown: &Snapshot) -> End {
             clips,
             opens: Vec::new(),
         },
-        check: Some(check),
+        check,
     }
 }
 
@@ -627,8 +628,7 @@ mod tests {
         };
         assert_eq!(range.from.target.hit, Point::new(20, 110));
         assert_eq!(range.to.target.hit, Point::new(39, 150));
-        let check = range.to.check.unwrap();
-        assert_eq!(check.text, "two");
+        assert_eq!(range.to.check.text, "two");
     }
 
     #[test]

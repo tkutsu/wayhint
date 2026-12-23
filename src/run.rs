@@ -72,7 +72,7 @@ use crate::{
     desktop::{self, Desktop, Monitor, Stack, Unread, Verdict, tree::ObjectId},
     geometry::{Point, Rect},
     keyboard::Keyboard,
-    lines::{self, Range},
+    lines::{self, End, Range},
     overlay::{DragStart, Frame, Overlay},
     pick::{self, Busy, Pick, Start, Waiting, moved},
     pointer::Pointer,
@@ -477,16 +477,20 @@ impl Session {
     }
 
     /// Selects a range of lines chosen in line mode, if both its ends'
-    /// text still reads the same where it was: a drag from the first
-    /// line's start to the last's end. The run ends there, so the keys go
-    /// to the app, a copy most likely; the pointer goes back, as after a
-    /// drag, with `[pointer] restore_on_action`.
+    /// text still reads the same and passes a target's re-check, as in
+    /// [`Self::text`]: a drag from the first line's start to the last's
+    /// end. The run ends there, so the keys go to the app, a copy most
+    /// likely; the pointer goes back, as after a drag, with `[pointer]
+    /// restore_on_action`.
     fn select(&mut self, config: &Config, snapshot: &Snapshot, range: &Range) -> Result<Done> {
-        for end in [&range.from, &range.to] {
-            if let Some(check) = &end.check
-                && let Err(e) = self.desktop.still_reads(snapshot, &end.target, check)
-            {
+        for End { target, check } in [&range.from, &range.to] {
+            if let Err(e) = self.desktop.still_reads(snapshot, target, check) {
                 desktop::log(&format!("wayhint: refreshing {:?}: {e:#}", check.text));
+                return Ok(Done::Refused);
+            }
+            let hide_hidden = config.scan.hide_hidden;
+            if let Verdict::Refuse(why) = self.desktop.recheck(snapshot, target, hide_hidden)? {
+                desktop::log(&format!("wayhint: refreshing {:?}: {why}", check.text));
                 return Ok(Done::Refused);
             }
         }
