@@ -856,7 +856,10 @@ impl<'c> Walk<'c> {
         } else {
             pending.page
         };
-        if page != Page::SAME {
+        // A refresh can find the page reporting its real place again.
+        if page == Page::SAME {
+            self.pages.borrow_mut().remove(&pending.object);
+        } else {
             self.pages.borrow_mut().insert(pending.object.clone(), page);
         }
         let needs_box = pending.in_document && !states.showing && states.visible && component;
@@ -1509,10 +1512,11 @@ fn frame_offset(frames: &[Option<Rect>], frame: Option<Rect>, window: Rect) -> P
 }
 
 /// The frames of the window with `title` and box `window`: the one whose
-/// name is the title. Several with that title (two Chromium windows on "New
-/// Tab"), or none: the frames its box picks ([`frames_by_box`]), else the
-/// one active frame among them, but only for the focused window. "Active"
-/// means focused, so for any other window the active frame is a different
+/// name is the title, or else the title with notes in it ([`annotates`]).
+/// Several with that title (two Chromium windows on "New Tab"), or none:
+/// the frames its box picks ([`frames_by_box`]), else the one active frame
+/// among them, but only for the focused window. "Active" means focused, so
+/// for any other window the active frame is a different
 /// window of the same app, and its targets would be drawn over this window.
 /// Still not exactly one: nothing, so the caller refuses instead of
 /// guessing.
@@ -1525,7 +1529,10 @@ fn pick_frames<'f>(
     focused: bool,
     window: Rect,
 ) -> Vec<&'f TopFrame> {
-    let by_title: Vec<_> = frames.iter().filter(|f| f.1 == title).collect();
+    let mut by_title: Vec<_> = frames.iter().filter(|f| f.1 == title).collect();
+    if by_title.is_empty() {
+        by_title = frames.iter().filter(|f| annotates(&f.1, title)).collect();
+    }
     if let [one] = by_title.as_slice() {
         return vec![one];
     }
@@ -1548,6 +1555,18 @@ fn pick_frames<'f>(
             _ => Vec::new(),
         },
     }
+}
+
+/// Whether `name` is `title` with notes before the app's name. Chromium
+/// tells a screen reader more than its title bar shows, in the user's
+/// language: "Inbox - Chromium" is named "Inbox - Part of group Work -
+/// Chromium".
+fn annotates(name: &str, title: &str) -> bool {
+    title.rsplit_once(" - ").is_some_and(|(page, app)| {
+        name.strip_prefix(page)
+            .and_then(|rest| rest.strip_suffix(app))
+            .is_some_and(|notes| notes.starts_with(" - ") && notes.ends_with(" - "))
+    })
 }
 
 /// The frames of a window when none has its title (Steam's frames are all
@@ -1925,6 +1944,34 @@ mod tests {
             (id("/b"), "New Tab".to_string(), true, None),
         ];
         assert_eq!(pick(&both, "New Tab", true), None, "still two: refuse");
+    }
+
+    #[test]
+    fn a_frame_named_with_notes_in_the_title_is_the_windows() {
+        let frame = |path: &str, name: &str| {
+            let id = ObjectId {
+                bus: ":1.1".into(),
+                path: path.into(),
+            };
+            (id, name.to_string(), false, None)
+        };
+        let pick = |frames: &[TopFrame], title: &str| {
+            let picked = pick_frames(frames, title, false, Rect::default());
+            picked.first().map(|f| f.0.path.clone())
+        };
+        let mut frames = vec![
+            frame("/menu", ""),
+            frame("/grouped", "Inbox - Part of group Work - Chromium"),
+            frame("/other", "News - Audio playing - Chromium"),
+        ];
+        let inbox = "Inbox - Chromium";
+        assert_eq!(pick(&frames, inbox).as_deref(), Some("/grouped"));
+        assert_eq!(pick(&frames, "In - Chromium"), None, "part of a word");
+        assert_eq!(pick(&frames, "Inbox"), None, "no app's name to go by");
+        frames.push(frame("/audio", "Inbox - Audio playing - Chromium"));
+        assert_eq!(pick(&frames, inbox), None, "two: which can't be told");
+        frames.push(frame("/plain", inbox));
+        assert_eq!(pick(&frames, inbox).as_deref(), Some("/plain"));
     }
 
     #[test]
