@@ -34,8 +34,8 @@ const VERBS = [
   ['hover', 'Hover', 'hover', 'H', 'Moves the pointer there without clicking.'],
   ['back', 'Back', 'back', 'B', 'Sends the mouse’s Back button there.'],
   ['forward', 'Forward', 'fwd', 'F', 'Sends the mouse’s Forward button there.'],
-  ['scroll_up', 'Scroll up', 'scroll', 'PageUp', 'Scrolls the window under the pointer. Hold to keep scrolling.'],
-  ['scroll_down', 'Scroll down', 'scroll', 'PageDown', 'Scrolls the window under the pointer. Hold to keep scrolling.'],
+  ['scroll_up', 'Scroll up', 'scroll', 'PageUp', 'Scrolls the focused window. Hold to keep scrolling.'],
+  ['scroll_down', 'Scroll down', 'scroll', 'PageDown', 'Scrolls the focused window. Hold to keep scrolling.'],
   ['drag', 'Drag', 'drag', 'G', 'Holds the button down there; the next hint, match or Enter drops it. Esc cancels.'],
   ['repeat', 'Repeat last', 'repeat', 'Space', 'Does the last action again, on the same spot.'],
   ['help', 'Actions', 'actions', '?', 'Lists every action and its key while Wayhint is open.'],
@@ -320,16 +320,25 @@ function unexclude(i) {
   set('exclude.apps', list);
   ($(`[data-pick="${picked}"]`) || $('[data-add]'))?.focus();
 }
-// The sheet + opens: the open apps, one click each, and a field for one
-// that isn't open. A game is already left alone while games are.
-function addApp() {
+// The open apps not excluded yet, one click each. A game is already left
+// alone while games are.
+function openApps() {
+  if (!doctor) return '<p class="cap2"><span class="busy"></span> Checking your open apps…</p>';
+  if (!ok()) return '<p class="cap2">Wayhint couldn’t check your open apps.</p>';
   const list = st['exclude.apps'].map(c => c.toLowerCase()), seen = new Set();
-  const open = (ok() ? doctor.apps : []).filter(a => !list.includes(a.class.toLowerCase()) && !seen.has(a.class) && seen.add(a.class));
-  const games = st['exclude.games'];
-  const rows = open.map(a => appItem(a.class, `data-take="${esc(a.class)}"${a.game && games ? ' disabled' : ''}`, a.game && games ? '<em>Excluded as a game</em>' : '')).join('');
-  const body = `${doctor ? '' : '<p class="cap2"><span class="busy"></span> Checking your open apps…</p>'}${rows ? `<div class="pick">${rows}</div>` : doctor ? '<p class="cap2">Every open app is excluded already.</p>' : ''}<label class="addf"><input class="fld mono" id="addName" placeholder="Window class or program name" spellcheck="false" autocomplete="off" aria-label="Window class or program name"></label>`;
+  const open = doctor.apps.filter(a => !list.includes(a.class.toLowerCase()) && !seen.has(a.class) && seen.add(a.class));
+  if (!open.length) return '<p class="cap2">Every open app is excluded already.</p>';
+  const item = a => {
+    const game = a.game && st['exclude.games'];
+    return appItem(a.class, `data-take="${esc(a.class)}"${game ? ' disabled' : ''}`, game ? '<em>Excluded as a game</em>' : '');
+  };
+  return `<div class="pick">${open.map(item).join('')}</div>`;
+}
+// The sheet + opens: the open apps, and a field for one that isn't open.
+function addApp() {
+  const body = `<div id="openApps">${openApps()}</div><label class="addf"><input class="fld mono" id="addName" placeholder="Window class or program name" spellcheck="false" autocomplete="off" aria-label="Window class or program name"></label>`;
   sheet('Add an App', 'Choose an open app, or type the window class or program name of another.', {
-    label: 'Add', pri: true, body, focus: open.some(a => !(a.game && games)) ? '.pick .it:not(:disabled)' : '#addName',
+    label: 'Add', pri: true, body, focus: '.it:not(:disabled), #sheet #addName',
     run() { exclude($('#addName').value); },
   });
   $('#sheetDone').disabled = true;
@@ -484,6 +493,8 @@ async function check() {
   try { doctor = await api('doctor'); } catch (e) { doctor = {error: String(e)}; }
   checking = false;
   if (['a11y', 'words', 'advanced', 'apps'].includes(cur)) render(); else nav();
+  // The Add an App sheet may have opened before the apps were known.
+  if ($('#openApps')) $('#openApps').innerHTML = openApps();
 }
 function a11yPane(s) {
   const again = `<div class="foot"><button class="btn" data-check ${checking ? 'disabled' : ''}>${checking ? '<span class="busy"></span> Checking' : 'Check Again'}</button></div>`;
